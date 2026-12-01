@@ -162,7 +162,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
         const { width, height } = page.getSize();
         if (!width || !height || width < 140 || height < 140) continue;
 
-        // Top-right (upper corner) micro-QR: 26x26pt (~9.2mm) with crisp white backing so it never clashes with scans
+        // Top-right (upper corner) micro-QR: 26x26pt (~9.2mm) with 100% pure white quiet-zone card + crisp border (razor-sharp on white, yellow scanned & pure black PDFs)
         if (qrImage) {
           const qrSize = Math.min(26, Math.max(20, Math.round(Math.min(width, height) * 0.043)));
           const margin = 8;
@@ -170,14 +170,15 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
           const qrY = height - qrSize - margin;
 
           page.drawRectangle({
-            x: qrX - 2,
-            y: qrY - 2,
-            width: qrSize + 4,
-            height: qrSize + 4,
+            x: qrX - 2.5,
+            y: qrY - 2.5,
+            width: qrSize + 5,
+            height: qrSize + 5,
             color: cWhite,
             borderColor: cBorder,
-            borderWidth: 0.5,
-            opacity: 0.92,
+            borderWidth: 0.75,
+            opacity: 1.0,
+            borderOpacity: 1.0,
           });
           page.drawImage(qrImage, {
             x: qrX,
@@ -187,7 +188,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
           });
         }
 
-        // Bottom-left subtle domain text (7.5pt, 45% opacity — readable in print, zero overlap with body notes)
+        // Bottom-left URL badge: 92% white pill + subtle border + darker slate text (78% opacity — crisp on white, yellow scanned & pure black PDFs)
         const footerSize = 7.5;
         const maxFooterWidth = Math.max(80, width - 58);
         let displayFooter = footerText;
@@ -195,21 +196,25 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
           displayFooter = siteDomain;
         }
         const fWidth = fontRegular.widthOfTextAtSize(displayFooter, footerSize);
+        const cFooterSlate = rgb(0.15, 0.21, 0.30); // Darker slate (#26364d) for crisp legibility on all paper colors
         page.drawRectangle({
           x: 8,
           y: 6.5,
-          width: fWidth + 8,
-          height: 11,
+          width: fWidth + 10,
+          height: 11.5,
           color: cWhite,
-          opacity: 0.72,
+          borderColor: cBorder,
+          borderWidth: 0.5,
+          opacity: 0.92,
+          borderOpacity: 0.85,
         });
         page.drawText(displayFooter, {
-          x: 12,
-          y: 9.5,
+          x: 13,
+          y: 9.6,
           size: footerSize,
           font: fontRegular,
-          color: cMuted,
-          opacity: 0.55,
+          color: cFooterSlate,
+          opacity: 0.78,
         });
       }
       cornerStamped = true;
