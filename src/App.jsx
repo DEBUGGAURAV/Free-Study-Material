@@ -240,7 +240,6 @@ const StudentChatModal = lazyWithRetry(() => import("./components/StudentChatMod
 const StudyPodModal = lazyWithRetry(() => import("./components/StudyPodModal"));
 const CampusAirdropModal = lazyWithRetry(() => import("./components/CampusAirdropModal"));
 const SwipeToReviseModal = lazyWithRetry(() => import("./components/SwipeToReviseModal"));
-const AdminModal = lazyWithRetry(() => import("./components/admin/AdminModal"));
 const AiStudyPodModal = lazyWithRetry(() => import("./components/AiStudyPodModal"));
 const CircleSearchModal = lazyWithRetry(() => import("./components/CircleSearchModal"));
 import FreehandCircleOverlay from "./components/FreehandCircleOverlay";
@@ -313,7 +312,6 @@ export default function App() {
 
   // Modals
   const [isUploadOpen, setIsUploadOpen] = useState(false);
-  const [isAdminOpen, setIsAdminOpen] = useState(false);
   const [isNoticeBoardOpen, setIsNoticeBoardOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authInitialTab, setAuthInitialTab] = useState("signin");
@@ -796,11 +794,9 @@ export default function App() {
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       try {
         // Warm PreviewModal + VirtualPdfReader + PDF.js chunks so offline notes open with 0ms latency!
+        // Admin Studio lives on its own dedicated multi-page entry (/admin) — zero Admin JS prefetched here.
         import("./components/PreviewModal").catch(() => {});
         import("./components/ProfileModal").catch(() => {});
-        if (currentUser?.role === "admin" || currentUser?.role === "half_admin" || currentUser?.isMainAdmin) {
-          import("./components/admin/AdminModal").catch(() => {});
-        }
       } catch (_) {}
     };
 
@@ -1159,7 +1155,6 @@ export default function App() {
     // Immediately revoke local session
     setCurrentUser(null);
     setIsUploadOpen(false);
-    setIsAdminOpen(false);
     setIsProfileOpen(false);
     // Non-intrusive: Do NOT forcibly close previewNote so student can continue reading offline/cached material
     safeStorage.removeItem("vault_last_active");
@@ -3133,34 +3128,6 @@ export default function App() {
           </ModalErrorBoundary>
         )}
 
-        {isAdminOpen && (
-          <ModalErrorBoundary onClose={() => setIsAdminOpen(false)}>
-            <AdminModal
-              isOpen={isAdminOpen}
-              onClose={() => setIsAdminOpen(false)}
-              currentUser={currentUser}
-              onLoginSuccess={(user) => {
-                setAutoLogoutNotice(null);
-                setCurrentUser(user);
-                safeStorage.setItem("vault_last_active", String(Date.now()));
-                fetchNotes(user);
-              }}
-              notes={notes}
-              onRefreshNotes={() => fetchNotes(null, true)}
-              onDeleteNote={handleDeleteNoteFromState}
-              branches={branches}
-              allowNotesDownload={allowNotesDownload}
-              onToggleDownloadAllowed={(val, reason) => {
-                setAllowNotesDownload(Boolean(val));
-                if (reason) setDownloadDisabledReason(reason);
-              }}
-              onToggleNoteDownload={handleToggleNoteDownloadInState}
-              maintenanceState={maintenanceState}
-              onMaintenanceChange={setMaintenanceState}
-            />
-          </ModalErrorBoundary>
-        )}
-
         {isNoticeBoardOpen && (
           <NoticeBoardModal
             isOpen={isNoticeBoardOpen}
@@ -3368,8 +3335,8 @@ export default function App() {
 
       </React.Suspense>
 
-      {/* 🛸 4 Movable 3D Floating Action Widgets (AI Study, Circle Search, Chat, Need Help) - Hidden when full-screen PDF Reader or Admin Studio is open */}
-      {!previewNote && !isAdminOpen && (
+      {/* 🛸 4 Movable 3D Floating Action Widgets (AI Study, Circle Search, Chat, Need Help) - Hidden when full-screen PDF Reader is open */}
+      {!previewNote && (
         <>
           {/* 1. ✨ AI Study (Movable 3D Cyberpunk Violet-Magenta) */}
           <Movable3DFloatingWidget

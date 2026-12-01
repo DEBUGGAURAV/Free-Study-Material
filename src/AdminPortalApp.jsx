@@ -158,8 +158,8 @@ export default function AdminPortalApp() {
   const loadAdminWorkspaceData = useCallback(async (forceFresh = false) => {
     try {
       const [notesRes, flagsRes] = await Promise.all([
-        api.getNotes({}, { forceFresh }).catch(() => null),
-        api.getTechFlags().catch(() => null),
+        api.getNotes({ all: true, bypassCache: forceFresh }, forceFresh).catch(() => null),
+        api.getPublicTechFlags().catch(() => null),
       ]);
       const list = Array.isArray(notesRes?.notes)
         ? notesRes.notes
@@ -196,10 +196,10 @@ export default function AdminPortalApp() {
     let active = true;
     (async () => {
       try {
-        await restoreAuthSessionFromStorage().catch(() => {});
+        const stored = await restoreAuthSessionFromStorage().catch(() => null);
         const meRes = await api.getMe().catch(() => null);
         if (!active) return;
-        const user = meRes?.user || null;
+        const user = meRes?.user || stored?.user || null;
         if (user) {
           setCurrentUser(user);
           if (isUserAdminAccount(user)) {
@@ -361,9 +361,11 @@ export default function AdminPortalApp() {
           <Suspense fallback={null}>
             <AuthModal
               isOpen={isAuthOpen}
-              initialMode="signin"
+              currentUser={currentUser}
+              initialTab="signin"
+              isMaintenanceMode={Boolean(maintenanceState?.active)}
               onClose={() => setIsAuthOpen(false)}
-              onSuccess={(user) => {
+              onAuthSuccess={(user) => {
                 setIsAuthOpen(false);
                 setCurrentUser(user);
                 if (isUserAdminAccount(user)) {

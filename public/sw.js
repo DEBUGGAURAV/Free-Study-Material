@@ -4,7 +4,7 @@
  * Zero-Blank-Screen Offline Guarantee (Supports Vite Dev & Production Bundles)
  */
 
-const CACHE_NAME = 'fsm-cache-v35';
+const CACHE_NAME = 'fsm-cache-v36';
 
 // Pre-cached core assets guaranteed to exist in all environments
 const PRECACHE_CORE = [
@@ -129,11 +129,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 1. Navigation requests (Hybrid Static Landing '/' + SPA Shell '/app.html' Offline Launch)
+  // 1. Navigation requests (Hybrid Static Landing '/' + Dedicated Admin Portal '/admin/*' + SPA Shell '/app/' Offline Launch)
   if (request.mode === 'navigate') {
     event.respondWith(
       (async () => {
         const isLandingPath = url.pathname === '/' || url.pathname === '/index.html';
+        const isAdminPath = url.pathname === '/admin' || url.pathname.startsWith('/admin/');
         try {
           const networkResponse = await fetch(request);
           if (networkResponse && networkResponse.status === 200) {
@@ -143,6 +144,8 @@ self.addEventListener('fetch', (event) => {
               if (isLandingPath) {
                 cache.put('/index.html', networkResponse.clone()).catch(() => {});
                 cache.put('/', networkResponse.clone()).catch(() => {});
+              } else if (isAdminPath) {
+                cache.put('/admin/', networkResponse.clone()).catch(() => {});
               } else {
                 cache.put('/app/', networkResponse.clone()).catch(() => {});
               }
@@ -154,6 +157,8 @@ self.addEventListener('fetch', (event) => {
           const cache = await caches.open(CACHE_NAME);
           const cached = isLandingPath
             ? ((await cache.match('/')) || (await cache.match('/index.html')) || (await cache.match('/app/')))
+            : isAdminPath
+            ? ((await cache.match('/admin/')) || (await cache.match(request)))
             : ((await cache.match('/app/')) || (await cache.match(request)) || (await cache.match('/index.html')));
           if (cached) return cached;
 

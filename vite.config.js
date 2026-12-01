@@ -48,10 +48,13 @@ export default defineConfig({
         const visited = new Set();
         const queue = [];
 
-        // Seed with core SPA entry + offline PDF reader chunks & worker
+        // Seed with core student SPA entry + offline PDF reader chunks & worker (strictly exclude standalone /admin portal chunks!)
         for (const [fileName, item] of Object.entries(bundle)) {
           if (!fileName.startsWith('assets/')) continue;
           const lower = fileName.toLowerCase();
+          if (lower.startsWith('assets/admin-') || lower.includes('adminmodal') || lower.includes('adminportal')) {
+            continue;
+          }
           const isSeed =
             item.isEntry ||
             lower.includes('previewmodal') ||
