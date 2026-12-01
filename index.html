@@ -152,21 +152,29 @@
       }
       .nav {
         display: flex; align-items: center; justify-content: space-between;
-        gap: 14px; height: 66px;
+        gap: 12px; height: 66px;
       }
       .brand {
         display: inline-flex; align-items: center; gap: 10px;
         font-weight: 800; font-size: 1.05rem; letter-spacing: -0.02em;
+        min-width: 0; flex-shrink: 0;
       }
       .brand-mark {
-        width: 34px; height: 34px; border-radius: 10px;
-        background: linear-gradient(135deg, #4361ee, #0ea5e9);
-        color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 0.92rem;
-        box-shadow: 0 6px 16px rgba(67, 97, 238, 0.28);
+        width: 38px; height: 38px; flex-shrink: 0;
+        display: inline-flex; align-items: center; justify-content: center;
+        filter: drop-shadow(0 4px 10px rgba(6, 182, 212, 0.22));
+      }
+      .brand-mark svg { width: 100%; height: 100%; display: block; }
+      .brand-name {
+        display: inline-flex; align-items: baseline; gap: 4px;
+        white-space: nowrap; line-height: 1.1; color: var(--text);
+      }
+      .brand-name-sub {
+        color: var(--primary); font-weight: 800;
       }
       .nav-links { display: flex; align-items: center; gap: 22px; font-size: 0.9rem; font-weight: 600; color: var(--muted); }
       .nav-links a:hover { color: var(--primary); }
-      .nav-actions { display: flex; align-items: center; gap: 8px; }
+      .nav-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
       .btn {
         display: inline-flex; align-items: center; justify-content: center; gap: 7px;
         padding: 9px 16px; border-radius: 10px; font-weight: 700; font-size: 0.88rem;
@@ -303,19 +311,51 @@
       .foot-links a:hover { color: var(--primary); }
 
       @media (max-width: 720px) {
+        .wrap { padding: 0 14px; }
+        .nav { height: 60px; gap: 8px; }
         .nav-links { display: none; }
-        .hero { padding: 42px 0 32px; }
+        .brand { gap: 7px; }
+        .brand-mark { width: 34px; height: 34px; }
+        .brand-name {
+          flex-direction: column; align-items: flex-start; gap: 0;
+          font-size: 0.84rem; line-height: 1.12; letter-spacing: -0.02em;
+        }
+        .brand-name-sub { font-size: 0.72rem; letter-spacing: 0.01em; }
+        .nav-actions { gap: 6px; }
+        .theme-btn { width: 34px; height: 34px; border-radius: 9px; }
+        .theme-btn svg { width: 16px; height: 16px; }
+        .nav-actions .btn { padding: 7px 11px; font-size: 0.78rem; border-radius: 9px; }
+        .hero { padding: 38px 0 32px; }
         .stats { grid-template-columns: 1fr; }
         .search-form { flex-direction: column; align-items: stretch; }
+      }
+      @media (max-width: 390px) {
+        .wrap { padding: 0 10px; }
+        .brand { gap: 6px; }
+        .brand-mark { width: 32px; height: 32px; }
+        .brand-name { font-size: 0.8rem; }
+        .brand-name-sub { font-size: 0.68rem; }
+        .nav-actions { gap: 5px; }
+        .theme-btn { width: 32px; height: 32px; }
+        .nav-actions .btn { padding: 7px 9px; font-size: 0.74rem; }
       }
     </style>
   </head>
   <body>
     <header>
       <div class="wrap nav">
-        <a href="/" class="brand">
-          <span class="brand-mark">FS</span>
-          <span>Free Study Material</span>
+        <a href="/" class="brand" aria-label="Free Study Material Home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" fill="#ffffff" stroke="#06b6d4" stroke-width="4.5" stroke-linejoin="round" />
+              <polygon points="32,9.5 51.5,20.75 51.5,43.25 32,54.5 12.5,43.25 12.5,20.75" fill="none" stroke="#818cf8" stroke-width="1.8" stroke-linejoin="round" />
+              <text x="32" y="38.5" text-anchor="middle" fill="#0f172a" font-family="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" font-weight="800" font-size="18.5" letter-spacing="-0.5">FSM</text>
+            </svg>
+          </span>
+          <span class="brand-name">
+            <span>Free Study</span>
+            <span class="brand-name-sub">Material</span>
+          </span>
         </a>
         <nav class="nav-links" aria-label="Primary">
           <a href="/notes">Browse Vault</a>
