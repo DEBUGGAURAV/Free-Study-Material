@@ -1,13 +1,14 @@
 /**
- * Core Client-Side PDF Branding Engine (Runs inside Web Worker or Main Thread — 0% Server CPU/RAM)
+ * Core Client-Side PDF Branding Engine (Runs inside Web Worker or Main Thread - 0% Server CPU/RAM)
  *
  * Adds:
- *   1. Front Cover Page: Clean print-friendly academic card with Note Title, Subject/Branch, Direct QR & Website URL
- *   2. Micro-Branding on Original Pages: Subtle corner micro-QR (26pt) + unobtrusive bottom-left URL (45% opacity)
- *   3. Back Cover Page: Study CTA card with Website QR + share tagline
+ *   1. Front Cover Page: Futuristic print-friendly digital notes cover with midnight-navy orbital prism hero,
+ *      hexagonal FSM emblem, clean title bar, perforated "Note Details Pass" ticket, and "Digital Access Dock" QR card
+ *   2. Micro-Branding on Original Pages: Dark-slide-safe Top-Right solid white micro-QR + high-contrast URL pill
+ *   3. Back Cover Page: Clean print-friendly Bento Grid feature showcase + perforated "Scan Pass" QR ticket + share CTA
  *
  * Performance & Safety:
- *   - Single shared pdfDoc.embedPng(qrPngBytes) XObject (~15-25 KB total overhead even on 100+ pages!)
+ *   - Single shared pdfDoc.embedPng(qrPngBytes) XObject (~35-55 KB total overhead even on 100+ pages!)
  *   - Heavy-PDF guard (>38 MB or >220 pages skips per-page loop, still applies Cover + Back Cover safely)
  *   - WinAnsi text sanitizer guarantees emojis/non-Latin characters never crash pdf-lib
  *   - Full try/catch fallback returns original bytes untouched if a PDF is corrupt/strictly encrypted
@@ -69,6 +70,20 @@ function wrapTextLines(text, font, fontSize, maxWidth, maxLines = 3) {
 }
 
 /**
+ * Truncates text cleanly with ellipsis to fit maxWidth on a single line.
+ */
+function fitSingleLine(text, font, fontSize, maxWidth) {
+  const safe = toPdfSafeText(text, "");
+  if (!safe) return "";
+  if (font.widthOfTextAtSize(safe, fontSize) <= maxWidth) return safe;
+  let cut = safe;
+  while (cut.length > 4 && font.widthOfTextAtSize(`${cut}...`, fontSize) > maxWidth) {
+    cut = cut.slice(0, -1);
+  }
+  return `${cut.trimEnd()}...`;
+}
+
+/**
  * Draws a clean centered text line horizontally on a page.
  */
 function drawCenteredText(page, text, { y, font, size, color, opacity = 1 }) {
@@ -77,13 +92,340 @@ function drawCenteredText(page, text, { y, font, size, color, opacity = 1 }) {
   const pageWidth = page.getWidth();
   const textWidth = font.widthOfTextAtSize(safe, size);
   page.drawText(safe, {
-    x: Math.max(24, (pageWidth - textWidth) / 2),
+    x: Math.max(20, (pageWidth - textWidth) / 2),
     y,
     size,
     font,
     color,
     opacity,
   });
+}
+
+/**
+ * Draws a crisp rounded rectangle using native SVG path Bezier corners.
+ * Note: (x, y) is the standard PDF bottom-left corner of the rectangle.
+ */
+function drawRoundedRect(
+  page,
+  { x, y, width, height, radius = 8, color, borderColor, borderWidth = 0, opacity = 1, borderOpacity = 1 }
+) {
+  const r = Math.min(radius, width / 2, height / 2);
+  const w = width;
+  const h = height;
+  const d = [
+    `M ${r} 0`,
+    `L ${w - r} 0`,
+    `Q ${w} 0 ${w} ${r}`,
+    `L ${w} ${h - r}`,
+    `Q ${w} ${h} ${w - r} ${h}`,
+    `L ${r} ${h}`,
+    `Q 0 ${h} 0 ${h - r}`,
+    `L 0 ${r}`,
+    `Q 0 0 ${r} 0`,
+    "Z",
+  ].join(" ");
+
+  const opts = { x, y: y + h };
+  if (color) {
+    opts.color = color;
+    opts.opacity = opacity;
+  }
+  if (borderColor && borderWidth > 0) {
+    opts.borderColor = borderColor;
+    opts.borderWidth = borderWidth;
+    opts.borderOpacity = borderOpacity;
+  }
+  page.drawSvgPath(d, opts);
+}
+
+/**
+ * Draws a horizontal perforated boarding-pass ticket card with true semi-circle side notches.
+ * notchFromTop = distance from top edge to the center of left/right notches.
+ */
+function drawNotchedPassCard(
+  page,
+  {
+    x,
+    y,
+    width,
+    height,
+    radius = 12,
+    notchRadius = 9,
+    notchFromTop = 44,
+    color,
+    borderColor,
+    borderWidth = 1,
+  }
+) {
+  const w = width;
+  const h = height;
+  const r = Math.min(radius, w / 2, h / 2);
+  const nr = notchRadius;
+  const ny = notchFromTop;
+  const k = 0.55228475;
+
+  const d = [
+    `M ${r} 0`,
+    `L ${w - r} 0`,
+    `Q ${w} 0 ${w} ${r}`,
+    `L ${w} ${ny - nr}`,
+    `C ${w - nr * k} ${ny - nr} ${w - nr} ${ny - nr * k} ${w - nr} ${ny}`,
+    `C ${w - nr} ${ny + nr * k} ${w - nr * k} ${ny + nr} ${w} ${ny + nr}`,
+    `L ${w} ${h - r}`,
+    `Q ${w} ${h} ${w - r} ${h}`,
+    `L ${r} ${h}`,
+    `Q 0 ${h} 0 ${h - r}`,
+    `L 0 ${ny + nr}`,
+    `C ${nr * k} ${ny + nr} ${nr} ${ny + nr * k} ${nr} ${ny}`,
+    `C ${nr} ${ny - nr * k} ${nr * k} ${ny - nr} 0 ${ny - nr}`,
+    `L 0 ${r}`,
+    `Q 0 0 ${r} 0`,
+    "Z",
+  ].join(" ");
+
+  page.drawSvgPath(d, {
+    x,
+    y: y + h,
+    color,
+    borderColor,
+    borderWidth,
+  });
+}
+
+/**
+ * Draws a perforated boarding-pass ticket card with BOTH left/right side notches AND top/bottom split notches.
+ */
+function drawSplitScanTicket(
+  page,
+  {
+    x,
+    y,
+    width,
+    height,
+    radius = 14,
+    sideNotchR = 11,
+    splitNotchR = 8.5,
+    splitX = 186,
+    color,
+    borderColor,
+    borderWidth = 0,
+  }
+) {
+  const w = width;
+  const h = height;
+  const r = Math.min(radius, w / 2, h / 2);
+  const sn = sideNotchR;
+  const vn = splitNotchR;
+  const sx = splitX;
+  const ny = h / 2;
+  const k = 0.55228475;
+
+  const d = [
+    `M ${r} 0`,
+    // Top edge to split notch
+    `L ${sx - vn} 0`,
+    `C ${sx - vn} ${vn * k} ${sx - vn * k} ${vn} ${sx} ${vn}`,
+    `C ${sx + vn * k} ${vn} ${sx + vn} ${vn * k} ${sx + vn} 0`,
+    `L ${w - r} 0`,
+    `Q ${w} 0 ${w} ${r}`,
+    // Right edge notch
+    `L ${w} ${ny - sn}`,
+    `C ${w - sn * k} ${ny - sn} ${w - sn} ${ny - sn * k} ${w - sn} ${ny}`,
+    `C ${w - sn} ${ny + sn * k} ${w - sn * k} ${ny + sn} ${w} ${ny + sn}`,
+    `L ${w} ${h - r}`,
+    `Q ${w} ${h} ${w - r} ${h}`,
+    // Bottom edge to split notch
+    `L ${sx + vn} ${h}`,
+    `C ${sx + vn} ${h - vn * k} ${sx + vn * k} ${h - vn} ${sx} ${h - vn}`,
+    `C ${sx - vn * k} ${h - vn} ${sx - vn} ${h - vn * k} ${sx - vn} ${h}`,
+    `L ${r} ${h}`,
+    `Q 0 ${h} 0 ${h - r}`,
+    // Left edge notch
+    `L 0 ${ny + sn}`,
+    `C ${sn * k} ${ny + sn} ${sn} ${ny + sn * k} ${sn} ${ny}`,
+    `C ${sn} ${ny - sn * k} ${sn * k} ${ny - sn} 0 ${ny - sn}`,
+    `L 0 ${r}`,
+    `Q 0 0 ${r} 0`,
+    "Z",
+  ].join(" ");
+
+  const opts = { x, y: y + h, color };
+  if (borderColor && borderWidth > 0) {
+    opts.borderColor = borderColor;
+    opts.borderWidth = borderWidth;
+  }
+  page.drawSvgPath(d, opts);
+}
+
+/**
+ * Draws the geometric Hexagonal FSM monogram emblem.
+ */
+function drawHexFsmEmblem(page, { cx, cy, r = 21, fill, strokeCyan, strokeIndigo, textColor, fontBold }) {
+  // Regular vertical hexagon vertices in local SVG coordinates centered at (r, r)
+  const pts = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (60 * i - 90);
+    const px = r + r * Math.cos(angle);
+    const py = r + r * Math.sin(angle);
+    pts.push(`${i === 0 ? "M" : "L"} ${px.toFixed(2)} ${py.toFixed(2)}`);
+  }
+  pts.push("Z");
+  const hexPath = pts.join(" ");
+
+  // Outer indigo/cyan hex base
+  page.drawSvgPath(hexPath, {
+    x: cx - r,
+    y: cy + r,
+    color: fill,
+    borderColor: strokeCyan,
+    borderWidth: 2,
+  });
+
+  // Inner subtle offset hex ring for futuristic layered look
+  const ir = r - 3.6;
+  const innerPts = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (60 * i - 90);
+    const px = ir + ir * Math.cos(angle);
+    const py = ir + ir * Math.sin(angle);
+    innerPts.push(`${i === 0 ? "M" : "L"} ${px.toFixed(2)} ${py.toFixed(2)}`);
+  }
+  innerPts.push("Z");
+  page.drawSvgPath(innerPts.join(" "), {
+    x: cx - ir,
+    y: cy + ir,
+    borderColor: strokeIndigo,
+    borderWidth: 0.9,
+    borderOpacity: 0.75,
+  });
+
+  const label = "FSM";
+  const fontSize = Math.round(r * 0.57);
+  const tw = fontBold.widthOfTextAtSize(label, fontSize);
+  page.drawText(label, {
+    x: cx - tw / 2,
+    y: cy - fontSize * 0.35,
+    size: fontSize,
+    font: fontBold,
+    color: textColor,
+  });
+}
+
+/**
+ * Draws 4 crisp L-shaped Camera Scanner Viewfinder Brackets around a box.
+ */
+function drawScannerBrackets(page, { x, y, size, arm = 16, thickness = 2.4, gap = 6, color }) {
+  const left = x - gap;
+  const right = x + size + gap;
+  const bottom = y - gap;
+  const top = y + size + gap;
+
+  // Top-left
+  page.drawRectangle({ x: left, y: top - thickness, width: arm, height: thickness, color });
+  page.drawRectangle({ x: left, y: top - arm, width: thickness, height: arm, color });
+  // Top-right
+  page.drawRectangle({ x: right - arm, y: top - thickness, width: arm, height: thickness, color });
+  page.drawRectangle({ x: right - thickness, y: top - arm, width: thickness, height: arm, color });
+  // Bottom-left
+  page.drawRectangle({ x: left, y: bottom, width: arm, height: thickness, color });
+  page.drawRectangle({ x: left, y: bottom, width: thickness, height: arm, color });
+  // Bottom-right
+  page.drawRectangle({ x: right - arm, y: bottom, width: arm, height: thickness, color });
+  page.drawRectangle({ x: right - thickness, y: bottom, width: thickness, height: arm, color });
+}
+
+/**
+ * Draws the glowing futuristic orbital rings + isometric wireframe prism graphic on the front hero.
+ */
+function drawOrbitalPrismGraphic(page, { cx, cy, cCyan, cPrimary, cViolet, cWhite }) {
+  // Soft glowing ambient backdrop circles
+  page.drawCircle({ x: cx, y: cy, size: 68, color: cPrimary, opacity: 0.14 });
+  page.drawCircle({ x: cx + 6, y: cy + 4, size: 44, color: cCyan, opacity: 0.14 });
+  page.drawCircle({ x: cx, y: cy, size: 62, borderColor: cPrimary, borderWidth: 0.9, borderOpacity: 0.4 });
+  page.drawCircle({ x: cx, y: cy, size: 46, borderColor: cCyan, borderWidth: 0.7, borderOpacity: 0.32 });
+
+  // Perspective orbital ellipses
+  page.drawEllipse({
+    x: cx,
+    y: cy - 4,
+    xScale: 62,
+    yScale: 20,
+    borderColor: cCyan,
+    borderWidth: 1.15,
+    borderOpacity: 0.72,
+  });
+  page.drawEllipse({
+    x: cx,
+    y: cy - 4,
+    xScale: 48,
+    yScale: 13,
+    borderColor: cViolet,
+    borderWidth: 0.85,
+    borderOpacity: 0.58,
+  });
+
+  // Glowing orbital node dots
+  page.drawCircle({ x: cx + 56, y: cy + 4, size: 2.5, color: cCyan, opacity: 0.95 });
+  page.drawCircle({ x: cx - 54, y: cy - 11, size: 2.2, color: cPrimary, opacity: 0.95 });
+  page.drawCircle({ x: cx + 22, y: cy + 40, size: 1.8, color: cWhite, opacity: 0.85 });
+
+  // Isometric wireframe pyramid / crystal prism (centered at cx, cy)
+  const apex = { x: cx, y: cy + 42 };
+  const front = { x: cx, y: cy - 26 };
+  const left = { x: cx - 34, y: cy - 8 };
+  const right = { x: cx + 34, y: cy - 8 };
+  const back = { x: cx, y: cy + 10 };
+
+  // Translucent faceted face fills using SVG path relative to (cx - 40, cy + 46)
+  const ox = cx - 40;
+  const oy = cy + 46;
+  const pt = (p) => `${(p.x - ox).toFixed(1)} ${(oy - p.y).toFixed(1)}`;
+
+  // Left prism face
+  page.drawSvgPath(`M ${pt(apex)} L ${pt(left)} L ${pt(front)} Z`, {
+    x: ox,
+    y: oy,
+    color: cPrimary,
+    opacity: 0.28,
+  });
+  // Right prism face
+  page.drawSvgPath(`M ${pt(apex)} L ${pt(front)} L ${pt(right)} Z`, {
+    x: ox,
+    y: oy,
+    color: cCyan,
+    opacity: 0.3,
+  });
+  // Base diamond shadow
+  page.drawSvgPath(`M ${pt(left)} L ${pt(front)} L ${pt(right)} L ${pt(back)} Z`, {
+    x: ox,
+    y: oy,
+    color: cViolet,
+    opacity: 0.16,
+  });
+
+  // Crisp glowing wireframe edges
+  const edges = [
+    [apex, left, cCyan, 1.3],
+    [apex, right, cCyan, 1.3],
+    [apex, front, cWhite, 1.4],
+    [left, front, cCyan, 1.2],
+    [right, front, cCyan, 1.2],
+    [left, back, cPrimary, 0.85],
+    [right, back, cPrimary, 0.85],
+    [apex, back, cPrimary, 0.7],
+  ];
+  for (const [a, b, col, th] of edges) {
+    page.drawLine({
+      start: a,
+      end: b,
+      thickness: th,
+      color: col,
+      opacity: col === cWhite ? 0.9 : 0.85,
+    });
+  }
+
+  // Highlight sparkle node at apex
+  page.drawCircle({ x: apex.x, y: apex.y, size: 2.2, color: cWhite, opacity: 0.95 });
 }
 
 /**
@@ -117,7 +459,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
-    // Embed the QR PNG ONCE as a single shared PDF XObject (adds only ~15-25 KB even across 100+ pages!)
+    // Embed the QR PNG ONCE as a single shared PDF XObject (~15-25 KB total even across 100+ pages!)
     let qrImage = null;
     if (qrPngBytes && qrPngBytes.byteLength > 50) {
       try {
@@ -137,13 +479,30 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     const year = toPdfSafeText(meta.year, "");
     const noteUrl = toPdfSafeText(meta.noteUrl || `https://${siteDomain}`, `https://${siteDomain}`);
 
-    // Palette (Print & Photocopy-Friendly High-Contrast Academic Theme)
-    const cPrimary = rgb(0.26, 0.38, 0.93);    // #4361ee Indigo
-    const cCyan = rgb(0.05, 0.65, 0.91);       // #0ea5e9 Sky Cyan
-    const cInk = rgb(0.06, 0.09, 0.16);        // #0f172a Deep Slate
-    const cMuted = rgb(0.35, 0.42, 0.52);      // #596b85 Muted Slate
-    const cLightBg = rgb(0.97, 0.98, 1.0);     // #f7faff Soft Paper Card
-    const cBorder = rgb(0.82, 0.87, 0.94);     // #d1def0 Crisp Border
+    // Futuristic High-Contrast Print-Friendly Palette
+    const cNavyHero = rgb(0.03, 0.055, 0.125); // #070e20 Midnight Obsidian Hero
+    const cNavyCard = rgb(0.045, 0.075, 0.155); // #0b1327 Midnight Dock/Ticket
+    const cPrimary = rgb(0.31, 0.275, 0.9); // #4f46e5 Electric Indigo
+    const cIndigoDark = rgb(0.24, 0.21, 0.74); // #3d36bd Deep Indigo Ribbon
+    const cCyan = rgb(0.025, 0.715, 0.83); // #06b6d4 Electric Cyan
+    const cCyanBright = rgb(0.22, 0.74, 0.97); // #38bdf8 Sky Cyan
+    const cViolet = rgb(0.486, 0.227, 0.929); // #7c3aed Royal Violet
+    const cInk = rgb(0.06, 0.09, 0.165); // #0f172a Deep Slate Ink
+    const cSlate = rgb(0.28, 0.34, 0.43); // #475569 Body Slate
+    const cMuted = rgb(0.46, 0.52, 0.61); // #75859c Muted Gray
+    const cIceText = rgb(0.68, 0.82, 0.96); // #add1f5 Soft Ice Text on Dark
+    const cPassBg = rgb(0.972, 0.982, 0.996); // #f8fafc Clean Pass Tint
+    const cBorder = rgb(0.81, 0.855, 0.915); // #cfdae9 Crisp Border
+    const cBentoCyanBg = rgb(0.945, 0.98, 1.0); // #f1faff Soft Cyan Card
+    const cBentoCyanBd = rgb(0.73, 0.9, 0.985); // #bae6fb
+    const cBentoIndBg = rgb(0.96, 0.965, 1.0); // #f5f6ff Soft Indigo Card
+    const cBentoIndBd = rgb(0.79, 0.825, 0.99); // #c9d2fc
+    const cBentoIndIcon = rgb(0.88, 0.905, 1.0); // #e0e7ff
+    const cBentoVioBg = rgb(0.978, 0.96, 1.0); // #f9f5ff Soft Violet Card
+    const cBentoVioBd = rgb(0.865, 0.82, 0.99); // #ddd1fc
+    const cBentoVioIcon = rgb(0.93, 0.91, 1.0); // #ede8ff
+    const cCyanPillBg = rgb(0.86, 0.955, 0.995); // #dbf4fe
+    const cCyanPillTxt = rgb(0.02, 0.44, 0.56); // #05708f
     const cWhite = rgb(1, 1, 1);
 
     // Heavy-PDF Guard: Protect mobile RAM on huge >38MB or >220-page PDFs by skipping per-page micro loop
@@ -151,71 +510,67 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     let cornerStamped = false;
 
     // =========================================================================
-    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Top-Right Upper QR + Subtle Bottom-Left URL)
+    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Unified Top-Right Larger QR + Domain Link Directly Underneath)
     // =========================================================================
     if (!isHeavyPdf) {
-      const shortTitle = noteTitle.length > 36 ? `${noteTitle.slice(0, 33)}...` : noteTitle;
-      const footerText = `${siteDomain}  |  ${shortTitle}`;
-
       for (let i = 0; i < originalPageCount; i++) {
         const page = originalPages[i];
         const { width, height } = page.getSize();
         if (!width || !height || width < 140 || height < 140) continue;
 
-        // Top-right (upper corner) micro-QR: 26x26pt (~9.2mm) with 100% pure white quiet-zone card + crisp border (razor-sharp on white, yellow scanned & pure black PDFs)
+        // Unified Top-Right (Upper Corner) solid-white badge: slightly larger QR + ONLY website link right underneath
+        // Clean bottom margin (no extra bottom strip) and 100% high-contrast on both dark slides & white scans!
         if (qrImage) {
-          const qrSize = Math.min(26, Math.max(20, Math.round(Math.min(width, height) * 0.043)));
-          const margin = 8;
-          const qrX = width - qrSize - margin;
-          const qrY = height - qrSize - margin;
+          const qrSize = Math.min(44, Math.max(28, Math.round(Math.min(width, height) * 0.074)));
+          const margin = 9;
+          const pad = 3.5;
+
+          // Dynamically size the domain link so it matches the QR badge cleanly ("according to QR")
+          let linkSize = 4.6;
+          const maxLinkW = qrSize + 18;
+          while (linkSize > 3.2 && fontBold.widthOfTextAtSize(siteDomain, linkSize) > maxLinkW) {
+            linkSize = Number((linkSize - 0.15).toFixed(2));
+          }
+          const linkW = fontBold.widthOfTextAtSize(siteDomain, linkSize);
+          const linkRowH = Math.max(9.5, linkSize + 5);
+
+          const cardW = Math.max(qrSize + pad * 2, linkW + pad * 2 + 2);
+          const cardH = pad + qrSize + linkRowH;
+          const cardX = width - cardW - margin;
+          const cardY = height - cardH - margin;
 
           page.drawRectangle({
-            x: qrX - 2.5,
-            y: qrY - 2.5,
-            width: qrSize + 5,
-            height: qrSize + 5,
+            x: cardX,
+            y: cardY,
+            width: cardW,
+            height: cardH,
             color: cWhite,
             borderColor: cBorder,
-            borderWidth: 0.75,
-            opacity: 1.0,
-            borderOpacity: 1.0,
+            borderWidth: 0.7,
+            opacity: 1,
+            borderOpacity: 0.95,
           });
+
+          // QR centered at top of the badge
+          const qrX = cardX + (cardW - qrSize) / 2;
+          const qrY = cardY + linkRowH;
           page.drawImage(qrImage, {
             x: qrX,
             y: qrY,
             width: qrSize,
             height: qrSize,
           });
-        }
 
-        // Bottom-left URL badge: 92% white pill + subtle border + darker slate text (78% opacity — crisp on white, yellow scanned & pure black PDFs)
-        const footerSize = 7.5;
-        const maxFooterWidth = Math.max(80, width - 58);
-        let displayFooter = footerText;
-        if (fontRegular.widthOfTextAtSize(displayFooter, footerSize) > maxFooterWidth) {
-          displayFooter = siteDomain;
+          // ONLY the website link centered directly beneath the QR
+          page.drawText(siteDomain, {
+            x: cardX + (cardW - linkW) / 2,
+            y: cardY + (linkRowH - linkSize) / 2 + 0.6,
+            size: linkSize,
+            font: fontBold,
+            color: cInk,
+            opacity: 0.92,
+          });
         }
-        const fWidth = fontRegular.widthOfTextAtSize(displayFooter, footerSize);
-        const cFooterSlate = rgb(0.15, 0.21, 0.30); // Darker slate (#26364d) for crisp legibility on all paper colors
-        page.drawRectangle({
-          x: 8,
-          y: 6.5,
-          width: fWidth + 10,
-          height: 11.5,
-          color: cWhite,
-          borderColor: cBorder,
-          borderWidth: 0.5,
-          opacity: 0.92,
-          borderOpacity: 0.85,
-        });
-        page.drawText(displayFooter, {
-          x: 13,
-          y: 9.6,
-          size: footerSize,
-          font: fontRegular,
-          color: cFooterSlate,
-          opacity: 0.78,
-        });
       }
       cornerStamped = true;
     }
@@ -225,280 +580,1000 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     const A4_H = 841.89;
 
     // =========================================================================
-    // 2. FRONT COVER PAGE (Inserted at Index 0)
+    // 2. FRONT COVER PAGE (Inserted at Index 0 - Futuristic Digital Notes Layout, Zero Book Feel)
     // =========================================================================
     const coverPage = pdfDoc.insertPage(0, [A4_W, A4_H]);
 
-    // Clean white base + subtle outer border frame
+    // Crisp pure white base
     coverPage.drawRectangle({ x: 0, y: 0, width: A4_W, height: A4_H, color: cWhite });
-    coverPage.drawRectangle({
-      x: 24,
-      y: 24,
-      width: A4_W - 48,
-      height: A4_H - 48,
-      borderColor: cBorder,
-      borderWidth: 1.2,
-    });
 
-    // Top dual-tone academic accent header bar
-    coverPage.drawRectangle({ x: 24, y: A4_H - 36, width: A4_W - 48, height: 12, color: cPrimary });
-    coverPage.drawRectangle({ x: 24, y: A4_H - 40, width: (A4_W - 48) * 0.42, height: 4, color: cCyan });
+    // --- TOP FULL-WIDTH MIDNIGHT-NAVY ORBITAL HERO BANNER ---
+    const heroH = 186;
+    const heroY = A4_H - heroH;
+    coverPage.drawRectangle({ x: 0, y: heroY, width: A4_W, height: heroH, color: cNavyHero });
 
-    // Brand Pill Badge
-    const brandBadgeText = `${siteName.toUpperCase()}  -  VERIFIED ACADEMIC CLOUD`;
-    const badgeW = Math.min(A4_W - 96, fontBold.widthOfTextAtSize(brandBadgeText, 9.5) + 32);
-    coverPage.drawRectangle({
-      x: (A4_W - badgeW) / 2,
-      y: A4_H - 102,
-      width: badgeW,
-      height: 26,
-      color: cLightBg,
-      borderColor: cPrimary,
-      borderWidth: 0.9,
-    });
-    drawCenteredText(coverPage, brandBadgeText, {
-      y: A4_H - 93,
-      font: fontBold,
-      size: 9.5,
-      color: cPrimary,
-    });
-
-    // Main Document Title (wrapped up to 3 lines)
-    const titleLines = wrapTextLines(noteTitle, fontBold, 24, A4_W - 110, 3);
-    let cursorY = A4_H - 160;
-    for (const line of titleLines) {
-      drawCenteredText(coverPage, line, {
-        y: cursorY,
-        font: fontBold,
-        size: 24,
-        color: cInk,
-      });
-      cursorY -= 32;
+    // Subtle geometric dot-matrix pattern in top-right hero corner
+    for (let dx = 416; dx <= 582; dx += 16) {
+      for (let dy = heroY + 16; dy <= A4_H - 16; dy += 16) {
+        coverPage.drawCircle({
+          x: dx,
+          y: dy,
+          size: 0.9,
+          color: cCyanBright,
+          opacity: 0.18,
+        });
+      }
     }
 
-    // Divider line
-    coverPage.drawRectangle({
-      x: A4_W / 2 - 48,
-      y: cursorY + 8,
-      width: 96,
-      height: 3,
+    // Glowing Isometric Prism + Concentric Orbital Rings graphic (right hero)
+    drawOrbitalPrismGraphic(coverPage, {
+      cx: 482,
+      cy: heroY + 72,
+      cCyan,
+      cPrimary,
+      cViolet,
+      cWhite,
+    });
+
+    // Top-Left Hexagonal FSM Emblem
+    drawHexFsmEmblem(coverPage, {
+      cx: 64,
+      cy: A4_H - 48,
+      r: 22,
+      fill: cNavyCard,
+      strokeCyan: cCyan,
+      strokeIndigo: cPrimary,
+      textColor: cWhite,
+      fontBold,
+    });
+
+    // Top-Right Cyan Badge (Non-book: "100% FREE PDF")
+    const topRightPill = "100% FREE PDF";
+    const trPillW = fontBold.widthOfTextAtSize(topRightPill, 9) + 28;
+    const trPillX = A4_W - 42 - trPillW;
+    const trPillY = A4_H - 52;
+    drawRoundedRect(coverPage, {
+      x: trPillX,
+      y: trPillY,
+      width: trPillW,
+      height: 24,
+      radius: 12,
       color: cCyan,
     });
-    cursorY -= 20;
-
-    // Metadata Info Card (Subject / Course / Branch / Year / Pages)
-    const metaPairs = [
-      subject ? `Subject: ${subject}` : null,
-      course || branch ? `Program: ${[course, branch].filter(Boolean).join(" - ")}` : null,
-      year ? `Term: ${year}` : null,
-      `Pages: ${originalPageCount} Study Pages`,
-    ].filter(Boolean);
-
-    const metaBoxH = Math.max(54, metaPairs.length * 20 + 22);
-    const metaBoxW = A4_W - 112;
-    const metaBoxY = cursorY - metaBoxH;
-    coverPage.drawRectangle({
-      x: 56,
-      y: metaBoxY,
-      width: metaBoxW,
-      height: metaBoxH,
-      color: cLightBg,
-      borderColor: cBorder,
-      borderWidth: 1,
-    });
-    let metaLineY = metaBoxY + metaBoxH - 22;
-    for (const item of metaPairs) {
-      drawCenteredText(coverPage, item, {
-        y: metaLineY,
-        font: fontRegular,
-        size: 11,
-        color: cInk,
-      });
-      metaLineY -= 19;
-    }
-
-    // Center QR Showcase Card
-    const qrCardW = 280;
-    const qrCardH = 266;
-    const qrCardX = (A4_W - qrCardW) / 2;
-    const qrCardY = Math.max(132, metaBoxY - qrCardH - 28);
-
-    coverPage.drawRectangle({
-      x: qrCardX,
-      y: qrCardY,
-      width: qrCardW,
-      height: qrCardH,
-      color: cWhite,
-      borderColor: cPrimary,
-      borderWidth: 1.4,
-    });
-
-    if (qrImage) {
-      const bigQrSize = 156;
-      coverPage.drawImage(qrImage, {
-        x: (A4_W - bigQrSize) / 2,
-        y: qrCardY + 88,
-        width: bigQrSize,
-        height: bigQrSize,
-      });
-    }
-
-    drawCenteredText(coverPage, "SCAN TO OPEN LIVE NOTE & AI TOOLS", {
-      y: qrCardY + 66,
+    coverPage.drawText(topRightPill, {
+      x: trPillX + 14,
+      y: trPillY + 8.5,
+      size: 9,
       font: fontBold,
+      color: cNavyHero,
+    });
+
+    // Brand Name & Cloud Subtitle (Left Hero)
+    const brandUpper = siteName.toUpperCase();
+    const brandWords = brandUpper.split(" ");
+    if (brandWords.length >= 3 && fontBold.widthOfTextAtSize(brandUpper, 17) > 250) {
+      const lineA = brandWords.slice(0, 2).join(" ");
+      const lineB = brandWords.slice(2).join(" ");
+      coverPage.drawText(lineA, { x: 42, y: heroY + 78, size: 17, font: fontBold, color: cWhite });
+      coverPage.drawText(lineB, { x: 42, y: heroY + 57, size: 17, font: fontBold, color: cWhite });
+    } else {
+      coverPage.drawText(fitSingleLine(brandUpper, fontBold, 17, 290), {
+        x: 42,
+        y: heroY + 66,
+        size: 17,
+        font: fontBold,
+        color: cWhite,
+      });
+    }
+    coverPage.drawText("VERIFIED ACADEMIC CLOUD", {
+      x: 42,
+      y: heroY + 34,
       size: 9.5,
+      font: fontBold,
+      color: cCyanBright,
+    });
+
+    // Sharp Dual-Tone Indigo + Cyan bottom divider bar beneath Hero
+    coverPage.drawRectangle({ x: 0, y: heroY - 5, width: A4_W * 0.62, height: 5, color: cPrimary });
+    coverPage.drawRectangle({ x: A4_W * 0.62, y: heroY - 5, width: A4_W * 0.38, height: 5, color: cCyan });
+
+    // --- EDITORIAL NOTE TITLE SECTION (Pure White Canvas, Clean Notes Style - Zero Book Feel!) ---
+    const eyebrowText = "DIGITAL STUDY NOTES";
+    const eyebrowW = fontBold.widthOfTextAtSize(eyebrowText, 8.8) + 34;
+    const eyebrowY = heroY - 52;
+    drawRoundedRect(coverPage, {
+      x: 42,
+      y: eyebrowY,
+      width: eyebrowW,
+      height: 23,
+      radius: 11.5,
       color: cPrimary,
     });
-    drawCenteredText(coverPage, siteDomain, {
-      y: qrCardY + 44,
+    coverPage.drawCircle({ x: 54, y: eyebrowY + 11.5, size: 3, color: cCyanBright });
+    coverPage.drawText(eyebrowText, {
+      x: 64,
+      y: eyebrowY + 8,
+      size: 8.8,
       font: fontBold,
-      size: 14,
+      color: cWhite,
+    });
+
+    // Dynamic title sizing so short titles look huge & long titles never collide with the pass card
+    let titleFontSize = 31;
+    let titleLines = wrapTextLines(noteTitle, fontBold, titleFontSize, A4_W - 106, 3);
+    if (titleLines.length === 2) {
+      titleFontSize = 29;
+      titleLines = wrapTextLines(noteTitle, fontBold, titleFontSize, A4_W - 106, 3);
+    } else if (titleLines.length >= 3) {
+      titleFontSize = 23.5;
+      titleLines = wrapTextLines(noteTitle, fontBold, titleFontSize, A4_W - 106, 3);
+    }
+    const titleLineStep = titleFontSize + 9;
+    const titleStartY = eyebrowY - 42;
+    const titleBottomY = titleStartY - (titleLines.length - 1) * titleLineStep - 4;
+
+    // Subtle vertical two-tone indigo/cyan accent bar beside ONLY the title lines
+    const barTopY = titleStartY + titleFontSize * 0.78;
+    const barTotalH = Math.max(38, barTopY - titleBottomY);
+    coverPage.drawRectangle({
+      x: 42,
+      y: titleBottomY + barTotalH * 0.38,
+      width: 4.5,
+      height: barTotalH * 0.62,
+      color: cPrimary,
+    });
+    coverPage.drawRectangle({
+      x: 42,
+      y: titleBottomY,
+      width: 4.5,
+      height: barTotalH * 0.38,
+      color: cCyan,
+    });
+
+    let titleCursorY = titleStartY;
+    for (const line of titleLines) {
+      coverPage.drawText(line, {
+        x: 58,
+        y: titleCursorY,
+        size: titleFontSize,
+        font: fontBold,
+        color: cInk,
+      });
+      titleCursorY -= titleLineStep;
+    }
+
+    // Multi-segment horizontal accent divider with geometric diamond endpoint
+    const divY = Math.max(468, titleBottomY - 24);
+    coverPage.drawRectangle({ x: 42, y: divY, width: 158, height: 3.5, color: cPrimary });
+    coverPage.drawRectangle({ x: 208, y: divY, width: 58, height: 3.5, color: cCyan });
+    coverPage.drawLine({
+      start: { x: 274, y: divY + 1.75 },
+      end: { x: 540, y: divY + 1.75 },
+      thickness: 0.9,
+      color: cBorder,
+    });
+    // Small diamond node at right end
+    coverPage.drawSvgPath("M 5 0 L 10 5 L 5 10 L 0 5 Z", {
+      x: 543,
+      y: divY + 6.75,
+      color: cPrimary,
+    });
+    coverPage.drawSvgPath("M 3 0 L 6 3 L 3 6 L 0 3 Z", {
+      x: 545,
+      y: divY + 4.75,
+      color: cCyan,
+    });
+
+    // --- PERFORATED NOTCHED "NOTE DETAILS PASS" TICKET CARD ---
+    const passX = 42;
+    const passW = A4_W - 84; // 511.28pt
+    const passH = 122;
+    const passY = Math.min(362, divY - passH - 26);
+    const notchFromTop = 43;
+    const perfLineY = passY + passH - notchFromTop;
+
+    drawNotchedPassCard(coverPage, {
+      x: passX,
+      y: passY,
+      width: passW,
+      height: passH,
+      radius: 12,
+      notchRadius: 8.5,
+      notchFromTop,
+      color: cPassBg,
+      borderColor: cBorder,
+      borderWidth: 1.15,
+    });
+
+    // Pass Header (above dashed perforation line)
+    coverPage.drawText("Note Details Pass", {
+      x: passX + 18,
+      y: perfLineY + 15,
+      size: 13,
+      font: fontBold,
       color: cInk,
     });
-    const displayDirectUrl = noteUrl.length > 52 ? `${noteUrl.slice(0, 49)}...` : noteUrl;
-    drawCenteredText(coverPage, displayDirectUrl, {
-      y: qrCardY + 24,
-      font: fontRegular,
+    const verifiedBadge = "VERIFIED PDF";
+    const vbW = fontBold.widthOfTextAtSize(verifiedBadge, 7.8) + 18;
+    const vbX = passX + passW - 18 - vbW;
+    drawRoundedRect(coverPage, {
+      x: vbX,
+      y: perfLineY + 11,
+      width: vbW,
+      height: 19,
+      radius: 5,
+      color: cWhite,
+      borderColor: cBorder,
+      borderWidth: 0.9,
+    });
+    coverPage.drawText(verifiedBadge, {
+      x: vbX + 9,
+      y: perfLineY + 17.5,
+      size: 7.8,
+      font: fontBold,
+      color: cPrimary,
+    });
+
+    // Horizontal Dashed Tear Line
+    coverPage.drawLine({
+      start: { x: passX + 14, y: perfLineY },
+      end: { x: passX + passW - 14, y: perfLineY },
+      thickness: 0.9,
+      color: cMuted,
+      opacity: 0.65,
+      dashArray: [5, 4],
+    });
+
+    // 4 Clean Architectural Spec Columns inside the Pass
+    const programDisplay = [course, branch].filter(Boolean).join(" - ") || "University Notes";
+    const pagesLabel = originalPageCount === 1 ? "1 Page" : `${originalPageCount} Pages`;
+    const specCols = [
+      { label: "SUBJECT", value: subject || "Academic Notes", x: passX + 18, w: 168 },
+      { label: "PROGRAM", value: programDisplay, x: passX + 198, w: 122 },
+      { label: "TERM", value: year || "All Semesters", x: passX + 332, w: 86 },
+      { label: "PAGES", value: pagesLabel, x: passX + 430, w: 72 },
+    ];
+
+    for (let idx = 0; idx < specCols.length; idx++) {
+      const col = specCols[idx];
+      if (idx > 0) {
+        coverPage.drawLine({
+          start: { x: col.x - 9, y: passY + 16 },
+          end: { x: col.x - 9, y: perfLineY - 12 },
+          thickness: 0.75,
+          color: cBorder,
+        });
+      }
+      coverPage.drawText(col.label, {
+        x: col.x,
+        y: perfLineY - 22,
+        size: 7.5,
+        font: fontBold,
+        color: cMuted,
+      });
+      const valLines = wrapTextLines(col.value, fontBold, 10, col.w, 2);
+      let vy = perfLineY - 38;
+      for (const vl of valLines) {
+        coverPage.drawText(vl, {
+          x: col.x,
+          y: vy,
+          size: 10,
+          font: fontBold,
+          color: cInk,
+        });
+        vy -= 13;
+      }
+    }
+
+    // --- MIDNIGHT-NAVY "DIGITAL ACCESS DOCK" QR CARD ---
+    const dockX = 42;
+    const dockW = A4_W - 84;
+    const dockH = 178;
+    const dockY = Math.max(108, passY - dockH - 26);
+
+    // Main rounded midnight-navy container
+    drawRoundedRect(coverPage, {
+      x: dockX,
+      y: dockY,
+      width: dockW,
+      height: dockH,
+      radius: 14,
+      color: cNavyCard,
+    });
+
+    // Subtle glowing cyan left accent bar inside dock
+    drawRoundedRect(coverPage, {
+      x: dockX,
+      y: dockY + 12,
+      width: 6,
+      height: dockH - 24,
+      radius: 3,
+      color: cCyan,
+    });
+
+    // Subtle dark-glass orbital accent rings tucked cleanly inside dock bounds
+    coverPage.drawCircle({
+      x: dockX + dockW - 88,
+      y: dockY + dockH - 64,
+      size: 46,
+      borderColor: cPrimary,
+      borderWidth: 0.85,
+      borderOpacity: 0.28,
+    });
+    coverPage.drawCircle({
+      x: dockX + dockW - 88,
+      y: dockY + dockH - 64,
+      size: 28,
+      borderColor: cCyan,
+      borderWidth: 0.75,
+      borderOpacity: 0.24,
+    });
+
+    // Left QR Module with Pure White Rounded Backing + 4 Glowing Cyan Scanner Viewfinder Brackets
+    const qrBoxSize = 110;
+    const qrBoxX = dockX + 34;
+    const qrBoxY = dockY + (dockH - qrBoxSize) / 2;
+
+    drawRoundedRect(coverPage, {
+      x: qrBoxX,
+      y: qrBoxY,
+      width: qrBoxSize,
+      height: qrBoxSize,
+      radius: 8,
+      color: cWhite,
+    });
+    if (qrImage) {
+      const innerQr = 98;
+      coverPage.drawImage(qrImage, {
+        x: qrBoxX + (qrBoxSize - innerQr) / 2,
+        y: qrBoxY + (qrBoxSize - innerQr) / 2,
+        width: innerQr,
+        height: innerQr,
+      });
+    }
+    drawScannerBrackets(coverPage, {
+      x: qrBoxX,
+      y: qrBoxY,
+      size: qrBoxSize,
+      arm: 16,
+      thickness: 2.3,
+      gap: 6.5,
+      color: cCyanBright,
+    });
+
+    // Center/Right Info Stack inside Digital Access Dock
+    const infoX = qrBoxX + qrBoxSize + 30;
+    coverPage.drawText("Digital Access Dock", {
+      x: infoX,
+      y: dockY + dockH - 36,
+      size: 13.5,
+      font: fontBold,
+      color: cWhite,
+    });
+
+    const scanPillText = "SCAN & OPEN LIVE NOTE";
+    const scanPillW = fontBold.widthOfTextAtSize(scanPillText, 8.5) + 22;
+    const scanPillY = dockY + dockH - 68;
+    drawRoundedRect(coverPage, {
+      x: infoX,
+      y: scanPillY,
+      width: scanPillW,
+      height: 21,
+      radius: 10.5,
+      color: cCyan,
+    });
+    coverPage.drawText(scanPillText, {
+      x: infoX + 11,
+      y: scanPillY + 7.2,
       size: 8.5,
+      font: fontBold,
+      color: cNavyHero,
+    });
+
+    coverPage.drawText(fitSingleLine(siteDomain, fontBold, 15.5, 275), {
+      x: infoX,
+      y: scanPillY - 28,
+      size: 15.5,
+      font: fontBold,
+      color: cWhite,
+    });
+
+    coverPage.drawText("AI Doubt Solver  |  Solved PYQs  |  Zero Ads", {
+      x: infoX,
+      y: scanPillY - 49,
+      size: 9.5,
+      font: fontRegular,
+      color: cIceText,
+    });
+
+    coverPage.drawText(fitSingleLine(noteUrl, fontRegular, 7.8, 270), {
+      x: infoX,
+      y: scanPillY - 68,
+      size: 7.8,
+      font: fontRegular,
       color: cMuted,
     });
 
-    // Tagline & Footer Strip
-    drawCenteredText(coverPage, "Scan for latest updated notes, PYQs, flashcards & Free AI Doubt Solver", {
-      y: 86,
+    // Minimal Futuristic Vertical Barcode Accent on Far-Right edge of Dock
+    const barcodeX = dockX + dockW - 34;
+    const barcodeW = 16;
+    const barPattern = [2.2, 1, 3, 1.2, 1, 2.6, 0.9, 1.8, 2.8, 1, 1.4, 2.4, 0.9, 2.8, 1.2, 1.6, 2.2, 1, 2.6, 1.2, 1.8, 2.4, 1, 2];
+    let by = dockY + 26;
+    for (let b = 0; b < barPattern.length && by < dockY + dockH - 26; b++) {
+      const hBar = barPattern[b];
+      coverPage.drawRectangle({
+        x: barcodeX,
+        y: by,
+        width: barcodeW,
+        height: hBar,
+        color: cWhite,
+        opacity: 0.78,
+      });
+      by += hBar + (b % 3 === 0 ? 3.2 : 2.1);
+    }
+
+    // Subtle Helpful Note Above Footer
+    drawCenteredText(coverPage, "Scan QR anytime for latest updated notes, PYQs & Free AI Study Tools", {
+      y: 62,
       font: fontRegular,
-      size: 10.5,
-      color: cMuted,
+      size: 9.5,
+      color: cSlate,
     });
-    coverPage.drawRectangle({ x: 48, y: 66, width: A4_W - 96, height: 0.8, color: cBorder });
-    drawCenteredText(coverPage, `100% Free Academic Cloud  |  Zero Ads  |  ${siteDomain}`, {
-      y: 44,
+
+    // Bottom Full-Bleed Midnight-Navy Footer Strip
+    coverPage.drawRectangle({ x: 0, y: 0, width: A4_W, height: 34, color: cNavyHero });
+    coverPage.drawRectangle({ x: 0, y: 34, width: A4_W * 0.4, height: 2, color: cCyan });
+    coverPage.drawRectangle({ x: A4_W * 0.4, y: 34, width: A4_W * 0.6, height: 2, color: cPrimary });
+    drawCenteredText(coverPage, `100% FREE ACADEMIC CLOUD   |   ZERO ADS   |   ${siteDomain.toUpperCase()}`, {
+      y: 13.5,
       font: fontBold,
-      size: 9,
-      color: cMuted,
+      size: 8.8,
+      color: cWhite,
     });
 
     // =========================================================================
-    // 3. BACK COVER CTA PAGE (Appended at End)
+    // 3. BACK COVER CTA PAGE (Appended at End - Clean White Sheet + Asymmetric Bento + Scan Pass)
     // =========================================================================
     const backPage = pdfDoc.addPage([A4_W, A4_H]);
-
     backPage.drawRectangle({ x: 0, y: 0, width: A4_W, height: A4_H, color: cWhite });
-    backPage.drawRectangle({
-      x: 24,
-      y: 24,
-      width: A4_W - 48,
-      height: A4_H - 48,
-      borderColor: cBorder,
-      borderWidth: 1.2,
-    });
-    backPage.drawRectangle({ x: 24, y: A4_H - 34, width: A4_W - 48, height: 10, color: cPrimary });
 
-    drawCenteredText(backPage, siteName.toUpperCase(), {
-      y: A4_H - 96,
-      font: fontBold,
-      size: 12,
-      color: cPrimary,
+    // --- TOP-RIGHT DIAGONAL MIDNIGHT-NAVY ORBITAL WEDGE ---
+    const wedgeW = 216;
+    const wedgeH = 210;
+    const wedgeX = A4_W - wedgeW;
+    // Triangle from (0,0) -> (wedgeW, 0) -> (wedgeW, wedgeH) -> Z (top-right corner!)
+    backPage.drawSvgPath(`M 0 0 L ${wedgeW} 0 L ${wedgeW} ${wedgeH} Z`, {
+      x: wedgeX,
+      y: A4_H,
+      color: cNavyHero,
     });
-    drawCenteredText(backPage, "Need More Semester Notes & Solved PYQs?", {
-      y: A4_H - 134,
+    // Crisp cyan glowing hypotenuse accent stripe
+    backPage.drawLine({
+      start: { x: wedgeX, y: A4_H },
+      end: { x: A4_W, y: A4_H - wedgeH },
+      thickness: 3,
+      color: cCyan,
+    });
+
+    // Subtle glowing concentric arcs & dot accents cleanly inside the dark wedge
+    backPage.drawCircle({
+      x: A4_W - 14,
+      y: A4_H - 14,
+      size: 62,
+      borderColor: cCyan,
+      borderWidth: 1.1,
+      borderOpacity: 0.55,
+    });
+    backPage.drawCircle({
+      x: A4_W - 14,
+      y: A4_H - 14,
+      size: 42,
+      borderColor: cPrimary,
+      borderWidth: 1,
+      borderOpacity: 0.65,
+    });
+    backPage.drawCircle({
+      x: A4_W - 14,
+      y: A4_H - 14,
+      size: 24,
+      color: cPrimary,
+      opacity: 0.24,
+    });
+    for (let dx = A4_W - 132; dx <= A4_W - 14; dx += 14) {
+      for (let dy = A4_H - 120; dy <= A4_H - 14; dy += 14) {
+        // Only draw dots safely inside the dark top-right triangle
+        const relX = dx - wedgeX;
+        const relYFromTop = A4_H - dy;
+        if (relYFromTop < (relX / wedgeW) * wedgeH - 12) {
+          backPage.drawCircle({ x: dx, y: dy, size: 0.9, color: cCyanBright, opacity: 0.25 });
+        }
+      }
+    }
+
+    // --- TOP-LEFT BRAND LOCKUP ---
+    drawHexFsmEmblem(backPage, {
+      cx: 64,
+      cy: A4_H - 64,
+      r: 22,
+      fill: cWhite,
+      strokeCyan: cCyan,
+      strokeIndigo: cPrimary,
+      textColor: cInk,
+      fontBold,
+    });
+
+    backPage.drawText("FREE STUDY", {
+      x: 96,
+      y: A4_H - 59,
+      size: 13.5,
       font: fontBold,
-      size: 22,
       color: cInk,
     });
-    drawCenteredText(backPage, "Everything you need for college exams - 100% Free Forever", {
-      y: A4_H - 162,
-      font: fontRegular,
-      size: 11.5,
-      color: cMuted,
+    backPage.drawText("MATERIAL", {
+      x: 96,
+      y: A4_H - 76,
+      size: 13.5,
+      font: fontBold,
+      color: cInk,
+    });
+    const matW = fontBold.widthOfTextAtSize("MATERIAL ", 13.5);
+    backPage.drawText("CLOUD", {
+      x: 96 + matW + 2,
+      y: A4_H - 76,
+      size: 13.5,
+      font: fontBold,
+      color: cPrimary,
     });
 
-    // Feature Highlights Box
-    const featBoxY = A4_H - 306;
-    backPage.drawRectangle({
-      x: 64,
-      y: featBoxY,
-      width: A4_W - 128,
-      height: 118,
-      color: cLightBg,
-      borderColor: cBorder,
+    // Soft Cyan "100% FREE FOREVER" Pill
+    const freePillTxt = "100% FREE FOREVER";
+    const freePillW = fontBold.widthOfTextAtSize(freePillTxt, 8.8) + 24;
+    drawRoundedRect(backPage, {
+      x: 42,
+      y: A4_H - 126,
+      width: freePillW,
+      height: 22,
+      radius: 11,
+      color: cCyanPillBg,
+    });
+    backPage.drawText(freePillTxt, {
+      x: 54,
+      y: A4_H - 118.5,
+      size: 8.8,
+      font: fontBold,
+      color: cCyanPillTxt,
+    });
+
+    // --- BOLD TWO-TONE EDITORIAL HEADLINE ---
+    backPage.drawText("Study Smarter.", {
+      x: 42,
+      y: A4_H - 188,
+      size: 36,
+      font: fontBold,
+      color: cInk,
+    });
+    backPage.drawText("Ace Every Exam.", {
+      x: 42,
+      y: A4_H - 229,
+      size: 36,
+      font: fontBold,
+      color: cPrimary,
+    });
+    backPage.drawText("Your complete digital campus library - zero ads, zero paywalls.", {
+      x: 42,
+      y: A4_H - 257,
+      size: 11,
+      font: fontRegular,
+      color: cSlate,
+    });
+
+    // --- ASYMMETRIC MODERN BENTO GRID (3 Light Tinted Cards + Custom Crisp Vector Icons) ---
+    const bentoX = 42;
+    const bentoW = A4_W - 84; // 511.28pt
+
+    // Card 1: Top Wide Bento Card (AI Doubt Solver & Circle-to-Search)
+    const c1H = 96;
+    const c1Y = A4_H - 376;
+    drawRoundedRect(backPage, {
+      x: bentoX,
+      y: c1Y,
+      width: bentoW,
+      height: c1H,
+      radius: 12,
+      color: cBentoCyanBg,
+      borderColor: cBentoCyanBd,
       borderWidth: 1,
     });
-    const features = [
-      "- Verified B.Tech, BCA, MCA & Diploma Handwritten Notes & Unit PDFs",
-      "- Instant AI Doubt Solver, Circle-to-Search & Interactive Revision Cards",
-      "- Previous Year Question Papers (PYQs), Lab Manuals & Study Community Chat",
-    ];
-    let featY = featBoxY + 86;
-    for (const f of features) {
-      backPage.drawText(f, {
-        x: 84,
-        y: featY,
-        size: 10.5,
-        font: fontRegular,
-        color: cInk,
-      });
-      featY -= 28;
-    }
-
-    // Back Cover QR Card
-    const backQrW = 290;
-    const backQrH = 266;
-    const backQrX = (A4_W - backQrW) / 2;
-    const backQrY = featBoxY - backQrH - 36;
-
-    backPage.drawRectangle({
-      x: backQrX,
-      y: backQrY,
-      width: backQrW,
-      height: backQrH,
+    // Vibrant cyan top bar accent
+    drawRoundedRect(backPage, {
+      x: bentoX + 10,
+      y: c1Y + c1H - 4.5,
+      width: bentoW - 20,
+      height: 4.5,
+      radius: 2.2,
+      color: cCyan,
+    });
+    // Dark-navy Icon Tile with Crisp Glowing Cyan 4-Point AI Sparkle Icon
+    const icon1X = bentoX + 20;
+    const icon1Y = c1Y + 20;
+    drawRoundedRect(backPage, {
+      x: icon1X,
+      y: icon1Y,
+      width: 52,
+      height: 52,
+      radius: 11,
+      color: cNavyCard,
+    });
+    // 4-point primary AI sparkle star + tiny secondary star
+    backPage.drawSvgPath("M 18 4 Q 18 18 32 18 Q 18 18 18 32 Q 18 18 4 18 Q 18 18 18 4 Z", {
+      x: icon1X + 6,
+      y: icon1Y + 42,
+      color: cCyanBright,
+    });
+    backPage.drawSvgPath("M 7 1 Q 7 7 13 7 Q 7 7 7 13 Q 7 7 1 7 Q 7 7 7 1 Z", {
+      x: icon1X + 32,
+      y: icon1Y + 46,
       color: cWhite,
-      borderColor: cPrimary,
-      borderWidth: 1.4,
+      opacity: 0.9,
+    });
+    backPage.drawText("AI Doubt Solver & Circle-to-Search", {
+      x: icon1X + 68,
+      y: c1Y + 56,
+      size: 13.5,
+      font: fontBold,
+      color: cInk,
+    });
+    backPage.drawText("Draw around any diagram or equation for instant step-by-step", {
+      x: icon1X + 68,
+      y: c1Y + 37,
+      size: 9.8,
+      font: fontRegular,
+      color: cSlate,
+    });
+    backPage.drawText("explanations, concise summaries & interactive revision flashcards.", {
+      x: icon1X + 68,
+      y: c1Y + 23,
+      size: 9.8,
+      font: fontRegular,
+      color: cSlate,
     });
 
-    if (qrImage) {
-      const backQrSize = 162;
-      backPage.drawImage(qrImage, {
-        x: (A4_W - backQrSize) / 2,
-        y: backQrY + 82,
-        width: backQrSize,
-        height: backQrSize,
-      });
-    }
+    // Bottom Split Row: Card 2 (Left) & Card 3 (Right)
+    const splitGap = 14;
+    const halfW = (bentoW - splitGap) / 2;
+    const c2H = 108;
+    const c2Y = c1Y - c2H - 14;
 
-    drawCenteredText(backPage, "SCAN QR WITH PHONE CAMERA", {
-      y: backQrY + 58,
-      font: fontBold,
-      size: 10,
+    // Card 2: Verified Notes & PYQs
+    drawRoundedRect(backPage, {
+      x: bentoX,
+      y: c2Y,
+      width: halfW,
+      height: c2H,
+      radius: 12,
+      color: cBentoIndBg,
+      borderColor: cBentoIndBd,
+      borderWidth: 1,
+    });
+    drawRoundedRect(backPage, {
+      x: bentoX + 10,
+      y: c2Y + c2H - 4.5,
+      width: halfW - 20,
+      height: 4.5,
+      radius: 2.2,
       color: cPrimary,
     });
-    drawCenteredText(backPage, siteDomain, {
-      y: backQrY + 34,
+    // Stacked Notes Vector Icon Tile
+    const icon2X = bentoX + 16;
+    const icon2Y = c2Y + 30;
+    drawRoundedRect(backPage, {
+      x: icon2X,
+      y: icon2Y,
+      width: 44,
+      height: 44,
+      radius: 10,
+      color: cBentoIndIcon,
+    });
+    // Back sheet
+    drawRoundedRect(backPage, {
+      x: icon2X + 16,
+      y: icon2Y + 13,
+      width: 16,
+      height: 21,
+      radius: 2,
+      color: cPrimary,
+      opacity: 0.35,
+    });
+    // Front sheet with lines
+    drawRoundedRect(backPage, {
+      x: icon2X + 11,
+      y: icon2Y + 9,
+      width: 16,
+      height: 21,
+      radius: 2,
+      color: cPrimary,
+    });
+    backPage.drawRectangle({ x: icon2X + 14, y: icon2Y + 23, width: 10, height: 1.5, color: cWhite });
+    backPage.drawRectangle({ x: icon2X + 14, y: icon2Y + 18.5, width: 10, height: 1.5, color: cWhite });
+    backPage.drawRectangle({ x: icon2X + 14, y: icon2Y + 14, width: 7, height: 1.5, color: cWhite });
+
+    backPage.drawText("Verified Notes", {
+      x: icon2X + 56,
+      y: c2Y + 69,
+      size: 12,
       font: fontBold,
-      size: 15,
       color: cInk,
     });
-    drawCenteredText(backPage, `https://${siteDomain}`, {
-      y: backQrY + 14,
+    backPage.drawText("& Solved PYQs", {
+      x: icon2X + 56,
+      y: c2Y + 53,
+      size: 12,
+      font: fontBold,
+      color: cInk,
+    });
+    backPage.drawText("B.Tech, BCA, MCA &", {
+      x: icon2X + 56,
+      y: c2Y + 33,
+      size: 8.8,
       font: fontRegular,
-      size: 9,
+      color: cSlate,
+    });
+    backPage.drawText("Diploma Topper PDFs", {
+      x: icon2X + 56,
+      y: c2Y + 21,
+      size: 8.8,
+      font: fontRegular,
+      color: cSlate,
+    });
+
+    // Card 3: Live Study Community
+    const c3X = bentoX + halfW + splitGap;
+    drawRoundedRect(backPage, {
+      x: c3X,
+      y: c2Y,
+      width: halfW,
+      height: c2H,
+      radius: 12,
+      color: cBentoVioBg,
+      borderColor: cBentoVioBd,
+      borderWidth: 1,
+    });
+    drawRoundedRect(backPage, {
+      x: c3X + 10,
+      y: c2Y + c2H - 4.5,
+      width: halfW - 20,
+      height: 4.5,
+      radius: 2.2,
+      color: cViolet,
+    });
+    // Chat Bubbles Vector Icon Tile
+    const icon3X = c3X + 16;
+    const icon3Y = c2Y + 30;
+    drawRoundedRect(backPage, {
+      x: icon3X,
+      y: icon3Y,
+      width: 44,
+      height: 44,
+      radius: 10,
+      color: cBentoVioIcon,
+    });
+    // Primary chat bubble
+    drawRoundedRect(backPage, {
+      x: icon3X + 9,
+      y: icon3Y + 18,
+      width: 19,
+      height: 14,
+      radius: 4,
+      color: cViolet,
+    });
+    // Secondary chat bubble
+    drawRoundedRect(backPage, {
+      x: icon3X + 17,
+      y: icon3Y + 10,
+      width: 17,
+      height: 12,
+      radius: 3.5,
+      color: cViolet,
+      opacity: 0.45,
+    });
+    // Tiny dots inside primary bubble
+    backPage.drawCircle({ x: icon3X + 14.5, y: icon3Y + 25, size: 1.3, color: cWhite });
+    backPage.drawCircle({ x: icon3X + 18.5, y: icon3Y + 25, size: 1.3, color: cWhite });
+    backPage.drawCircle({ x: icon3X + 22.5, y: icon3Y + 25, size: 1.3, color: cWhite });
+
+    backPage.drawText("Live Study", {
+      x: icon3X + 56,
+      y: c2Y + 69,
+      size: 12,
+      font: fontBold,
+      color: cInk,
+    });
+    backPage.drawText("Community", {
+      x: icon3X + 56,
+      y: c2Y + 53,
+      size: 12,
+      font: fontBold,
+      color: cInk,
+    });
+    backPage.drawText("Ask doubts & prep", {
+      x: icon3X + 56,
+      y: c2Y + 33,
+      size: 8.8,
+      font: fontRegular,
+      color: cSlate,
+    });
+    backPage.drawText("with classmates live", {
+      x: icon3X + 56,
+      y: c2Y + 21,
+      size: 8.8,
+      font: fontRegular,
+      color: cSlate,
+    });
+
+    // --- PERFORATED MIDNIGHT-NAVY "SCAN PASS" BOARDING-TICKET QR CARD ---
+    const ticketX = 42;
+    const ticketW = A4_W - 84;
+    const ticketH = 196;
+    const ticketY = Math.max(92, c2Y - ticketH - 24);
+    const splitOffsetX = 186;
+    const splitLineX = ticketX + splitOffsetX;
+
+    drawSplitScanTicket(backPage, {
+      x: ticketX,
+      y: ticketY,
+      width: ticketW,
+      height: ticketH,
+      radius: 14,
+      sideNotchR: 11,
+      splitNotchR: 8.5,
+      splitX: splitOffsetX,
+      color: cNavyCard,
+    });
+
+    // Subtle vertical dashed perforation line at splitLineX
+    backPage.drawLine({
+      start: { x: splitLineX, y: ticketY + 15 },
+      end: { x: splitLineX, y: ticketY + ticketH - 15 },
+      thickness: 1,
+      color: cCyanBright,
+      opacity: 0.4,
+      dashArray: [5, 4],
+    });
+
+    // Subtle dark-glass orbital accent rings tucked cleanly inside ticket bounds
+    backPage.drawCircle({
+      x: ticketX + ticketW - 76,
+      y: ticketY + ticketH - 68,
+      size: 48,
+      borderColor: cPrimary,
+      borderWidth: 0.85,
+      borderOpacity: 0.28,
+    });
+    backPage.drawCircle({
+      x: ticketX + ticketW - 76,
+      y: ticketY + ticketH - 68,
+      size: 28,
+      borderColor: cCyan,
+      borderWidth: 0.75,
+      borderOpacity: 0.22,
+    });
+
+    // Left Stub: "SCAN PASS" + Crisp Pure-White QR + Glowing Cyan Camera Brackets
+    const stubCenterX = ticketX + splitOffsetX / 2 + 4;
+    const stubTitle = "SCAN PASS";
+    const stW = fontBold.widthOfTextAtSize(stubTitle, 8.8);
+    backPage.drawText(stubTitle, {
+      x: stubCenterX - stW / 2,
+      y: ticketY + ticketH - 27,
+      size: 8.8,
+      font: fontBold,
+      color: cCyanBright,
+    });
+
+    const bQrBoxSize = 112;
+    const bQrBoxX = stubCenterX - bQrBoxSize / 2;
+    const bQrBoxY = ticketY + 34;
+    drawRoundedRect(backPage, {
+      x: bQrBoxX,
+      y: bQrBoxY,
+      width: bQrBoxSize,
+      height: bQrBoxSize,
+      radius: 8,
+      color: cWhite,
+    });
+    if (qrImage) {
+      const innerBackQr = 100;
+      backPage.drawImage(qrImage, {
+        x: bQrBoxX + (bQrBoxSize - innerBackQr) / 2,
+        y: bQrBoxY + (bQrBoxSize - innerBackQr) / 2,
+        width: innerBackQr,
+        height: innerBackQr,
+      });
+    }
+    drawScannerBrackets(backPage, {
+      x: bQrBoxX,
+      y: bQrBoxY,
+      size: bQrBoxSize,
+      arm: 16,
+      thickness: 2.3,
+      gap: 6.5,
+      color: cCyanBright,
+    });
+
+    // Right CTA Zone inside Scan Pass Ticket
+    const ctaX = splitLineX + 26;
+    backPage.drawText("Unlock Full Notes Library", {
+      x: ctaX,
+      y: ticketY + ticketH - 42,
+      size: 14,
+      font: fontBold,
+      color: cWhite,
+    });
+
+    const camPillTxt = "SCAN WITH PHONE CAMERA";
+    const camPillW = fontBold.widthOfTextAtSize(camPillTxt, 8.5) + 22;
+    const camPillY = ticketY + ticketH - 76;
+    drawRoundedRect(backPage, {
+      x: ctaX,
+      y: camPillY,
+      width: camPillW,
+      height: 22,
+      radius: 11,
+      color: cCyan,
+    });
+    backPage.drawText(camPillTxt, {
+      x: ctaX + 11,
+      y: camPillY + 7.5,
+      size: 8.5,
+      font: fontBold,
+      color: cNavyHero,
+    });
+
+    backPage.drawText(fitSingleLine(siteDomain, fontBold, 16.5, 274), {
+      x: ctaX,
+      y: camPillY - 32,
+      size: 16.5,
+      font: fontBold,
+      color: cWhite,
+    });
+
+    backPage.drawText("Instant access to updated semester notes & PYQs", {
+      x: ctaX,
+      y: camPillY - 54,
+      size: 9.5,
+      font: fontRegular,
+      color: cIceText,
+    });
+
+    backPage.drawText(`https://${siteDomain}`, {
+      x: ctaX,
+      y: camPillY - 74,
+      size: 8.5,
+      font: fontRegular,
       color: cMuted,
     });
 
-    // Bottom Share Note
-    drawCenteredText(backPage, "Share this PDF freely with classmates & study groups!", {
-      y: 92,
+    // Subtle Tagline above Share Ribbon
+    drawCenteredText(backPage, "Help a classmate prepare faster - forward this PDF freely!", {
+      y: 58,
       font: fontBold,
-      size: 11,
-      color: cInk,
+      size: 9.8,
+      color: cSlate,
     });
-    backPage.drawRectangle({ x: 48, y: 68, width: A4_W - 96, height: 0.8, color: cBorder });
-    drawCenteredText(backPage, `${siteName}  |  https://${siteDomain}`, {
-      y: 44,
-      font: fontRegular,
-      size: 9.5,
-      color: cMuted,
+
+    // --- BOTTOM VIBRANT SHARE RIBBON ---
+    backPage.drawRectangle({ x: 0, y: 0, width: A4_W, height: 36, color: cIndigoDark });
+    // Sleek electric-cyan diagonal left accent corner on the bottom ribbon
+    backPage.drawSvgPath("M 0 0 L 72 0 L 52 36 L 0 36 Z", {
+      x: 0,
+      y: 36,
+      color: cCyan,
+    });
+    drawCenteredText(backPage, "SHARE THIS PDF WITH FRIENDS & WHATSAPP STUDY GROUPS", {
+      y: 14,
+      font: fontBold,
+      size: 9.2,
+      color: cWhite,
     });
 
     const stampedBytes = await pdfDoc.save({ useObjectStreams: true });
@@ -509,7 +1584,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       cornerStamped,
     };
   } catch (err) {
-    console.warn("[PDF-BRANDING] Safe fallback to original PDF:", err?.message || err);
+    console.warn("[PdfBranding] Branding skipped safely, returning original PDF:", err?.message || err);
     return { bytes: pdfBytes, branded: false, originalPages: 0, cornerStamped: false };
   }
 }
