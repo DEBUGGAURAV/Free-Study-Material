@@ -824,35 +824,62 @@ router.post("/login-verify", authLimiter, async (req, res) => {
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
     setAuthCookie(res, req, token);
 
-    // 🚀 Track Active Device Session in Firestore & Memory
+    // 🚀 Track Active Device Session & Persist Accurate Hardware Profile in Firestore & Memory
+    let normalizedPasskeySpecs = null;
     try {
-      const { recordActiveSession } = require("../services/studentSessionService");
+      const { recordActiveSession, normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+      normalizedPasskeySpecs = normalizeDeviceSpecs(
+        req.body?.deviceSpecs || userRecord.deviceSpecs || { deviceName: passkeyRecord.deviceName || "Biometric Passkey Device" },
+        req
+      );
+      const geo = extractGeoFromRequest(req);
       recordActiveSession({
         sessionId,
         userId: userId || userRecord.id,
         req,
         tokenVersion: payload.v,
-        deviceSpecs: req.body?.deviceSpecs || { label: passkeyRecord.deviceName || "Biometric Passkey Device" },
+        deviceSpecs: normalizedPasskeySpecs,
       }).catch(() => {});
+
+      if (db && (userId || userRecord.id)) {
+        db.collection("users").doc(userId || userRecord.id).set({
+          lastLoginAt: new Date().toISOString(),
+          lastIp: geo.ip,
+          lastLocation: geo.location || "",
+          deviceSpecs: normalizedPasskeySpecs,
+        }, { merge: true }).catch(() => {});
+      }
     } catch (_) {}
 
-    // Audit Notice to Telegram Security Bot
+    // Audit Notice to Telegram Security Bot (with rich user, geo & hardware telemetry)
     setImmediate(() => {
+      const { extractGeoFromRequest } = require("../services/studentSessionService");
+      const geo = extractGeoFromRequest(req);
       sendTelegramAuthNotice({
         event: "LOGIN",
         user: {
+          id: userId || userRecord.id,
+          role: payload.role,
           name: isMasterAdmin ? "Master Administrator" : (userRecord.name || "Scholar"),
           email: userRecord.email,
           mobile: userRecord.mobile || "N/A",
           college: isMasterAdmin ? "Central Administration" : (userRecord.college || "N/A"),
+          course: userRecord.course || "",
+          branch: userRecord.branch || "",
+          semester: userRecord.semester || "",
+          rollNumber: userRecord.rollNumber || "",
           year: isMasterAdmin ? "Faculty" : (userRecord.year || "N/A"),
-          ip: getClientIp(req),
-          deviceSpecs: req.body?.deviceSpecs || { deviceName: passkeyRecord.deviceName || "Biometric Passkey Device" },
+          authProvider: "passkey",
+          ip: geo.ip || getClientIp(req),
+          location: geo.location,
+          isp: geo.isp,
+          deviceSpecs: normalizedPasskeySpecs || req.body?.deviceSpecs || userRecord.deviceSpecs,
           userAgent: req.headers["user-agent"],
         },
         method: `Passkey / Biometric (${passkeyRecord.deviceName || "Device Sensor"})`,
-        deviceSpecs: req.body?.deviceSpecs || { deviceName: passkeyRecord.deviceName || "Biometric Passkey Device" },
+        deviceSpecs: normalizedPasskeySpecs || req.body?.deviceSpecs || userRecord.deviceSpecs,
         userAgent: req.headers["user-agent"],
+        reqHeaders: req.headers,
       }).catch(() => {});
     });
 

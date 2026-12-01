@@ -435,10 +435,23 @@ export default function App() {
       .catch(() => {});
   }, []);
 
-  // 🟢 Live Presence Pulse: Informs Admin Studio that student is active/online on site (0 DB load)
+  // 🟢 Live Presence Pulse & One-Time Session Hardware Sync (0 DB bloat)
   useEffect(() => {
     if (!currentUser?.id) return;
     api.sendHeartbeat().catch(() => {});
+
+    // Sync full accurate hardware specs (OS, GPU, RAM, Quota, Network, Screen) once per session
+    try {
+      const syncKey = `fsm_hw_synced_v2_${currentUser.id}`;
+      if (typeof sessionStorage !== "undefined" && !sessionStorage.getItem(syncKey)) {
+        sessionStorage.setItem(syncKey, "1");
+        setTimeout(() => {
+          if (typeof navigator === "undefined" || navigator.onLine !== false) {
+            api.syncDeviceSpecs().catch(() => {});
+          }
+        }, 1200);
+      }
+    } catch (_) {}
 
     const hbInterval = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "visible") {

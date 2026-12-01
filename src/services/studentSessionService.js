@@ -220,6 +220,114 @@ function extractClientIp(req) {
 }
 
 /**
+ * Extract rich geographic & ISP telemetry from Cloudflare / reverse-proxy headers
+ */
+function extractGeoFromRequest(req) {
+  const ip = extractClientIp(req);
+  const h = (req && req.headers) || {};
+  const clean = (v) => (typeof v === "string" ? v.trim() : "");
+  const city = clean(h["cf-ipcity"] || h["x-vercel-ip-city"] || h["x-geo-city"]);
+  const region = clean(h["cf-region"] || h["x-vercel-ip-country-region"] || h["x-geo-region"]);
+  const country = clean(h["cf-ipcountry"] || h["x-vercel-ip-country"] || h["x-geo-country"]);
+  const timezone = clean(h["cf-timezone"] || h["x-vercel-ip-timezone"]);
+  const isp = clean(h["cf-asorganization"] || h["x-cf-asorganization"] || "");
+  const parts = [city, region, country].filter(Boolean);
+  const location = parts.length > 0 ? parts.join(", ") : "";
+  return { ip, city, region, country, location, timezone, isp };
+}
+
+/**
+ * Normalize & preserve ALL rich client hardware, display, GPU, storage, network, battery, and geo fields.
+ * Never strips client fields or fabricates fake RAM/mobile values.
+ */
+function normalizeDeviceSpecs(rawSpecs = null, req = null) {
+  const s = rawSpecs && typeof rawSpecs === "object" ? rawSpecs : {};
+  const ua = String(req?.headers?.["user-agent"] || s.userAgent || "");
+  const geo = req ? extractGeoFromRequest(req) : { ip: "", city: "", region: "", country: "", location: "", timezone: "", isp: "" };
+  const parsed = formatDeviceIdentifier({ ua, deviceSpecs: s, req });
+
+  const str = (val, max = 120) => (val !== undefined && val !== null ? String(val).trim().slice(0, max) : "");
+  const numOrNull = (val) => {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  const cores = numOrNull(s.cores);
+  const memoryGB = numOrNull(s.memoryGB);
+  const memoryCapped = Boolean(s.memoryCapped || (memoryGB !== null && memoryGB >= 8));
+  const memoryLabel =
+    str(s.memoryLabel, 60) ||
+    (memoryGB !== null ? (memoryCapped ? `${memoryGB} GB+ RAM (Browser Cap)` : `${memoryGB} GB RAM`) : "");
+
+  const isMobile =
+    typeof s.isMobile === "boolean"
+      ? s.isMobile
+      : parsed.deviceType === "mobile";
+
+  const quotaGB = numOrNull(s.browserQuotaGB) ?? (numOrNull(s.storageGB) !== null && numOrNull(s.storageGB) < 32 ? numOrNull(s.storageGB) : 0);
+  const usageMB = numOrNull(s.browserUsageMB) ?? 0;
+  const romGB = numOrNull(s.realRomGB) ?? numOrNull(s.romGB) ?? (numOrNull(s.storageGB) >= 32 ? numOrNull(s.storageGB) : null);
+  const realRomLabel =
+    str(s.realRomLabel, 80) ||
+    (s.storage && !String(s.storage).includes("Fast Storage") ? str(s.storage, 80) : "") ||
+    (romGB ? `~${romGB} GB ${isMobile ? "ROM" : "SSD"} (Est.)` : "");
+
+  return {
+    deviceName: str(s.deviceName || parsed.deviceName, 140),
+    deviceType: str(s.deviceType || parsed.deviceType || (isMobile ? "mobile" : "desktop"), 24),
+    brand: str(s.brand || parsed.brand, 60),
+    model: str(s.model, 80),
+    os: str(s.os || parsed.os, 50),
+    osVersion: str(s.osVersion, 32),
+    architecture: str(s.architecture, 40),
+    bitness: str(s.bitness, 12),
+    browser: str(s.browser || parsed.browser, 50),
+    browserVersion: str(s.browserVersion, 24),
+    browserWithVer: str(s.browserWithVer || (s.browser && s.browserVersion ? `${s.browser} ${s.browserVersion}` : parsed.browser), 64),
+    appMode: str(s.appMode || "Web Browser", 32),
+    cores,
+    memoryGB,
+    memoryCapped,
+    memoryLabel,
+    gpuRenderer: str(s.gpuRenderer, 100),
+    gpuVendor: str(s.gpuVendor, 60),
+    tier: str(s.tier || "mid", 24),
+    label: str(s.label || s.deviceName || parsed.deviceName, 140),
+    isMobile,
+    isTouch: Boolean(s.isTouch),
+    maxTouchPoints: numOrNull(s.maxTouchPoints) ?? 0,
+    screen: str(s.screen || parsed.screen, 32),
+    viewport: str(s.viewport, 32),
+    pixelRatio: numOrNull(s.pixelRatio),
+    colorDepth: numOrNull(s.colorDepth),
+    storage: realRomLabel,
+    storageGB: romGB,
+    romGB,
+    realRomGB: romGB,
+    realRomLabel,
+    browserQuotaGB: quotaGB,
+    browserUsageMB: usageMB,
+    networkType: str(s.networkType, 32),
+    downlinkMbps: numOrNull(s.downlinkMbps),
+    rttMs: numOrNull(s.rttMs),
+    saveData: Boolean(s.saveData),
+    batteryLevel: numOrNull(s.batteryLevel),
+    batteryCharging: typeof s.batteryCharging === "boolean" ? s.batteryCharging : null,
+    timezone: str(s.timezone || geo.timezone, 64),
+    language: str(s.language, 32),
+    pagePath: str(s.pagePath, 120),
+    ip: geo.ip || str(s.ip, 64),
+    location: geo.location || str(s.location, 100),
+    city: geo.city || str(s.city, 50),
+    region: geo.region || str(s.region, 50),
+    country: geo.country || str(s.country, 50),
+    isp: geo.isp || str(s.isp, 80),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/**
  * Decode common Android manufacturer model numbers to human-friendly brand names
  */
 function decodeAndroidModel(rawModel) {
@@ -335,7 +443,11 @@ function formatDeviceIdentifier({ ua = "", deviceSpecs = null, req = null }) {
   } else if (/Windows NT 10.0/i.test(ua) || chPlatform === "Windows") {
     deviceType = "desktop";
     brand = "Windows PC";
-    os = "Windows 10/11";
+    const chPlatVer = req?.headers?.["sec-ch-ua-platform-version"]
+      ? String(req.headers["sec-ch-ua-platform-version"]).replace(/['"]/g, "").trim()
+      : "";
+    const winMajor = chPlatVer ? parseInt(chPlatVer.split(".")[0], 10) : NaN;
+    os = !isNaN(winMajor) ? (winMajor >= 13 ? "Windows 11" : "Windows 10") : "Windows 10/11";
   } else if (/Windows/i.test(ua)) {
     deviceType = "desktop";
     brand = "Windows PC";
@@ -1114,6 +1226,8 @@ async function cleanRevokedSessions() {
 
 module.exports = {
   extractClientIp,
+  extractGeoFromRequest,
+  normalizeDeviceSpecs,
   pruneInactiveSessions,
   cleanRevokedSessions,
   recordActiveSession,

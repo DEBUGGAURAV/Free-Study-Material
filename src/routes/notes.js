@@ -2225,6 +2225,11 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
       if (shouldDispatchStreamNotice(userKey, note.id || id, actionType)) {
         const isStudent = requestingUser.id && requestingUser.id !== "admin-root";
         const studentDisplayName = requestingUser.name || (isStudent ? "Student Scholar" : "Administrator");
+        let geoInfo = { ip: clientIp, location: "", isp: "" };
+        try {
+          const { extractGeoFromRequest } = require("../services/studentSessionService");
+          geoInfo = extractGeoFromRequest(req);
+        } catch (_) {}
 
         sendTelegramAuthNotice({
           event: actionType,
@@ -2232,9 +2237,16 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
             id: requestingUser.id,
             name: studentDisplayName,
             email: requestingUser.email || "N/A",
+            role: requestingUser.role || (isStudent ? "student" : "admin"),
             mobile: requestingUser.mobile || (isStudent ? "N/A" : "Admin Session"),
             college: requestingUser.college || (isStudent ? "N/A" : "Central Administration"),
+            branch: requestingUser.branch || "",
             year: requestingUser.year || (isStudent ? "N/A" : "Master Admin"),
+            ip: geoInfo.ip || clientIp,
+            location: geoInfo.location || "",
+            isp: geoInfo.isp || "",
+            deviceSpecs: requestingUser.deviceSpecs || null,
+            userAgent: req.headers["user-agent"],
           },
           note: {
             id: note.id || id,
@@ -2248,6 +2260,9 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
             downloadsCount: note.downloadsCount || 0,
           },
           method: streamRealSource,
+          deviceSpecs: requestingUser.deviceSpecs || null,
+          userAgent: req.headers["user-agent"],
+          reqHeaders: req.headers,
         }).catch((err) => console.warn("[STREAM-TELEGRAM-NOTICE] Notice error:", err.message));
       }
     }

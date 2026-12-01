@@ -1,6 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from "react";
 import { X, User, Lock, CheckCircle2, AlertCircle, Key, Shield, Eye, EyeOff, Trash2, Database, HardDrive, RefreshCw, FileText, Clock, Pin, LogOut, ShieldAlert, Smartphone, Laptop, Activity, Sparkles, Copy, Check, MessageSquare, Layers, Zap } from "lucide-react";
-import { api, getClientDeviceSpecs } from "../api";
+import { api, getClientDeviceSpecs, getClientDeviceSpecsAsync } from "../api";
 import { registerDevicePasskey, isPasskeySupported } from "../utils/passkeyClient";
 import { detectClientHardwareProfile } from "../utils/hardwareAdaptiveEngine";
 import { getStorageUsage } from "../utils/p2pMesh";
@@ -75,6 +75,7 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
   const [pinnedIds, setPinnedIds] = useState([]);
   const [dynamicLRUCapacity, setDynamicLRUCapacity] = useState(5);
   const hwProfile = detectClientHardwareProfile();
+  const [clientSpecs, setClientSpecs] = useState(() => getClientDeviceSpecs());
 
   // Circle to Search Notes State (48h auto-expire default)
   const [storedCircleNotes, setStoredCircleNotes] = useState([]);
@@ -181,7 +182,18 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
     try {
       setRefreshingStorage(true);
       setRefreshSuccess(false);
-      await Promise.all([fetchStorageInfo(), loadStoredNotes(), loadStoredCircleNotes()]);
+      const [freshSpecs] = await Promise.all([
+        getClientDeviceSpecsAsync(500).catch(() => getClientDeviceSpecs(true)),
+        fetchStorageInfo(),
+        loadStoredNotes(),
+        loadStoredCircleNotes(),
+      ]);
+      if (freshSpecs) {
+        setClientSpecs(freshSpecs);
+        if (currentUser?.id && api.syncDeviceSpecs) {
+          api.syncDeviceSpecs(freshSpecs).catch(() => {});
+        }
+      }
       const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       setLastRefreshedAt(nowStr);
       setRefreshSuccess(true);
@@ -256,23 +268,20 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
   };
 
   useEffect(() => {
-    if (isOpen && currentUser?.id && api.syncDeviceSpecs) {
-      try {
-        const fullSpecs = getClientDeviceSpecs();
-        api.syncDeviceSpecs({
-          cores: hwProfile.cores,
-          memoryGB: hwProfile.memoryGB,
-          tier: hwProfile.tier,
-          label: hwProfile.label,
-          isMobile: hwProfile.isMobile,
-          storage: fullSpecs.storage,
-          storageGB: fullSpecs.storageGB,
-          romGB: fullSpecs.romGB,
-          realRomGB: fullSpecs.realRomGB,
-          browserQuotaGB: fullSpecs.browserQuotaGB,
-        }).catch(() => {});
-      } catch (_) {}
-    }
+    if (!isOpen) return;
+    let active = true;
+    getClientDeviceSpecsAsync(500)
+      .then((freshSpecs) => {
+        if (!active || !freshSpecs) return;
+        setClientSpecs(freshSpecs);
+        if (currentUser?.id && api.syncDeviceSpecs) {
+          api.syncDeviceSpecs(freshSpecs).catch(() => {});
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [isOpen, currentUser?.id]);
 
   useEffect(() => {
@@ -1506,46 +1515,88 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                 </button>
               </div>
 
-              {/* Physical Device ROM Specification */}
+              {/* Live Accurate Device & Hardware Specification Card */}
               <div
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  padding: "8px 12px",
+                  padding: "12px 14px",
                   background: "#ffffff",
                   border: "1px solid #bae6fd",
-                  borderRadius: "8px",
+                  borderRadius: "10px",
                   marginBottom: "12px",
-                  flexWrap: "wrap",
-                  gap: "6px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span style={{ fontSize: "1.1rem" }}>{hwProfile.isMobile ? "📱" : "💻"}</span>
-                  <div>
-                    <div style={{ fontSize: "0.78rem", fontWeight: 700, color: "#0f172a" }}>
-                      Physical Device ROM / Storage
-                    </div>
-                    <div style={{ fontSize: "0.68rem", color: "#64748b" }}>
-                      {hwProfile.cores} Cores • {hwProfile.memoryGB} GB {hwProfile.label?.includes("Mac") ? "Unified Memory" : "RAM"} • {hwProfile.isMobile ? (hwProfile.label?.includes("iPhone") ? "Apple NVMe Flash" : "Internal UFS / Flash") : (hwProfile.label?.includes("Mac") ? "Apple Unified SSD" : "High-Speed SSD")}
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "9px", minWidth: 0 }}>
+                    <span style={{ fontSize: "1.2rem" }}>{clientSpecs.isMobile ? "📱" : "💻"}</span>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#0f172a" }}>
+                        {clientSpecs.brand || "Active Device"}{clientSpecs.model ? ` • ${clientSpecs.model}` : ""}
+                      </div>
+                      <div style={{ fontSize: "0.7rem", color: "#475569", fontWeight: 600 }}>
+                        {clientSpecs.os || "OS"}{clientSpecs.architecture ? ` (${clientSpecs.architecture})` : ""} • {clientSpecs.browserWithVer || clientSpecs.browser || "Browser"} • {clientSpecs.appMode || "Web Browser"}
+                      </div>
                     </div>
                   </div>
+                  <span
+                    style={{
+                      fontWeight: 800,
+                      fontSize: "0.76rem",
+                      color: "#0369a1",
+                      background: "#e0f2fe",
+                      border: "1px solid #7dd3fc",
+                      padding: "3px 9px",
+                      borderRadius: "6px",
+                    }}
+                  >
+                    💾 {storageInfo ? `${(Number(storageInfo.quotaMB) / 1024).toFixed(1)} GB Quota` : (clientSpecs.browserQuotaGB > 0 ? `${clientSpecs.browserQuotaGB} GB Quota` : (clientSpecs.realRomLabel || "Calculating..."))}
+                  </span>
                 </div>
-                <span
-                  style={{
-                    fontWeight: 800,
-                    fontSize: "0.85rem",
-                    color: "#0369a1",
-                    background: "#e0f2fe",
-                    border: "1px solid #7dd3fc",
-                    padding: "3px 10px",
-                    borderRadius: "6px",
-                    letterSpacing: "0.2px",
-                  }}
-                >
-                  💾 {hwProfile.realRomLabel || `${hwProfile.realRomGB || 128} GB ROM`}
-                </span>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px", fontSize: "0.71rem" }}>
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "7px", padding: "6px 9px" }}>
+                    <div style={{ color: "#64748b", fontWeight: 700, fontSize: "0.64rem", textTransform: "uppercase" }}>CPU &amp; Memory</div>
+                    <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px" }}>
+                      {clientSpecs.cores || hwProfile.cores} Logical Threads • {clientSpecs.memoryLabel || hwProfile.memoryLabel || "Browser Hidden"}
+                    </div>
+                  </div>
+                  {clientSpecs.gpuRenderer && (
+                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "7px", padding: "6px 9px" }}>
+                      <div style={{ color: "#64748b", fontWeight: 700, fontSize: "0.64rem", textTransform: "uppercase" }}>Graphics (GPU)</div>
+                      <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px", wordBreak: "break-word" }}>
+                        {clientSpecs.gpuRenderer}
+                      </div>
+                    </div>
+                  )}
+                  {clientSpecs.screen && (
+                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "7px", padding: "6px 9px" }}>
+                      <div style={{ color: "#64748b", fontWeight: 700, fontSize: "0.64rem", textTransform: "uppercase" }}>Display &amp; Input</div>
+                      <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px" }}>
+                        {clientSpecs.screen}{clientSpecs.pixelRatio ? ` @ ${clientSpecs.pixelRatio}x` : ""} • {clientSpecs.isTouch ? `Touch (${clientSpecs.maxTouchPoints || 1}pt)` : "Desktop Pointer"}
+                      </div>
+                    </div>
+                  )}
+                  <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "7px", padding: "6px 9px" }}>
+                    <div style={{ color: "#64748b", fontWeight: 700, fontSize: "0.64rem", textTransform: "uppercase" }}>Est. Device Storage</div>
+                    <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px" }}>
+                      {clientSpecs.realRomLabel || clientSpecs.storage || "~256 GB Storage (Est.)"}
+                    </div>
+                  </div>
+                  {(clientSpecs.networkType || clientSpecs.downlinkMbps !== null || clientSpecs.batteryLevel !== null) && (
+                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "7px", padding: "6px 9px" }}>
+                      <div style={{ color: "#64748b", fontWeight: 700, fontSize: "0.64rem", textTransform: "uppercase" }}>Network &amp; Power</div>
+                      <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px" }}>
+                        {[
+                          clientSpecs.networkType || "",
+                          clientSpecs.downlinkMbps !== null ? `${clientSpecs.downlinkMbps} Mbps` : "",
+                          clientSpecs.batteryLevel !== null ? `🔋 ${clientSpecs.batteryLevel}%${clientSpecs.batteryCharging ? " ⚡" : ""}` : "",
+                        ].filter(Boolean).join(" • ") || "Active"}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Primary Metric: Stored Offline Notes Vault */}
@@ -1564,7 +1615,7 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                 </span>
               </div>
               <div style={{ fontSize: "0.68rem", color: "#475569", marginBottom: "8px", lineHeight: "1.4" }}>
-                ℹ️ Assigned by Chrome browser sandbox for offline study notes &amp; fast PDF canvas. Your saved offline study notes use {totalNotesMB} MB.
+                ℹ️ Assigned by {clientSpecs.browser || "your browser"} sandbox for offline study notes &amp; fast PDF canvas. Browsers cap RAM telemetry at 8 GB and sandbox physical disk size for privacy.
               </div>
 
               {/* Progress Bar */}

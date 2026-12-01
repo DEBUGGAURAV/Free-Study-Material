@@ -398,43 +398,59 @@ router.post("/register-telegram-verify", authLimiter, async (req, res) => {
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
     setAuthCookie(res, req, token);
 
-    // 🚀 Track Active Device Session in Firestore
+    // 🚀 Track Active Device Session & Persist Normalized Device Specs in Firestore
+    const { recordActiveSession, normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+    const regTgGeo = extractGeoFromRequest(req);
+    const regTgSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || newUser.deviceSpecs, req);
     try {
-      const { recordActiveSession } = require("../services/studentSessionService");
       recordActiveSession({
         sessionId,
         userId,
         req,
         tokenVersion: 1,
-        deviceSpecs: req.body?.deviceSpecs,
+        deviceSpecs: regTgSpecs,
       }).catch(() => {});
+      if (db && userId) {
+        db.collection("users").doc(userId).set({
+          lastIp: regTgGeo.ip,
+          lastLocation: regTgGeo.location || "",
+          deviceSpecs: regTgSpecs,
+        }, { merge: true }).catch(() => {});
+      }
     } catch (_) {}
 
     // ⚡ Cache user in RAM cache for instant 0ms lookup
-    ramCache.set(`auth_user_${cleanEmail}`, { userRecord: newUser, docId: userId }, 600);
+    ramCache.set(`auth_user_${cleanEmail}`, { userRecord: { ...newUser, deviceSpecs: regTgSpecs }, docId: userId }, 600);
     // Cache user metadata in dedicated Turso Cache Database
     cacheUserInTurso({ ...newUser, id: userId, passwordHash: hashedPassword }).catch(() => {});
 
-    // Send Real-time Telegram Security Notice to Security Bot with full manual + telegram breakdown
+    // Send Real-time Telegram Security Notice to Security Bot with full user + geo + hardware breakdown
     sendTelegramAuthNotice({
       event: "REGISTER",
       user: {
+        id: userId,
+        role: payload.role,
         name: newUser.name,
         userInputName: rawName || newUser.userInputName || "Scholar",
         telegramName: tgName,
         email: newUser.email,
         mobile: newUser.mobile,
         college: newUser.college,
+        course: newUser.course || "",
+        branch: newUser.branch || "",
         year: newUser.year,
-        ip: getClientIp(req),
+        ip: regTgGeo.ip || getClientIp(req),
+        location: regTgGeo.location,
+        isp: regTgGeo.isp,
         telegramDetails: tgDetails || null,
-        deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+        deviceSpecs: regTgSpecs,
         userAgent: req.headers["user-agent"],
       },
       photoUrl: null,
       method: "Telegram Bot Verification",
-      deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+      deviceSpecs: regTgSpecs,
       userAgent: req.headers["user-agent"],
+      reqHeaders: req.headers,
     }).catch(() => {});
 
     return res.status(201).json({
@@ -873,35 +889,51 @@ router.post("/register-verify-otp", authLimiter, async (req, res) => {
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
     setAuthCookie(res, req, token);
 
-    // 🚀 Track Active Device Session in Firestore
+    // 🚀 Track Active Device Session & Persist Normalized Device Specs in Firestore
+    const { recordActiveSession, normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+    const regOtpGeo = extractGeoFromRequest(req);
+    const regOtpSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || newUser.deviceSpecs, req);
     try {
-      const { recordActiveSession } = require("../services/studentSessionService");
       recordActiveSession({
         sessionId,
         userId,
         req,
         tokenVersion: 1,
-        deviceSpecs: req.body?.deviceSpecs,
+        deviceSpecs: regOtpSpecs,
       }).catch(() => {});
+      if (db && userId) {
+        db.collection("users").doc(userId).set({
+          lastIp: regOtpGeo.ip,
+          lastLocation: regOtpGeo.location || "",
+          deviceSpecs: regOtpSpecs,
+        }, { merge: true }).catch(() => {});
+      }
     } catch (_) {}
 
     // Send Real-time Telegram Security Notice to Security Bot
     sendTelegramAuthNotice({
       event: "REGISTER",
       user: {
+        id: userId,
+        role: payload.role,
         name: newUser.name,
         email: newUser.email,
         mobile: newUser.mobile,
         college: newUser.college,
+        course: newUser.course || "",
+        branch: newUser.branch || "",
         year: newUser.year,
-        ip: getClientIp(req),
-        deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+        ip: regOtpGeo.ip || getClientIp(req),
+        location: regOtpGeo.location,
+        isp: regOtpGeo.isp,
+        deviceSpecs: regOtpSpecs,
         userAgent: req.headers["user-agent"],
       },
       photoUrl: null,
       method: "Manual Form (Brevo OTP Verified)",
-      deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+      deviceSpecs: regOtpSpecs,
       userAgent: req.headers["user-agent"],
+      reqHeaders: req.headers,
     }).catch(() => {});
 
     // ⚡ Cache user in RAM cache for instant 0ms lookup
@@ -1062,35 +1094,51 @@ router.post("/register", authLimiter, async (req, res) => {
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
     setAuthCookie(res, req, token);
 
-    // 🚀 Track Active Device Session in Firestore
+    // 🚀 Track Active Device Session & Persist Normalized Device Specs in Firestore
+    const { recordActiveSession, normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+    const regFormGeo = extractGeoFromRequest(req);
+    const regFormSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || newUser.deviceSpecs, req);
     try {
-      const { recordActiveSession } = require("../services/studentSessionService");
       recordActiveSession({
         sessionId,
         userId,
         req,
         tokenVersion: 1,
-        deviceSpecs: req.body?.deviceSpecs,
+        deviceSpecs: regFormSpecs,
       }).catch(() => {});
+      if (db && userId) {
+        db.collection("users").doc(userId).set({
+          lastIp: regFormGeo.ip,
+          lastLocation: regFormGeo.location || "",
+          deviceSpecs: regFormSpecs,
+        }, { merge: true }).catch(() => {});
+      }
     } catch (_) {}
 
     // Send Real-time Telegram Security Notice to Security Bot
     sendTelegramAuthNotice({
       event: "REGISTER",
       user: {
+        id: userId,
+        role: payload.role,
         name: newUser.name,
         email: newUser.email,
         mobile: newUser.mobile,
         college: newUser.college,
+        course: newUser.course || "",
+        branch: newUser.branch || "",
         year: newUser.year,
-        ip: getClientIp(req),
-        deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+        ip: regFormGeo.ip || getClientIp(req),
+        location: regFormGeo.location,
+        isp: regFormGeo.isp,
+        deviceSpecs: regFormSpecs,
         userAgent: req.headers["user-agent"],
       },
       photoUrl: null,
       method: "Manual Form Registration",
-      deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+      deviceSpecs: regFormSpecs,
       userAgent: req.headers["user-agent"],
+      reqHeaders: req.headers,
     }).catch(() => {});
 
     // ⚡ Cache user in RAM cache for instant 0ms lookup
@@ -1296,34 +1344,50 @@ router.post("/google", authLimiter, async (req, res) => {
         });
       }
 
-      // Record login event in background (Zero blocking delay for instant fast login)
+      // Record login event & persist full accurate deviceSpecs in background (Zero blocking delay)
       setImmediate(async () => {
+        const { normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+        const geo = extractGeoFromRequest(req);
+        const normalizedSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || userData.deviceSpecs, req);
         try {
           if (db && docId) {
-            await db.collection("users").doc(docId).update({
+            await db.collection("users").doc(docId).set({
               lastLoginAt: new Date().toISOString(),
               authProvider: "google",
-            });
+              lastIp: geo.ip,
+              lastLocation: geo.location || "",
+              deviceSpecs: normalizedSpecs,
+            }, { merge: true });
           }
         } catch (_) {}
 
-        // Dispatch Real-time Telegram Security Alert with Google Photo & Details in background
+        // Dispatch Real-time Telegram Security Alert with Google Photo & Rich Telemetry in background
         sendTelegramAuthNotice({
           event: "LOGIN",
           user: {
+            id: docId || userData.id,
+            role: userData.role || (verifiedEmail === MAIN_ADMIN_EMAIL ? "admin" : "student"),
             name: userData.name || verifiedName,
             email: userData.email || verifiedEmail,
             mobile: userData.mobile || "N/A",
             college: userData.college || "N/A",
+            course: userData.course || "",
+            branch: userData.branch || "",
+            semester: userData.semester || "",
+            rollNumber: userData.rollNumber || "",
             year: userData.year || "N/A",
-            ip: getClientIp(req),
-            deviceSpecs: req.body?.deviceSpecs || userData.deviceSpecs,
+            authProvider: "google",
+            ip: geo.ip || getClientIp(req),
+            location: geo.location,
+            isp: geo.isp,
+            deviceSpecs: normalizedSpecs,
             userAgent: req.headers["user-agent"],
           },
           photoUrl: verifiedPicture || null,
           method: "Continue with Google (Fast 1-Click)",
-          deviceSpecs: req.body?.deviceSpecs || userData.deviceSpecs,
+          deviceSpecs: normalizedSpecs,
           userAgent: req.headers["user-agent"],
+          reqHeaders: req.headers,
         }).catch(() => {});
       });
 
@@ -2059,53 +2123,29 @@ router.post("/login", authLimiter, async (req, res) => {
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
     setAuthCookie(res, req, token);
 
-    // 🚀 Background non-blocking operations: sessions, device specs, login time, and telegram alert
+    // 🚀 Background non-blocking operations: sessions, full accurate device specs, login time, and telegram alert
     setImmediate(async () => {
+      const { recordActiveSession, normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+      const geo = extractGeoFromRequest(req);
+      const normalizedSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || userRecord.deviceSpecs, req);
+
       try {
-        const { recordActiveSession } = require("../services/studentSessionService");
         recordActiveSession({
           sessionId,
           userId: docId || "admin-root",
           req,
           tokenVersion: payload.v,
-          deviceSpecs: req.body?.deviceSpecs,
+          deviceSpecs: normalizedSpecs,
         }).catch(() => {});
       } catch (_) {}
 
       if (db && docId) {
         try {
-          await db.collection("users").doc(docId).update({
-            lastLoginAt: new Date().toISOString(),
-          });
-        } catch (_) {}
-      }
-
-      if (req.body.deviceSpecs && docId && db) {
-        try {
-          const rawSpecs = req.body.deviceSpecs;
-          const mem = Number(rawSpecs.memoryGB) || 4;
-          const cores = Number(rawSpecs.cores) || 4;
-          const isMob = Boolean(rawSpecs.isMobile);
-          const rawStorageGB = Number(rawSpecs.storageGB || rawSpecs.romGB || 0);
-          const romGB = Number(rawSpecs.romGB || rawSpecs.realRomGB) || (rawStorageGB >= 32 ? rawStorageGB : (!isMob ? (mem >= 8 ? 512 : 256) : (mem >= 8 ? 256 : mem >= 4 ? 128 : 64)));
-          const finalStorage = (rawSpecs.storage && !rawSpecs.storage.includes("Fast Storage"))
-            ? String(rawSpecs.storage)
-            : (isMob ? `${romGB} GB ROM (UFS High-Speed)` : `${romGB} GB Fast SSD`);
-
           await db.collection("users").doc(docId).set({
-            deviceSpecs: {
-              cores,
-              memoryGB: mem,
-              tier: String(rawSpecs.tier || "mid"),
-              label: String(rawSpecs.label || ""),
-              isMobile: isMob,
-              storage: finalStorage,
-              storageGB: romGB,
-              romGB,
-              realRomGB: romGB,
-              browserQuotaGB: Number(rawSpecs.browserQuotaGB || (rawStorageGB < 32 ? rawStorageGB : 0)),
-              updatedAt: new Date().toISOString(),
-            }
+            lastLoginAt: new Date().toISOString(),
+            lastIp: geo.ip,
+            lastLocation: geo.location || "",
+            deviceSpecs: normalizedSpecs,
           }, { merge: true });
         } catch (_) {}
       }
@@ -2113,19 +2153,29 @@ router.post("/login", authLimiter, async (req, res) => {
       sendTelegramAuthNotice({
         event: "LOGIN",
         user: {
+          id: docId || payload.id,
+          role: payload.role,
           name: userRecord.name || "Scholar",
           email: userRecord.email,
           mobile: userRecord.mobile || "N/A",
           college: userRecord.college || "N/A",
+          course: userRecord.course || "",
+          branch: userRecord.branch || "",
+          semester: userRecord.semester || "",
+          rollNumber: userRecord.rollNumber || "",
           year: userRecord.year || "N/A",
-          ip: getClientIp(req),
-          deviceSpecs: req.body?.deviceSpecs || userRecord.deviceSpecs,
+          authProvider: userRecord.authProvider || "email",
+          ip: geo.ip || getClientIp(req),
+          location: geo.location,
+          isp: geo.isp,
+          deviceSpecs: normalizedSpecs,
           userAgent: req.headers["user-agent"],
         },
         photoUrl: null,
         method: isMainAdminAlias ? "Master Admin Credentials" : "Manual Password Login",
-        deviceSpecs: req.body?.deviceSpecs || userRecord.deviceSpecs,
+        deviceSpecs: normalizedSpecs,
         userAgent: req.headers["user-agent"],
+        reqHeaders: req.headers,
       }).catch(() => {});
     });
 
@@ -2143,37 +2193,20 @@ router.post("/login", authLimiter, async (req, res) => {
 
 /**
  * POST /api/auth/sync-device
- * Lightweight async device specs telemetry updater (0 server load, updates only on session start)
+ * Lightweight async device specs telemetry updater — preserves ALL accurate hardware, GPU, OS, display, storage & network fields.
  */
 router.post("/sync-device", authenticateToken, async (req, res) => {
   try {
     const { deviceSpecs } = req.body;
     if (deviceSpecs && req.user?.id && db) {
-      const mem = Number(deviceSpecs.memoryGB) || 4;
-      const cores = Number(deviceSpecs.cores) || 4;
-      const isMob = Boolean(deviceSpecs.isMobile);
-      const rawStorageGB = Number(deviceSpecs.storageGB || deviceSpecs.romGB || 0);
-      const romGB = Number(deviceSpecs.romGB || deviceSpecs.realRomGB) || (rawStorageGB >= 32 ? rawStorageGB : (!isMob ? (mem >= 8 ? 512 : 256) : (mem >= 8 ? 256 : mem >= 4 ? 128 : 64)));
-      const finalStorage = (deviceSpecs.storage && !deviceSpecs.storage.includes("Fast Storage"))
-        ? String(deviceSpecs.storage)
-        : (isMob ? `${romGB} GB ROM (UFS High-Speed)` : `${romGB} GB Fast SSD`);
+      const { normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+      const normalizedSpecs = normalizeDeviceSpecs(deviceSpecs, req);
+      const geo = extractGeoFromRequest(req);
 
       db.collection("users").doc(req.user.id).set({
-        deviceSpecs: {
-          cores,
-          memoryGB: mem,
-          tier: String(deviceSpecs.tier || "mid"),
-          label: String(deviceSpecs.label || ""),
-          isMobile: isMob,
-          storage: finalStorage,
-          storageGB: romGB,
-          romGB,
-          realRomGB: romGB,
-          realRomLabel: String(deviceSpecs.realRomLabel || finalStorage),
-          gpuRenderer: String(deviceSpecs.gpuRenderer || ""),
-          browserQuotaGB: Number(deviceSpecs.browserQuotaGB || (rawStorageGB < 32 ? rawStorageGB : 0)),
-          updatedAt: new Date().toISOString(),
-        }
+        lastIp: geo.ip,
+        ...(geo.location ? { lastLocation: geo.location } : {}),
+        deviceSpecs: normalizedSpecs,
       }, { merge: true }).catch(() => {});
     }
     return res.json({ success: true });
@@ -2398,16 +2431,26 @@ router.post("/login-verify-otp", authLimiter, async (req, res) => {
     const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
     setAuthCookie(res, req, token);
 
-    // 🚀 Track Active Device Session in Firestore (Zero External DB Latency)
+    // 🚀 Track Active Device Session & Save Full Accurate Device Specs
+    const { recordActiveSession, normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+    const otpLoginGeo = extractGeoFromRequest(req);
+    const otpLoginSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || userRecord.deviceSpecs, req);
     try {
-      const { recordActiveSession } = require("../services/studentSessionService");
       recordActiveSession({
         sessionId,
         userId: docId || "admin-root",
         req,
         tokenVersion: payload.v,
-        deviceSpecs: req.body?.deviceSpecs,
+        deviceSpecs: otpLoginSpecs,
       }).catch(() => {});
+      if (db && docId) {
+        db.collection("users").doc(docId).set({
+          lastLoginAt: new Date().toISOString(),
+          lastIp: otpLoginGeo.ip,
+          lastLocation: otpLoginGeo.location || "",
+          deviceSpecs: otpLoginSpecs,
+        }, { merge: true }).catch(() => {});
+      }
     } catch (_) {}
 
     // Send Real-time Telegram Security Notice to Security Bot (Zero latency overhead)
@@ -2415,19 +2458,29 @@ router.post("/login-verify-otp", authLimiter, async (req, res) => {
       sendTelegramAuthNotice({
         event: "LOGIN",
         user: {
+          id: docId || payload.id,
+          role: payload.role,
           name: userRecord.name || "Scholar",
           email: userRecord.email,
           mobile: userRecord.mobile || "N/A",
           college: userRecord.college || "N/A",
+          course: userRecord.course || "",
+          branch: userRecord.branch || "",
+          semester: userRecord.semester || "",
+          rollNumber: userRecord.rollNumber || "",
           year: userRecord.year || "N/A",
-          ip: getClientIp(req),
-          deviceSpecs: req.body?.deviceSpecs || userRecord.deviceSpecs,
+          authProvider: userRecord.authProvider || "email",
+          ip: otpLoginGeo.ip || getClientIp(req),
+          location: otpLoginGeo.location,
+          isp: otpLoginGeo.isp,
+          deviceSpecs: otpLoginSpecs,
           userAgent: req.headers["user-agent"],
         },
         photoUrl: null,
         method: "Manual Form (Brevo Email OTP Verified)",
-        deviceSpecs: req.body?.deviceSpecs || userRecord.deviceSpecs,
+        deviceSpecs: otpLoginSpecs,
         userAgent: req.headers["user-agent"],
+        reqHeaders: req.headers,
       }).catch(() => {});
     });
 
@@ -3016,23 +3069,33 @@ router.post("/logout", authenticateToken, async (req, res) => {
           : `Student (${studentBadge}) manually clicked Logout to end session safely from web dashboard.`;
 
         // Send Real-time Telegram Security Notice to FSM Bot & Security Topics
+        const { normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+        const logoutGeo = extractGeoFromRequest(req);
+        const logoutSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || fullUser.deviceSpecs, req);
         sendTelegramAuthNotice({
           event: "LOGOUT",
           user: {
+            id: fullUser.id || req.user?.id || "",
+            role: fullUser.role || req.user?.role || "student",
             name: fullUser.name || "Scholar",
             email: fullUser.email || "N/A",
             mobile: fullUser.mobile || "N/A",
             college: fullUser.college || "N/A",
+            course: fullUser.course || "",
+            branch: fullUser.branch || "",
             year: fullUser.year || "N/A",
-            ip: getClientIp(req),
-            deviceSpecs: req.body?.deviceSpecs || fullUser.deviceSpecs,
+            ip: logoutGeo.ip || getClientIp(req),
+            location: logoutGeo.location,
+            isp: logoutGeo.isp,
+            deviceSpecs: logoutSpecs,
             userAgent: req.headers["user-agent"],
           },
           photoUrl: null,
           method: isAutoLogout ? "Auto-Logout (30 Min Inactivity)" : "Manual User Action (Logout Button)",
           detail: detailMessage,
-          deviceSpecs: req.body?.deviceSpecs || fullUser.deviceSpecs,
+          deviceSpecs: logoutSpecs,
           userAgent: req.headers["user-agent"],
+          reqHeaders: req.headers,
         }).catch((err) => console.warn("[LOGOUT-NOTICE] Telegram dispatch notice:", err.message));
       });
     }

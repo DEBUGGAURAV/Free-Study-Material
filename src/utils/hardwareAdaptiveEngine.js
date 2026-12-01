@@ -65,47 +65,65 @@ export function detectClientHardwareProfile() {
   }
 
   const ua = navigator.userAgent || "";
+  const chPlatform = (navigator.userAgentData?.platform || "").toLowerCase();
   let cores = navigator.hardwareConcurrency || 4;
-  let memoryGB = navigator.deviceMemory || 4; // Note: deviceMemory reports approximate RAM (0.25, 0.5, 1, 2, 4, 8)
-  const isIphone = /iPhone/i.test(ua);
-  const isMac = /Macintosh|Mac OS X/i.test(ua) && !isIphone;
-  const isMobile =
-    isIphone ||
-    window.innerWidth < 768 ||
-    /Android|webOS|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua);
+  const hasDeviceMemory = typeof navigator.deviceMemory === "number" && navigator.deviceMemory > 0;
+  let memoryGB = hasDeviceMemory ? navigator.deviceMemory : 4; // Note: Chromium deviceMemory is capped at 8 GB
+  const memoryCapped = Boolean(hasDeviceMemory && navigator.deviceMemory >= 8);
   const isTouch = "ontouchstart" in window || (navigator.maxTouchPoints || 0) > 0;
+  const isIphone = /iPhone/i.test(ua);
+  const isIpad = /iPad/i.test(ua) || (navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1);
+  const isMac = (/Macintosh|Mac OS X/i.test(ua) || chPlatform === "macos") && !isIphone && !isIpad;
+  const isWindows = /Windows/i.test(ua) || chPlatform === "windows";
+  const isAndroid = /Android/i.test(ua) || chPlatform === "android";
+  const isLinuxDesktop = /Linux/i.test(ua) && !isAndroid && !/CrOS/i.test(ua);
+  // Platform-accurate mobile detection: NEVER classify a resized Windows/Mac/Linux desktop window as mobile!
+  const isMobile = Boolean(
+    isIphone ||
+    isAndroid ||
+    navigator.userAgentData?.mobile === true ||
+    (!isWindows && !isMac && !isLinuxDesktop && !isIpad && /webOS|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua))
+  );
 
-  // Safari WebKit (iOS & macOS) does not expose navigator.deviceMemory. Resolve true specs:
-  if (!navigator.deviceMemory) {
+  // Safari WebKit (iOS & macOS) does not expose navigator.deviceMemory. Use safe internal tiering only:
+  if (!hasDeviceMemory) {
     if (isMac) {
-      memoryGB = cores >= 10 ? 18 : (cores >= 8 ? 16 : 8);
-    } else if (isIphone) {
+      memoryGB = cores >= 10 ? 16 : 8;
+    } else if (isIphone || isIpad) {
       cores = Math.max(cores, 6);
-      memoryGB = /Pro/i.test(ua) ? 8 : 6;
+      memoryGB = 6;
     }
   }
 
-  // Real Hardware ROM Tier mapping
+  const memoryLabel = hasDeviceMemory
+    ? (memoryCapped ? `${navigator.deviceMemory} GB+ RAM (Browser Cap)` : `${navigator.deviceMemory} GB RAM`)
+    : isMac
+    ? "Unified Memory (Browser Hidden)"
+    : isIphone || isIpad
+    ? "Apple RAM (Browser Hidden)"
+    : "Hidden by Browser";
+
+  // Estimated storage tier (clearly labeled as Est. because browsers sandbox physical disk size)
   let realRomGB = 128;
-  let realRomLabel = "128 GB ROM";
+  let realRomLabel = "~128 GB Storage (Est.)";
 
   if (isMac) {
-    realRomGB = cores >= 10 ? 1024 : (cores >= 8 ? 512 : 256);
-    realRomLabel = realRomGB >= 1024 ? "1 TB Apple Unified SSD" : `${realRomGB} GB Apple Unified SSD`;
-  } else if (isIphone) {
-    realRomGB = /Pro\s*Max/i.test(ua) ? 256 : 128;
-    realRomLabel = `${realRomGB} GB Apple NVMe Storage`;
+    realRomGB = cores >= 12 ? 1024 : (cores >= 10 ? 512 : 256);
+    realRomLabel = realRomGB >= 1024 ? "~1 TB Apple SSD (Est.)" : `~${realRomGB} GB Apple SSD (Est.)`;
+  } else if (isIphone || isIpad) {
+    realRomGB = 128;
+    realRomLabel = "~128 GB Apple NVMe (Est.)";
   } else if (!isMobile) {
-    realRomGB = memoryGB >= 16 || cores >= 16 ? 1024 : memoryGB >= 8 || cores >= 8 ? 512 : 256;
-    realRomLabel = realRomGB >= 1024 ? "1 TB NVMe SSD" : `${realRomGB} GB Fast SSD`;
+    realRomGB = cores >= 12 && memoryGB >= 8 ? 512 : 256;
+    realRomLabel = `~${realRomGB} GB SSD (Est.)`;
   } else {
-    realRomGB = memoryGB >= 12 ? 512 : memoryGB >= 8 && cores >= 8 ? 256 : memoryGB >= 4 || cores >= 6 ? 128 : 64;
-    realRomLabel = `${realRomGB} GB ROM (${realRomGB >= 256 ? "UFS 3.1" : "UFS High-Speed"})`;
+    realRomGB = memoryGB >= 8 && cores >= 8 ? 256 : memoryGB >= 4 || cores >= 6 ? 128 : 64;
+    realRomLabel = `~${realRomGB} GB ROM (Est.)`;
   }
 
   // Ultra low-end: 2GB or less RAM, or dual core, or 2G network
-  const isUltraLowEnd = !isMac && !isIphone && (memoryGB <= 2 || cores <= 2);
-  const isLowEnd = isUltraLowEnd || (!isMac && !isIphone && (memoryGB < 4 || cores < 4 || (isMobile && memoryGB <= 3)));
+  const isUltraLowEnd = !isMac && !isIphone && !isIpad && ((hasDeviceMemory && memoryGB <= 2) || cores <= 2);
+  const isLowEnd = isUltraLowEnd || (!isMac && !isIphone && !isIpad && ((hasDeviceMemory && memoryGB < 4) || cores < 4 || (isMobile && hasDeviceMemory && memoryGB <= 3)));
 
   let tier = "mid";
   if (isUltraLowEnd) {
@@ -127,22 +145,27 @@ export function detectClientHardwareProfile() {
 
   const isMeteredOrSlow = networkProfile?.isSlow || networkProfile?.saveData;
 
+  const ramSnippet = hasDeviceMemory ? (memoryCapped ? `${memoryGB}GB+ RAM` : `${memoryGB}GB RAM`) : (isMac ? "Unified Memory" : "Browser RAM Hidden");
   const label = isMac
-    ? `Apple Mac (${cores} Cores, ${memoryGB}GB Unified Memory)`
+    ? `Apple Mac (${cores} Threads, ${ramSnippet})`
     : isIphone
-    ? `iPhone (${cores} Cores, ${memoryGB}GB RAM)`
+    ? `Apple iPhone (${cores} Cores)`
+    : isIpad
+    ? `Apple iPad (${cores} Cores)`
     : isUltraLowEnd
-    ? `Budget Mobile (${cores} Cores, ~${memoryGB}GB RAM)`
+    ? `Budget Device (${cores} Threads, ${ramSnippet})`
     : isLowEnd
-    ? `Mobile / Entry PC (${cores} Cores, ${memoryGB}GB RAM)`
+    ? `Entry Device (${cores} Threads, ${ramSnippet})`
     : tier === "workstation"
-    ? `High-End Workstation (${cores} Cores, ${memoryGB}GB+ RAM)`
-    : `Standard (${cores} Cores, ${memoryGB}GB RAM)`;
+    ? `Desktop Workstation (${cores} Threads, ${ramSnippet})`
+    : `${isMobile ? "Mobile Device" : "Desktop PC"} (${cores} Threads, ${ramSnippet})`;
 
   return {
     tier,
     cores,
-    memoryGB,
+    memoryGB: hasDeviceMemory ? memoryGB : null,
+    memoryCapped,
+    memoryLabel,
     realRomGB,
     realRomLabel,
     isMobile,

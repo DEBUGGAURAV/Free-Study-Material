@@ -11,52 +11,51 @@ const isMasterAdminStudent = (student) => {
   return false;
 };
 
+export function formatRamDisplay(specs) {
+  if (!specs) return "N/A";
+  if (specs.memoryLabel && typeof specs.memoryLabel === "string" && specs.memoryLabel.trim()) {
+    return specs.memoryLabel.replace(" (Browser Cap)", "+ (Cap)");
+  }
+  const mem = specs.memoryGB !== null && specs.memoryGB !== undefined ? Number(specs.memoryGB) : 0;
+  if (!mem || isNaN(mem)) return "Hidden";
+  if (specs.memoryCapped || mem >= 8) return `${mem}GB+ (Cap)`;
+  return `${mem}GB RAM`;
+}
+
 export function getDisplayRom(specs) {
-  if (!specs) return "128GB ROM";
+  if (!specs) return "N/A";
   const label = `${specs.label || ""} ${specs.deviceName || ""} ${specs.brand || ""} ${specs.os || ""}`.toLowerCase();
-  const isApple = /apple|iphone|ipad|macintosh|mac\s*os|ios/i.test(label);
-  const isMobile = specs.isMobile !== false && !/macintosh|mac\s*os|macbook/i.test(label);
+  const isDesktopOs = /windows|macintosh|mac\s*os|macbook|linux|ubuntu|fedora|chromeos|chromebook/i.test(label) && !/android|iphone|ipad/i.test(label);
+  const isMobile = isDesktopOs ? false : (typeof specs.isMobile === "boolean" ? specs.isMobile : /android|iphone|mobile/i.test(label));
 
-  if (specs.romGB && Number(specs.romGB) >= 32) return `${specs.romGB}GB ${isMobile ? "ROM" : "SSD"}`;
-  if (specs.realRomGB && Number(specs.realRomGB) >= 32) return `${specs.realRomGB}GB ${isMobile ? "ROM" : "SSD"}`;
-
-  const rawStorageGB = Number(specs.storageGB || 0);
-  if (rawStorageGB >= 32 && Number.isInteger(rawStorageGB)) {
-    return `${rawStorageGB}GB ${isMobile ? "ROM" : "SSD"}`;
+  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim()) {
+    return specs.realRomLabel.trim();
   }
-
-  if (specs.storage && typeof specs.storage === "string") {
-    const match = specs.storage.match(/(1\s*TB|2\s*TB|32\s*GB|64\s*GB|128\s*GB|256\s*GB|512\s*GB)/i);
-    if (match) return match[1].replace(/\s+/g, "") + (match[1].toLowerCase().includes("tb") || !isMobile ? " SSD" : " ROM");
-  }
-
-  // Apple Mac & iPhone resolution
-  if (isApple) {
+  const quotaGB = Number(specs.browserQuotaGB || 0);
+  if (quotaGB > 0) {
     if (!isMobile) {
-      return (Number(specs.cores) >= 8 || Number(specs.memoryGB) >= 8) ? "512GB SSD" : "256GB SSD";
+      if (quotaGB >= 420) return "~1TB SSD (Est.)";
+      if (quotaGB >= 200) return "~512GB SSD (Est.)";
+      if (quotaGB >= 90) return "~256GB SSD (Est.)";
+      if (quotaGB >= 35) return "~128GB SSD (Est.)";
+    } else {
+      if (quotaGB >= 220) return "~512GB ROM (Est.)";
+      if (quotaGB >= 95) return "~256GB ROM (Est.)";
+      if (quotaGB >= 35) return "~128GB ROM (Est.)";
     }
-    if (/pro\s*max/i.test(label) || /15\s*pro|16\s*pro/i.test(label)) return "256GB ROM";
-    if (/11|xr|x|8|se/i.test(label)) return "64GB ROM";
-    return "128GB ROM";
+    return `${quotaGB}GB Quota`;
   }
 
-  // Reverse-map legacy browser quota (e.g. 6.5, 12.8) to real phone/PC ROM
-  const quota = rawStorageGB > 0 ? rawStorageGB : 0;
-  const mem = Number(specs.memoryGB || 4);
-  const cores = Number(specs.cores || 4);
-
-  if (!isMobile) {
-    if (quota >= 150 || mem >= 16 || cores >= 16) return "1TB SSD";
-    if (quota >= 45 || mem >= 8 || cores >= 8) return "512GB SSD";
-    if (quota >= 18 || mem >= 6 || cores >= 4) return "256GB SSD";
-    return "128GB SSD";
+  const romNum = Number(specs.realRomGB || specs.romGB || (Number(specs.storageGB) >= 32 ? specs.storageGB : 0));
+  if (romNum >= 32) {
+    return `~${romNum >= 1024 ? "1TB" : `${romNum}GB`} ${isMobile ? "ROM" : "SSD"} (Est.)`;
   }
 
-  if (quota >= 45 || mem >= 12) return "512GB ROM";
-  if (quota >= 20 || (mem >= 8 && cores >= 8)) return "256GB ROM";
-  if (quota >= 6 || mem >= 4 || cores >= 6) return "128GB ROM";
-  if (mem >= 3 || cores >= 4) return "64GB ROM";
-  return "32GB ROM";
+  if (specs.storage && typeof specs.storage === "string" && !/Fast Storage/i.test(specs.storage)) {
+    return specs.storage.trim();
+  }
+
+  return isMobile ? "~128GB ROM (Est.)" : "~256GB SSD (Est.)";
 }
 
 export default function TabStudents(props) {
@@ -223,7 +222,7 @@ export default function TabStudents(props) {
       const headers = [
         "Student ID", "Name", "Email", "Mobile", "College", "Branch",
         "Year", "Semester", "Roll Number", "Role", "Status", "Immune",
-        "Hardware Specs", "Device Storage",
+        "Device & OS", "CPU & RAM", "GPU", "Screen", "Device Storage", "Last IP & Location",
         "Inactivity Threshold", "Days Remaining", "Scheduled Purge Date",
         "Registered At", "Last Login At"
       ];
@@ -240,8 +239,12 @@ export default function TabStudents(props) {
         `"${s.role || "student"}"`,
         `"${s.isBlocked ? "Blocked" : "Active"}"`,
         `"${s.neverPurge ? "Yes" : "No"}"`,
-        `"${s.deviceSpecs?.cores ? `${s.deviceSpecs.cores} Cores, ${s.deviceSpecs.memoryGB}GB RAM` : ""}"`,
+        `"${((s.deviceSpecs?.deviceName || s.deviceSpecs?.os || s.deviceSpecs?.label || "") + "").replace(/"/g, '""')}"`,
+        `"${s.deviceSpecs?.cores ? `${s.deviceSpecs.cores} Threads, ${formatRamDisplay(s.deviceSpecs)}` : ""}"`,
+        `"${(s.deviceSpecs?.gpuRenderer || "").replace(/"/g, '""')}"`,
+        `"${s.deviceSpecs?.screen || ""}"`,
         `"${getDisplayRom(s.deviceSpecs)}${s.deviceSpecs?.browserQuotaGB ? ` (${s.deviceSpecs.browserQuotaGB}GB Quota)` : ""}"`,
+        `"${[s.lastIp || s.deviceSpecs?.ip, s.lastLocation || s.deviceSpecs?.location].filter(Boolean).join(" • ").replace(/"/g, '""')}"`,
         `"${s.effectiveThreshold || s.customInactivityDays || 90} days"`,
         `"${s.daysRemaining != null ? s.daysRemaining : 90}"`,
         `"${s.scheduledPurgeDate || ""}"`,
@@ -569,19 +572,33 @@ export default function TabStudents(props) {
                             color: "#0369a1",
                             background: "#e0f2fe",
                             border: "1px solid #7dd3fc",
-                            padding: "1px 6px",
+                            padding: "1px 7px",
                             borderRadius: "4px",
                             fontWeight: 700,
                             display: "inline-flex",
                             alignItems: "center",
                             gap: "4px",
+                            cursor: "pointer",
                           }}
-                          title={student.deviceSpecs.label || `${student.deviceSpecs.cores} Cores, ${student.deviceSpecs.memoryGB}GB RAM • ROM: ${getDisplayRom(student.deviceSpecs)}`}
+                          onClick={() => setViewingStudent(student)}
+                          title={[
+                            student.deviceSpecs.deviceName || student.deviceSpecs.label || "",
+                            student.deviceSpecs.cores ? `${student.deviceSpecs.cores} Threads • ${formatRamDisplay(student.deviceSpecs)}` : "",
+                            student.deviceSpecs.gpuRenderer ? `GPU: ${student.deviceSpecs.gpuRenderer}` : "",
+                            student.deviceSpecs.browserQuotaGB ? `Quota: ${student.deviceSpecs.browserQuotaGB}GB` : "",
+                            student.deviceSpecs.screen ? `Screen: ${student.deviceSpecs.screen}` : "",
+                          ].filter(Boolean).join(" | ")}
                         >
-                          <span>💻 {student.deviceSpecs.cores}C • {student.deviceSpecs.memoryGB}GB</span>
+                          <span>{student.deviceSpecs.isMobile ? "📱" : "💻"} {student.deviceSpecs.os || (student.deviceSpecs.isMobile ? "Mobile" : "Desktop")}</span>
+                          {student.deviceSpecs.cores ? (
+                            <>
+                              <span style={{ color: "#0284c7" }}>•</span>
+                              <span>{student.deviceSpecs.cores}T / {formatRamDisplay(student.deviceSpecs)}</span>
+                            </>
+                          ) : null}
                           <span style={{ color: "#0284c7" }}>•</span>
                           <span style={{ color: "#0284c7" }}>
-                            💾 {getDisplayRom(student.deviceSpecs)}
+                            💾 {student.deviceSpecs.browserQuotaGB > 0 ? `${student.deviceSpecs.browserQuotaGB}GB Q` : getDisplayRom(student.deviceSpecs)}
                           </span>
                         </span>
                       )}
@@ -1083,17 +1100,84 @@ export default function TabStudents(props) {
               </div>
 
               {viewingStudent.deviceSpecs && (
-                <div style={{ gridColumn: "1 / -1", borderTop: "1.5px solid #e2e8f0", paddingTop: "8px" }}>
-                  <div style={{ fontSize: "0.7rem", color: "#64748b", textTransform: "uppercase", fontWeight: 700 }}>Hardware &amp; Storage Profile</div>
-                  <div style={{ fontSize: "0.8rem", color: "#0284c7", fontWeight: 700, marginTop: "4px", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                    <span>💻 {viewingStudent.deviceSpecs.label || `${viewingStudent.deviceSpecs.cores} CPU Cores • ${viewingStudent.deviceSpecs.memoryGB} GB RAM Memory`}</span>
-                    <span style={{ color: "#0891b2", background: "#ecfeff", border: "1px solid #a5f3fc", padding: "1px 7px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                      💾 <strong>Device Storage (ROM):</strong> {getDisplayRom(viewingStudent.deviceSpecs)}
-                    </span>
-                    {(viewingStudent.deviceSpecs.browserQuotaGB || (Number(viewingStudent.deviceSpecs.storageGB) > 0 && Number(viewingStudent.deviceSpecs.storageGB) < 32)) && (
-                      <span style={{ color: "#475569", background: "#f8fafc", border: "1px solid #e2e8f0", padding: "1px 7px", borderRadius: "4px", display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.74rem" }}>
-                        🌐 <strong>Browser Cache Quota:</strong> {viewingStudent.deviceSpecs.browserQuotaGB || viewingStudent.deviceSpecs.storageGB} GB
+                <div style={{ gridColumn: "1 / -1", borderTop: "1.5px solid #e2e8f0", paddingTop: "10px" }}>
+                  <div style={{ fontSize: "0.7rem", color: "#475569", textTransform: "uppercase", fontWeight: 800, marginBottom: "8px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                    <span>{viewingStudent.deviceSpecs.isMobile ? "📱" : "💻"} Hardware, Device &amp; Network Telemetry</span>
+                    {viewingStudent.deviceSpecs.updatedAt && (
+                      <span style={{ fontSize: "0.66rem", fontWeight: 600, color: "#64748b", textTransform: "none" }}>
+                        Synced: {new Date(viewingStudent.deviceSpecs.updatedAt).toLocaleString("en-IN")}
                       </span>
+                    )}
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", fontSize: "0.75rem" }}>
+                    <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px" }}>
+                      <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Device &amp; OS</div>
+                      <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px", wordBreak: "break-word" }}>
+                        {viewingStudent.deviceSpecs.deviceName || viewingStudent.deviceSpecs.label || `${viewingStudent.deviceSpecs.brand || "Device"} • ${viewingStudent.deviceSpecs.os || "OS"}`}
+                      </div>
+                      {(viewingStudent.deviceSpecs.os || viewingStudent.deviceSpecs.architecture) && (
+                        <div style={{ fontSize: "0.68rem", color: "#0284c7", marginTop: "2px", fontWeight: 600 }}>
+                          {[viewingStudent.deviceSpecs.os, viewingStudent.deviceSpecs.architecture].filter(Boolean).join(" • ")}
+                        </div>
+                      )}
+                    </div>
+
+                    <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px" }}>
+                      <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>CPU &amp; Memory</div>
+                      <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px" }}>
+                        {viewingStudent.deviceSpecs.cores ? `${viewingStudent.deviceSpecs.cores} Logical Threads` : "CPU N/A"} • {formatRamDisplay(viewingStudent.deviceSpecs)}
+                      </div>
+                      <div style={{ fontSize: "0.68rem", color: "#475569", marginTop: "2px" }}>
+                        {[viewingStudent.deviceSpecs.browserWithVer || viewingStudent.deviceSpecs.browser, viewingStudent.deviceSpecs.appMode].filter(Boolean).join(" • ") || "Web Client"}
+                      </div>
+                    </div>
+
+                    <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px" }}>
+                      <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>GPU &amp; Display</div>
+                      <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px", wordBreak: "break-word" }}>
+                        {viewingStudent.deviceSpecs.gpuRenderer || "Standard Web Renderer"}
+                      </div>
+                      <div style={{ fontSize: "0.68rem", color: "#475569", marginTop: "2px" }}>
+                        {[
+                          viewingStudent.deviceSpecs.screen ? `${viewingStudent.deviceSpecs.screen}${viewingStudent.deviceSpecs.pixelRatio ? ` @ ${viewingStudent.deviceSpecs.pixelRatio}x` : ""}` : "",
+                          viewingStudent.deviceSpecs.isTouch ? `Touch (${viewingStudent.deviceSpecs.maxTouchPoints || 1}pt)` : "Pointer",
+                        ].filter(Boolean).join(" • ") || "Display N/A"}
+                      </div>
+                    </div>
+
+                    <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px" }}>
+                      <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Storage &amp; Quota</div>
+                      <div style={{ color: "#0891b2", fontWeight: 700, marginTop: "2px" }}>
+                        💾 {getDisplayRom(viewingStudent.deviceSpecs)}
+                      </div>
+                      <div style={{ fontSize: "0.68rem", color: "#475569", marginTop: "2px" }}>
+                        {Number(viewingStudent.deviceSpecs.browserQuotaGB) > 0
+                          ? `Browser Quota: ${viewingStudent.deviceSpecs.browserQuotaGB} GB (${viewingStudent.deviceSpecs.browserUsageMB || 0} MB used)`
+                          : "Browser quota not reported yet"}
+                      </div>
+                    </div>
+
+                    {(viewingStudent.lastIp || viewingStudent.deviceSpecs.ip || viewingStudent.lastLocation || viewingStudent.deviceSpecs.location || viewingStudent.deviceSpecs.networkType || viewingStudent.deviceSpecs.batteryLevel !== null) && (
+                      <div style={{ gridColumn: "1 / -1", background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px", display: "flex", flexWrap: "wrap", gap: "10px", fontSize: "0.72rem", color: "#334155" }}>
+                        {(viewingStudent.lastIp || viewingStudent.deviceSpecs.ip) && (
+                          <span>🌐 <strong>IP:</strong> <code>{viewingStudent.lastIp || viewingStudent.deviceSpecs.ip}</code></span>
+                        )}
+                        {(viewingStudent.lastLocation || viewingStudent.deviceSpecs.location) && (
+                          <span>📍 <strong>Location:</strong> {viewingStudent.lastLocation || viewingStudent.deviceSpecs.location}</span>
+                        )}
+                        {viewingStudent.deviceSpecs.isp && (
+                          <span>🏢 <strong>ISP:</strong> {viewingStudent.deviceSpecs.isp}</span>
+                        )}
+                        {(viewingStudent.deviceSpecs.networkType || viewingStudent.deviceSpecs.downlinkMbps !== null) && (
+                          <span>📶 <strong>Net:</strong> {[viewingStudent.deviceSpecs.networkType, viewingStudent.deviceSpecs.downlinkMbps !== null ? `${viewingStudent.deviceSpecs.downlinkMbps} Mbps` : "", viewingStudent.deviceSpecs.rttMs !== null ? `${viewingStudent.deviceSpecs.rttMs}ms` : ""].filter(Boolean).join(" • ")}</span>
+                        )}
+                        {viewingStudent.deviceSpecs.batteryLevel !== null && viewingStudent.deviceSpecs.batteryLevel !== undefined && (
+                          <span>🔋 <strong>Battery:</strong> {viewingStudent.deviceSpecs.batteryLevel}%{viewingStudent.deviceSpecs.batteryCharging ? " ⚡" : ""}</span>
+                        )}
+                        {viewingStudent.deviceSpecs.timezone && (
+                          <span>🕒 <strong>TZ:</strong> {viewingStudent.deviceSpecs.timezone}</span>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>

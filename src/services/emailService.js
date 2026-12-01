@@ -524,155 +524,168 @@ function safeTruncateTelegramHtml(html, maxLen = 1000) {
 }
 
 /**
- * Resolves Device Name and Hardware Capability for Login, Register, and Logout notices
+ * Resolves accurate Device, OS, Hardware, GPU, Display, Storage, Network, Battery & Geo info for Telegram alerts
  */
-function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, directUserAgent = null) {
+function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, directUserAgent = null, reqHeaders = null) {
   let specs = directDeviceSpecs || user?.deviceSpecs || user?.specs || null;
   if (typeof specs === "string") {
     try {
       specs = JSON.parse(specs);
     } catch (_) {}
   }
-  const ua = String(directUserAgent || user?.userAgent || user?.ua || "").trim();
+  if (!specs || typeof specs !== "object") specs = {};
+  const ua = String(directUserAgent || user?.userAgent || user?.ua || reqHeaders?.["user-agent"] || "").trim();
+  const h = reqHeaders && typeof reqHeaders === "object" ? reqHeaders : {};
+
+  // Geo & ISP from specs, user, or Cloudflare headers
+  const city = specs.city || h["cf-ipcity"] || "";
+  const region = specs.region || h["cf-region"] || "";
+  const country = specs.country || h["cf-ipcountry"] || "";
+  const location =
+    specs.location ||
+    user?.location ||
+    [city, region, country].filter(Boolean).join(", ") ||
+    "";
+  const isp = specs.isp || user?.isp || h["cf-asorganization"] || "";
+  const timezone = specs.timezone || h["cf-timezone"] || "";
+  const language = specs.language || "";
 
   let deviceName = "";
-  let hardwareCapability = "";
+  let os = specs.os || "";
+  let browser = specs.browserWithVer || (specs.browser && specs.browserVersion ? `${specs.browser} ${specs.browserVersion}` : specs.browser || "");
+  const architecture = specs.architecture || "";
+  const appMode = specs.appMode || "";
+  const screenStr = specs.screen && specs.screen !== "0x0" ? specs.screen : "";
+  const pixelRatio = specs.pixelRatio ? `${specs.pixelRatio}x` : "";
+  const viewport = specs.viewport || "";
 
   // 1. Resolve Device Name
-  if (specs && typeof specs === "object") {
-    if (specs.deviceName && typeof specs.deviceName === "string" && specs.deviceName.trim()) {
-      deviceName = specs.deviceName.trim();
-    } else if (specs.brand || specs.model || specs.os) {
-      const brand = specs.brand || "Device";
-      const model = specs.model ? ` (${specs.model})` : "";
-      const os = specs.os || "OS";
-      const browser = specs.browser ? ` • ${specs.browser}` : "";
-      deviceName = `${brand}${model} • ${os}${browser}`;
-      if (specs.screen && specs.screen !== "0x0") {
-        deviceName += ` [${specs.screen}]`;
-      }
-    }
+  if (specs.deviceName && typeof specs.deviceName === "string" && specs.deviceName.trim()) {
+    deviceName = specs.deviceName.trim();
+  } else if (specs.brand || specs.model || os) {
+    const brand = specs.brand || "Device";
+    const model = specs.model ? ` (${specs.model})` : "";
+    const osPart = os || "OS";
+    const browserPart = browser ? ` • ${browser}` : "";
+    deviceName = `${brand}${model} • ${osPart}${browserPart}`;
+    if (screenStr) deviceName += ` [${screenStr}]`;
   }
 
-  // Fallback to User-Agent if client specs didn't provide a deviceName
+  // Fallback to User-Agent + Client-Hint headers if client specs didn't provide a deviceName
   if (!deviceName) {
     if (ua) {
-      let os = "Desktop Web";
-      let browser = "Web Browser";
+      let uaOs = "Desktop Web";
+      let uaBrowser = "Web Browser";
 
-      // OS Detection
-      if (/Windows NT 10.0/i.test(ua)) os = "Windows 10/11 PC";
-      else if (/Windows NT 6.3/i.test(ua)) os = "Windows 8.1 PC";
-      else if (/Windows NT 6.1/i.test(ua)) os = "Windows 7 PC";
-      else if (/iPhone/i.test(ua)) os = "Apple iPhone (iOS)";
-      else if (/iPad/i.test(ua)) os = "Apple iPad (iPadOS)";
-      else if (/Macintosh|Mac OS X/i.test(ua)) os = "Apple Mac (macOS)";
+      if (/Windows NT 10\.0/i.test(ua)) {
+        const chPlatVer = h["sec-ch-ua-platform-version"] ? String(h["sec-ch-ua-platform-version"]).replace(/['"]/g, "").trim() : "";
+        const winMajor = chPlatVer ? parseInt(chPlatVer.split(".")[0], 10) : NaN;
+        uaOs = !isNaN(winMajor) ? (winMajor >= 13 ? "Windows 11 PC" : "Windows 10 PC") : "Windows 10/11 PC";
+      } else if (/Windows NT 6\.3/i.test(ua)) uaOs = "Windows 8.1 PC";
+      else if (/Windows NT 6\.1/i.test(ua)) uaOs = "Windows 7 PC";
+      else if (/iPhone/i.test(ua)) uaOs = "Apple iPhone (iOS)";
+      else if (/iPad/i.test(ua)) uaOs = "Apple iPad (iPadOS)";
+      else if (/Macintosh|Mac OS X/i.test(ua)) uaOs = "Apple Mac (macOS)";
       else if (/Android/i.test(ua)) {
+        const chModel = h["sec-ch-ua-model"] ? String(h["sec-ch-ua-model"]).replace(/['"]/g, "").trim() : "";
         const m = ua.match(/;\s([^;)]+)\sBuild\//i);
-        os = m && m[1] ? `Android (${m[1].trim()})` : "Android Smartphone";
-      } else if (/Linux/i.test(ua)) os = "Linux PC";
+        const mod = (chModel && chModel.toLowerCase() !== "k") ? chModel : (m && m[1] && m[1].trim().toLowerCase() !== "k" ? m[1].trim() : "");
+        uaOs = mod ? `Android (${mod})` : "Android Smartphone";
+      } else if (/Linux/i.test(ua)) uaOs = "Linux PC";
 
-      // Browser Detection
-      if (/Edg\//i.test(ua)) browser = "Microsoft Edge";
-      else if (/SamsungBrowser/i.test(ua)) browser = "Samsung Internet";
-      else if (/Chrome\//i.test(ua)) browser = /Android|iPhone|iPad|Mobile/i.test(ua) ? "Chrome Mobile" : "Google Chrome";
-      else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = /iPhone|iPad|Mobile/i.test(ua) ? "Mobile Safari" : "Apple Safari";
-      else if (/Firefox\//i.test(ua)) browser = "Mozilla Firefox";
-      else if (/Opera|OPR\//i.test(ua)) browser = "Opera";
+      if (/Edg\//i.test(ua)) uaBrowser = "Microsoft Edge";
+      else if (/SamsungBrowser/i.test(ua)) uaBrowser = "Samsung Internet";
+      else if (/Chrome\//i.test(ua)) uaBrowser = /Android|iPhone|iPad|Mobile/i.test(ua) ? "Chrome Mobile" : "Google Chrome";
+      else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) uaBrowser = /iPhone|iPad|Mobile/i.test(ua) ? "Mobile Safari" : "Apple Safari";
+      else if (/Firefox\//i.test(ua)) uaBrowser = "Mozilla Firefox";
+      else if (/Opera|OPR\//i.test(ua)) uaBrowser = "Opera";
 
-      deviceName = `${os} • ${browser}`;
+      if (!os) os = uaOs;
+      if (!browser) browser = uaBrowser;
+      deviceName = `${uaOs} • ${uaBrowser}`;
     } else {
       deviceName = "Active Student Device (Web Client)";
     }
   }
 
-  // 2. Resolve Hardware Capability
-  const cores = Number(specs?.cores || 0);
-  const memoryGB = Number(specs?.memoryGB || 0);
-  const isMobile = Boolean(specs?.isMobile || /Android|iPhone|iPad|Mobile/i.test(ua));
-  const tier = String(specs?.tier || "").toLowerCase();
-  const gpuRenderer = specs?.gpuRenderer || user?.gpuRenderer || "";
+  // 2. Resolve Accurate Hardware Capability (NO fake RAM/ROM fabrication!)
+  const cores = specs.cores !== null && specs.cores !== undefined ? Number(specs.cores) : 0;
+  const hasRealMem = specs.memoryGB !== null && specs.memoryGB !== undefined && Number(specs.memoryGB) > 0;
+  const memoryGB = hasRealMem ? Number(specs.memoryGB) : 0;
+  const memoryCapped = Boolean(specs.memoryCapped || (hasRealMem && memoryGB >= 8));
+  const isMobile = typeof specs.isMobile === "boolean" ? specs.isMobile : /Android|iPhone|iPod|Mobile/i.test(ua);
+  const gpuRenderer = String(specs.gpuRenderer || user?.gpuRenderer || "").trim();
+  const browserQuotaGB = Number(specs.browserQuotaGB || 0);
+  const browserUsageMB = Number(specs.browserUsageMB || 0);
+
+  let ramStr = "";
+  if (specs.memoryLabel && typeof specs.memoryLabel === "string" && specs.memoryLabel.trim()) {
+    ramStr = specs.memoryLabel.trim();
+  } else if (hasRealMem) {
+    ramStr = memoryCapped ? `${memoryGB} GB+ RAM (Browser Cap)` : `${memoryGB} GB RAM`;
+  }
+
+  // Storage: prioritize real measured browser quota + honest estimated disk class
+  let estStorage = "";
+  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim()) {
+    estStorage = specs.realRomLabel.trim();
+  } else if (specs.romGB && Number(specs.romGB) >= 32) {
+    estStorage = `~${specs.romGB} GB ${isMobile ? "ROM" : "SSD"} (Est.)`;
+  } else if (specs.storage && typeof specs.storage === "string" && !/^[0-9.]+\s*GB\s*Fast\s*Storage$/i.test(specs.storage.trim())) {
+    estStorage = specs.storage.trim();
+  }
 
   let storage = "";
-  if (specs?.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim()) {
-    storage = specs.realRomLabel.trim();
-  } else if (specs?.romGB && Number(specs.romGB) >= 32) {
-    storage = `${specs.romGB} GB ROM (${isMobile ? "UFS Flash" : "SSD"})`;
-  } else if (specs?.realRomGB && Number(specs.realRomGB) >= 32) {
-    storage = `${specs.realRomGB} GB ROM (${isMobile ? "UFS Flash" : "SSD"})`;
-  } else if (specs?.storage && typeof specs.storage === "string" && specs.storage.trim() && !/^[0-9.]+\s*GB\s*Fast\s*Storage$/i.test(specs.storage.trim())) {
-    storage = specs.storage.trim();
-  } else if (specs?.storageGB && Number(specs.storageGB) >= 32) {
-    storage = `${specs.storageGB} GB ROM (${isMobile ? "UFS Flash" : "SSD"})`;
-  } else if (user?.storage && typeof user.storage === "string") {
-    storage = user.storage.trim();
-  } else {
-    // Platform-specific realistic hardware inference
-    if (/iPhone/i.test(ua)) {
-      storage = memoryGB >= 6 ? "256 GB Apple NVMe Storage" : "128 GB Apple NVMe Storage";
-    } else if (/iPad/i.test(ua)) {
-      storage = "128 GB Apple Flash Storage";
-    } else if (/Macintosh|Mac OS X/i.test(ua)) {
-      storage = memoryGB >= 16 ? "512 GB Apple Unified SSD" : "256 GB Apple Unified SSD";
-    } else if (/Windows NT 10.0/i.test(ua) || /Windows/i.test(ua)) {
-      storage = (memoryGB >= 16 || cores >= 12) ? "1 TB NVMe SSD" : (memoryGB >= 8 || cores >= 8) ? "512 GB Fast SSD" : "256 GB SSD";
-    } else if (/Linux/i.test(ua)) {
-      storage = (memoryGB >= 16 || cores >= 8) ? "512 GB Fast SSD" : "256 GB SSD";
-    } else if (isMobile) {
-      const inferredRom = memoryGB >= 12 ? 512 : memoryGB >= 8 ? 256 : memoryGB >= 4 ? 128 : 64;
-      storage = `${inferredRom} GB ROM (UFS High-Speed)`;
-    } else {
-      const inferredRom = memoryGB >= 16 || cores >= 16 ? 1024 : memoryGB >= 8 || cores >= 8 ? 512 : 256;
-      storage = `${inferredRom} GB Fast SSD`;
-    }
+  if (browserQuotaGB > 0) {
+    storage = `Browser Quota: ${browserQuotaGB} GB (${browserUsageMB} MB used)` + (estStorage ? ` • ${estStorage}` : "");
+  } else if (estStorage) {
+    storage = estStorage;
   }
 
-  const storageSnippet = storage ? ` • ${storage}` : "";
+  const hwParts = [];
+  if (cores > 0) hwParts.push(`${cores} CPU Threads`);
+  if (ramStr) hwParts.push(ramStr);
+  if (architecture) hwParts.push(architecture);
+  const hardwareCapability =
+    hwParts.length > 0
+      ? hwParts.join(" • ")
+      : (specs.hardwareCapability || (isMobile ? "Mobile Client" : "Desktop Client"));
 
-  if (cores > 0 && memoryGB > 0) {
-    if (cores >= 8 && memoryGB >= 8 && !isMobile) {
-      hardwareCapability = `High-End Workstation (${cores} Cores, ${memoryGB}GB+ RAM${storageSnippet})`;
-    } else if (cores >= 6 && memoryGB >= 6) {
-      hardwareCapability = `High Performance (${cores} Cores, ${memoryGB}GB RAM${storageSnippet})`;
-    } else if (memoryGB <= 2 || cores <= 2) {
-      hardwareCapability = `Budget Device (${cores} Cores, ~${memoryGB}GB RAM${storageSnippet})`;
-    } else {
-      hardwareCapability = `Standard Performance (${cores} Cores, ~${memoryGB}GB RAM${storageSnippet})`;
-    }
-  } else if (specs?.hardwareCapability && typeof specs.hardwareCapability === "string") {
-    hardwareCapability = specs.hardwareCapability.trim();
-    if (storage && !hardwareCapability.includes("Storage")) {
-      hardwareCapability += ` • ${storage}`;
-    }
-  } else if (specs?.label && typeof specs.label === "string" && (specs.label.includes("Cores") || specs.label.includes("RAM"))) {
-    hardwareCapability = specs.label.trim();
-    if (storage && !hardwareCapability.includes("Storage")) {
-      hardwareCapability += ` • ${storage}`;
-    }
-  } else if (tier === "workstation") {
-    hardwareCapability = `Workstation Architecture (${cores || 8} Cores, ${memoryGB || 16}GB RAM${storageSnippet})`;
-  } else if (tier === "high") {
-    hardwareCapability = `High Performance Multi-Core Architecture${storageSnippet}`;
-  } else if (tier === "ultra_low" || tier === "low") {
-    hardwareCapability = `Budget Mobile Architecture (Adaptive Guard${storageSnippet})`;
-  } else if (cores > 0) {
-    hardwareCapability = `Multi-Core Compute Engine (${cores} Cores${storageSnippet})`;
-  } else {
-    // Dynamic fallback based on platform/UA
-    if (/iPhone|iPad/i.test(ua)) {
-      hardwareCapability = `Apple Bionic / Neural Engine Architecture${storageSnippet}`;
-    } else if (/Macintosh|Mac OS X/i.test(ua)) {
-      hardwareCapability = `Apple Silicon / macOS Core Engine${storageSnippet}`;
-    } else if (/Android|Mobile/i.test(ua)) {
-      hardwareCapability = `Mobile ARM Multi-Core (Adaptive Client${storageSnippet})`;
-    } else if (/Windows|Linux/i.test(ua)) {
-      hardwareCapability = `Desktop Workstation (Multi-Core x64${storageSnippet})`;
-    } else {
-      hardwareCapability = `Standard Architecture (Adaptive Web Engine${storageSnippet})`;
-    }
-  }
+  // Display, Network & Battery summary lines
+  const displayParts = [];
+  if (screenStr) displayParts.push(pixelRatio ? `${screenStr} @ ${pixelRatio}` : screenStr);
+  if (viewport && viewport !== screenStr) displayParts.push(`Viewport ${viewport}`);
+  if (specs.isTouch) displayParts.push(`Touch (${specs.maxTouchPoints || 1}pt)`);
+  const displayInfo = displayParts.join(" • ");
 
-  return { deviceName, hardwareCapability, storage, gpuRenderer };
+  const netParts = [];
+  if (specs.networkType) netParts.push(specs.networkType);
+  if (specs.downlinkMbps !== null && specs.downlinkMbps !== undefined) netParts.push(`${specs.downlinkMbps} Mbps`);
+  if (specs.rttMs !== null && specs.rttMs !== undefined) netParts.push(`${specs.rttMs}ms RTT`);
+  if (specs.saveData) netParts.push("Data Saver");
+  const networkInfo = netParts.join(" • ");
+
+  const batteryInfo =
+    specs.batteryLevel !== null && specs.batteryLevel !== undefined
+      ? `${specs.batteryLevel}%${specs.batteryCharging ? " ⚡ Charging" : ""}`
+      : "";
+
+  return {
+    deviceName,
+    os: os ? (architecture && !os.includes(architecture) ? `${os} (${architecture})` : os) : "",
+    browser: browser ? (appMode ? `${browser} (${appMode})` : browser) : "",
+    hardwareCapability,
+    storage,
+    gpuRenderer,
+    displayInfo,
+    networkInfo,
+    batteryInfo,
+    location,
+    isp,
+    timezone,
+    language,
+    pagePath: specs.pagePath || "",
+  };
 }
 
 /**
@@ -695,6 +708,7 @@ async function sendTelegramAuthNotice({
   replyMarkup = null,
   deviceSpecs = null,
   userAgent = null,
+  reqHeaders = null,
   siteUrl = null,
 }) {
   try {
@@ -824,7 +838,40 @@ async function sendTelegramAuthNotice({
     }
 
     const timeStr = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
-    const deviceInfo = resolveDeviceAndHardwareInfo(user, deviceSpecs, userAgent);
+    const deviceInfo = resolveDeviceAndHardwareInfo(user, deviceSpecs, userAgent, reqHeaders);
+
+    // Helper: Build rich, structured User + Geo + Hardware telemetry block for Telegram alerts
+    const buildRichTelemetryBlock = (info, u = {}) => {
+      if (!info) return "";
+      const lines = [];
+      const geoLoc = info.location || u.location || "";
+      const geoIsp = info.isp || u.isp || "";
+      if (geoLoc) lines.push(`📍 <b>Location:</b> <code>${escapeHtml(geoLoc)}</code>`);
+      if (geoIsp) lines.push(`🏢 <b>ISP / Network Org:</b> <code>${escapeHtml(geoIsp)}</code>`);
+      if (info.deviceName) lines.push(`📱 <b>Device:</b> <code>${escapeHtml(info.deviceName)}</code>`);
+      if (info.os) lines.push(`🖥️ <b>OS &amp; Arch:</b> <code>${escapeHtml(info.os)}</code>`);
+      if (info.browser) lines.push(`🌍 <b>Browser / Mode:</b> <code>${escapeHtml(info.browser)}</code>`);
+      if (info.hardwareCapability) lines.push(`⚡ <b>CPU &amp; RAM:</b> <code>${escapeHtml(info.hardwareCapability)}</code>`);
+      if (info.gpuRenderer) lines.push(`🎮 <b>GPU:</b> <code>${escapeHtml(info.gpuRenderer)}</code>`);
+      if (info.displayInfo) lines.push(`🖼️ <b>Display:</b> <code>${escapeHtml(info.displayInfo)}</code>`);
+      if (info.storage) lines.push(`💾 <b>Storage:</b> <code>${escapeHtml(info.storage)}</code>`);
+      if (info.networkInfo) lines.push(`📶 <b>Connection:</b> <code>${escapeHtml(info.networkInfo)}</code>`);
+      if (info.batteryInfo) lines.push(`🔋 <b>Battery:</b> <code>${escapeHtml(info.batteryInfo)}</code>`);
+      const localeStr = [info.timezone, info.language].filter(Boolean).join(" • ");
+      if (localeStr) lines.push(`🕒 <b>Locale / TZ:</b> <code>${escapeHtml(localeStr)}</code>`);
+      return lines.length > 0 ? lines.join("\n") + "\n" : "";
+    };
+
+    const buildAcademicExtraBlock = (u = {}) => {
+      const lines = [];
+      if (u.id) lines.push(`🆔 <b>Account ID:</b> <code>${escapeHtml(u.id)}</code>`);
+      if (u.role) lines.push(`🎖️ <b>Role:</b> <code>${escapeHtml(String(u.role).toUpperCase())}</code>`);
+      const program = [u.course, u.branch].filter(Boolean).join(" • ");
+      if (program) lines.push(`🎓 <b>Course &amp; Branch:</b> <code>${escapeHtml(program)}</code>`);
+      if (u.semester) lines.push(`📘 <b>Semester:</b> <code>${escapeHtml(u.semester)}</code>`);
+      if (u.rollNumber && u.rollNumber !== "N/A") lines.push(`🔢 <b>Roll No:</b> <code>${escapeHtml(u.rollNumber)}</code>`);
+      return lines.length > 0 ? lines.join("\n") + "\n" : "";
+    };
     let titleIcon = "🔔";
     let eventTitle = "User Activity";
 
@@ -958,10 +1005,17 @@ async function sendTelegramAuthNotice({
       const fullNoteTitle = resolveFullNoteReceiptTitle(note);
       caption = `${titleIcon} <b>Free Study Material — ${eventTitle}</b>\n\n` +
         `👤 <b>${isPreviewEvent ? "Student Viewer:" : "Student Downloader:"}</b> <code>${escapeTgHtml(user.name || "Student")}</code>\n` +
+        (user.role ? `🎖️ <b>Role:</b> <code>${escapeTgHtml(String(user.role).toUpperCase())}</code>\n` : "") +
+        (user.id ? `🆔 <b>User ID:</b> <code>${escapeTgHtml(user.id)}</code>\n` : "") +
         (user.mobile ? `📱 <b>Mobile:</b> <code>${escapeTgHtml(user.mobile)}</code>\n` : "") +
         `📧 <b>Email:</b> <code>${escapeTgHtml(user.email || "N/A")}</code>\n` +
         (user.college ? `🏛️ <b>College:</b> <code>${escapeTgHtml(user.college)}</code>\n` : "") +
-        (user.year ? `🎓 <b>Student Year:</b> <code>${escapeTgHtml(user.year)}</code>\n\n` : "\n") +
+        (user.branch ? `🌿 <b>Student Branch:</b> <code>${escapeTgHtml(user.branch)}</code>\n` : "") +
+        (user.year ? `🎓 <b>Student Year:</b> <code>${escapeTgHtml(user.year)}</code>\n` : "") +
+        (user.ip ? `🌐 <b>Client IP:</b> <code>${escapeTgHtml(user.ip)}</code>\n` : "") +
+        (deviceInfo?.location ? `📍 <b>Location:</b> <code>${escapeTgHtml(deviceInfo.location)}</code>\n` : "") +
+        (deviceInfo?.deviceName ? `📱 <b>Device:</b> <code>${escapeTgHtml(deviceInfo.deviceName)}</code>\n` : "") +
+        (deviceInfo?.hardwareCapability ? `⚡ <b>Hardware:</b> <code>${escapeTgHtml(deviceInfo.hardwareCapability)}</code>\n\n` : "\n") +
         `📄 <b>Document Title:</b> <code>${escapeTgHtml(fullNoteTitle)}</code>\n` +
         `📚 <b>Subject:</b> <code>${escapeTgHtml(note?.subject || "General")}</code>\n` +
         `🏛️ <b>Course & Branch:</b> <code>${escapeTgHtml(note?.course || "")} - ${escapeTgHtml(note?.branch || "")}</code>\n` +
@@ -1045,18 +1099,19 @@ async function sendTelegramAuthNotice({
       }
 
       caption = `🟢 <b>Free Study Material — New Student Registration</b>\n\n` +
-        `👤 <b>Student Name:</b> <code>${user.name || "Scholar"}</code>\n` +
-        (user.userInputName && user.userInputName !== user.name ? `📝 <b>Manual Input Name:</b> <code>${user.userInputName}</code>\n` : "") +
-        `📧 <b>Email Address:</b> <code>${user.email || "N/A"}</code>\n` +
-        `📱 <b>Mobile Number:</b> <code>${user.mobile || user.newMobile || "N/A"}</code>\n` +
-        `🏛️ <b>College / University:</b> <code>${user.college || "N/A"}</code>\n` +
-        `📚 <b>Academic Year:</b> <code>${user.year || "1st Year"}</code>\n` +
-        (user.ip ? `🌐 <b>Client IP:</b> <code>${user.ip}</code>\n` : "") +
-        (user.telegramName && user.telegramName !== "N/A" ? `🤖 <b>Telegram Account:</b> <code>${user.telegramName}</code>\n` : "") +
-        (user.telegramDetails?.id ? `🆔 <b>Telegram User ID:</b> <code>${user.telegramDetails.id}</code>\n` : "") +
-        (user.telegramDetails?.username ? `🔗 <b>Telegram Handle:</b> @${user.telegramDetails.username}\n` : "") +
-        (deviceInfo ? `📱 <b>Device Name:</b> <code>${escapeHtml(deviceInfo.deviceName)}</code>\n⚡ <b>Hardware Capability:</b> <code>${escapeHtml(deviceInfo.hardwareCapability)}</code>\n` + (deviceInfo.storage ? `💾 <b>Device Storage (ROM):</b> <code>${escapeHtml(deviceInfo.storage)}</code>\n` : "") + (deviceInfo.gpuRenderer ? `🎮 <b>GPU Renderer:</b> <code>${escapeHtml(deviceInfo.gpuRenderer)}</code>\n` : "") : "") +
-        `📝 <b>Registration Method:</b> <code>${regMethodDisplay}</code>\n` +
+        `👤 <b>Student Name:</b> <code>${escapeTgHtml(user.name || "Scholar")}</code>\n` +
+        (user.userInputName && user.userInputName !== user.name ? `📝 <b>Manual Input Name:</b> <code>${escapeTgHtml(user.userInputName)}</code>\n` : "") +
+        `📧 <b>Email Address:</b> <code>${escapeTgHtml(user.email || "N/A")}</code>\n` +
+        `📱 <b>Mobile Number:</b> <code>${escapeTgHtml(user.mobile || user.newMobile || "N/A")}</code>\n` +
+        `🏛️ <b>College / University:</b> <code>${escapeTgHtml(user.college || "N/A")}</code>\n` +
+        `📚 <b>Academic Year:</b> <code>${escapeTgHtml(user.year || "1st Year")}</code>\n` +
+        buildAcademicExtraBlock(user) +
+        (user.ip ? `🌐 <b>Client IP:</b> <code>${escapeTgHtml(user.ip)}</code>\n` : "") +
+        (user.telegramName && user.telegramName !== "N/A" ? `🤖 <b>Telegram Account:</b> <code>${escapeTgHtml(user.telegramName)}</code>\n` : "") +
+        (user.telegramDetails?.id ? `🆔 <b>Telegram User ID:</b> <code>${escapeTgHtml(user.telegramDetails.id)}</code>\n` : "") +
+        (user.telegramDetails?.username ? `🔗 <b>Telegram Handle:</b> @${escapeTgHtml(user.telegramDetails.username)}\n` : "") +
+        buildRichTelemetryBlock(deviceInfo, user) +
+        `📝 <b>Registration Method:</b> <code>${escapeTgHtml(regMethodDisplay)}</code>\n` +
         `⚡ <b>Account Status:</b> <code>✅ Active & Verified Student (Vault Access Granted)</code>\n` +
         (isGoogle ? `✨ <b>Google Verification:</b> <code>100% Cryptographically Verified by Google</code>\n` : "") +
         `⏰ <b>Registered At:</b> <code>${timeStr} IST</code>\n\n` +
@@ -1110,19 +1165,19 @@ async function sendTelegramAuthNotice({
       if (event === "DEVTOOLS_VIOLATION" && detail) {
         caption = detail;
       } else {
-        const hasDeviceInfo = Boolean(deviceInfo && (deviceInfo.deviceName || deviceInfo.hardwareCapability));
         caption = `${titleIcon} <b>Free Study Material — ${eventTitle}</b>\n\n` +
           nameAndIdentityBlock +
-          (user.oldMobile ? `📱 <b>Previous Mobile:</b> <code>${user.oldMobile}</code>\n` : "") +
-          (user.newMobile ? `📲 <b>New Verified Mobile:</b> <code>${user.newMobile}</code>\n` : (user.mobile ? `📱 <b>Mobile:</b> <code>${user.mobile}</code>\n` : "")) +
-          `📧 <b>Email:</b> <code>${user.email || "N/A"}</code>\n` +
-          (user.college ? `🏛️ <b>College:</b> <code>${user.college}</code>\n` : "") +
-          (user.year ? `📚 <b>Year:</b> <code>${user.year}</code>\n` : "") +
-          (user.ip ? `🌐 <b>Client IP:</b> <code>${user.ip}</code>\n` : "") +
-          (hasDeviceInfo ? `📱 <b>Device Name:</b> <code>${escapeHtml(deviceInfo.deviceName)}</code>\n⚡ <b>Hardware Capability:</b> <code>${escapeHtml(deviceInfo.hardwareCapability)}</code>\n` + (deviceInfo.storage ? `💾 <b>Device Storage (ROM):</b> <code>${escapeHtml(deviceInfo.storage)}</code>\n` : "") + (deviceInfo.gpuRenderer ? `🎮 <b>GPU Renderer:</b> <code>${escapeHtml(deviceInfo.gpuRenderer)}</code>\n` : "") : "") +
-          (context ? `📍 <b>Enrollment Timing:</b> <code>${context}</code>\n` : "") +
-          `<b>${methodLabel}:</b> <code>${displayMethod}</code>\n` +
-          (detail ? (detail.includes("<") ? `\n${detail}\n` : `⚠️ <b>Note:</b> <code>${detail}</code>\n`) : "") +
+          (user.oldMobile ? `📱 <b>Previous Mobile:</b> <code>${escapeTgHtml(user.oldMobile)}</code>\n` : "") +
+          (user.newMobile ? `📲 <b>New Verified Mobile:</b> <code>${escapeTgHtml(user.newMobile)}</code>\n` : (user.mobile ? `📱 <b>Mobile:</b> <code>${escapeTgHtml(user.mobile)}</code>\n` : "")) +
+          `📧 <b>Email:</b> <code>${escapeTgHtml(user.email || "N/A")}</code>\n` +
+          (user.college ? `🏛️ <b>College:</b> <code>${escapeTgHtml(user.college)}</code>\n` : "") +
+          (user.year ? `📚 <b>Year:</b> <code>${escapeTgHtml(user.year)}</code>\n` : "") +
+          buildAcademicExtraBlock(user) +
+          (user.ip ? `🌐 <b>Client IP:</b> <code>${escapeTgHtml(user.ip)}</code>\n` : "") +
+          buildRichTelemetryBlock(deviceInfo, user) +
+          (context ? `📍 <b>Enrollment Timing:</b> <code>${escapeTgHtml(context)}</code>\n` : "") +
+          `<b>${methodLabel}:</b> <code>${escapeTgHtml(displayMethod)}</code>\n` +
+          (detail ? (detail.includes("<") ? `\n${detail}\n` : `⚠️ <b>Note:</b> <code>${escapeTgHtml(detail)}</code>\n`) : "") +
           `⏰ <b>Timestamp:</b> <code>${timeStr} IST</code>\n\n` +
           `🌐 <i>Real-time Academic Vault Security Core</i>`;
       }

@@ -471,17 +471,52 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
         }
       } catch (_) {}
 
+      const latestSession = Array.isArray(d.activeSessions) && d.activeSessions.length > 0 ? d.activeSessions[0] : null;
+      const mergedDeviceSpecs = d.deviceSpecs
+        ? {
+            ...d.deviceSpecs,
+            deviceName: d.deviceSpecs.deviceName || latestSession?.deviceName || d.deviceSpecs.label || "",
+            os: d.deviceSpecs.os || latestSession?.os || "",
+            browser: d.deviceSpecs.browser || latestSession?.browser || "",
+            gpuRenderer: d.deviceSpecs.gpuRenderer || latestSession?.gpuRenderer || "",
+            ip: d.deviceSpecs.ip || d.lastIp || latestSession?.ipAddress || "",
+            location: d.deviceSpecs.location || d.lastLocation || latestSession?.location || "",
+          }
+        : latestSession
+        ? {
+            deviceName: latestSession.deviceName || "",
+            deviceType: latestSession.deviceType || "desktop",
+            brand: latestSession.brand || "",
+            os: latestSession.os || "",
+            browser: latestSession.browser || "",
+            cores: latestSession.cores || null,
+            memoryGB: latestSession.memoryGB || null,
+            romGB: latestSession.romGB || null,
+            realRomLabel: latestSession.storage || "",
+            gpuRenderer: latestSession.gpuRenderer || "",
+            isMobile: latestSession.deviceType === "mobile",
+            ip: latestSession.ipAddress || d.lastIp || "",
+            location: latestSession.location || d.lastLocation || "",
+          }
+        : null;
+
       users.push({
         id: doc.id,
         name: d.name || "Unnamed",
         email: d.email || "",
         mobile: userMobile,
         college: d.college || "N/A",
+        course: d.course || "",
         year: d.year || "N/A",
         branch: d.branch || d.department || "",
         rollNumber: d.rollNumber || d.rollNo || "",
         semester: d.semester || "",
-        deviceSpecs: d.deviceSpecs || null,
+        authProvider: d.authProvider || "email",
+        lastIp: d.lastIp || mergedDeviceSpecs?.ip || "",
+        lastLocation: d.lastLocation || mergedDeviceSpecs?.location || "",
+        canDownloadNotes: Boolean(d.canDownloadNotes),
+        passkeysCount: Array.isArray(d.passkeys) ? d.passkeys.length : 0,
+        deviceSpecs: mergedDeviceSpecs,
         role: isMain ? "admin" : (d.role || "student"),
         isBlocked: isMain ? false : Boolean(d.isBlocked),
         isOnline,

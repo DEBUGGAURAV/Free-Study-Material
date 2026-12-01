@@ -297,51 +297,119 @@ async function request(endpoint, options = {}) {
   return data;
 }
 
-// 🛡️ High-Entropy Client Device Specs Cache (eagerly resolved for 0ms lag on auth)
+// 🛡️ High-Entropy Client Device Specs Cache (eagerly resolved + invalidates memoized specs on update)
 let cachedHighEntropySpecs = null;
-if (typeof navigator !== "undefined" && navigator.userAgentData?.getHighEntropyValues) {
-  navigator.userAgentData
-    .getHighEntropyValues(["model", "platform", "platformVersion", "architecture"])
-    .then((vals) => {
-      cachedHighEntropySpecs = vals;
-    })
-    .catch(() => {});
+let cachedBatteryInfo = null;
+let cachedIsBrave = false;
+let _memoizedDeviceSpecs = null;
+
+function invalidateMemoizedDeviceSpecs() {
+  _memoizedDeviceSpecs = null;
 }
 
-// 💾 Fast Eager Client Storage & Hardware Cache (0ms latency for auth calls)
+const highEntropyPromise =
+  typeof navigator !== "undefined" && navigator.userAgentData?.getHighEntropyValues
+    ? navigator.userAgentData
+        .getHighEntropyValues(["model", "platform", "platformVersion", "architecture", "bitness", "fullVersionList"])
+        .then((vals) => {
+          cachedHighEntropySpecs = vals;
+          invalidateMemoizedDeviceSpecs();
+          return vals;
+        })
+        .catch(() => null)
+    : Promise.resolve(null);
+
+const braveDetectPromise =
+  typeof navigator !== "undefined" && navigator.brave && typeof navigator.brave.isBrave === "function"
+    ? navigator.brave
+        .isBrave()
+        .then((isB) => {
+          if (isB) {
+            cachedIsBrave = true;
+            invalidateMemoizedDeviceSpecs();
+          }
+          return Boolean(isB);
+        })
+        .catch(() => false)
+    : Promise.resolve(false);
+
+const batteryPromise =
+  typeof navigator !== "undefined" && typeof navigator.getBattery === "function"
+    ? navigator
+        .getBattery()
+        .then((bat) => {
+          if (bat) {
+            cachedBatteryInfo = {
+              level: Math.round((bat.level || 0) * 100),
+              charging: Boolean(bat.charging),
+            };
+            invalidateMemoizedDeviceSpecs();
+          }
+          return cachedBatteryInfo;
+        })
+        .catch(() => null)
+    : Promise.resolve(null);
+
+// 💾 Fast Eager Client Storage & Hardware Cache (invalidates memoized specs when resolved)
 let cachedStorageEstimate = null;
+let storageEstimatePromise = Promise.resolve(null);
 function refreshStorageEstimate() {
   if (typeof navigator !== "undefined" && navigator.storage && typeof navigator.storage.estimate === "function") {
-    navigator.storage.estimate().then((est) => {
-      if (est && est.quota) {
-        const quotaGB = (est.quota / (1024 * 1024 * 1024)).toFixed(1);
-        const usageMB = ((est.usage || 0) / (1024 * 1024)).toFixed(1);
-        cachedStorageEstimate = {
-          quotaGB: Number(quotaGB),
-          usageMB: Number(usageMB),
-          rawQuota: est.quota,
-          rawUsage: est.usage,
-          label: `${quotaGB} GB Browser Sandbox (${usageMB} MB Used)`,
-          shortLabel: `${quotaGB} GB Browser Quota`,
-        };
-      }
-    }).catch(() => {});
+    storageEstimatePromise = navigator.storage
+      .estimate()
+      .then((est) => {
+        if (est && est.quota) {
+          const quotaGB = Number((est.quota / (1024 * 1024 * 1024)).toFixed(1));
+          const usageMB = Number(((est.usage || 0) / (1024 * 1024)).toFixed(1));
+          cachedStorageEstimate = {
+            quotaGB,
+            usageMB,
+            rawQuota: est.quota,
+            rawUsage: est.usage || 0,
+            label: `${quotaGB} GB Browser Sandbox (${usageMB} MB Used)`,
+            shortLabel: `${quotaGB} GB Browser Quota`,
+          };
+          invalidateMemoizedDeviceSpecs();
+        }
+        return cachedStorageEstimate;
+      })
+      .catch(() => null);
+    return storageEstimatePromise;
   }
+  return Promise.resolve(null);
 }
 
 if (typeof window !== "undefined") {
   refreshStorageEstimate();
 }
 
+function cleanGpuRendererString(rawRenderer = "") {
+  if (!rawRenderer || typeof rawRenderer !== "string") return "";
+  let s = rawRenderer.trim();
+  // Clean verbose ANGLE wrapper: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 (0x000025A2) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  const angleMatch = s.match(/^ANGLE\s*\(([^,]+),\s*([^,)]+)/i);
+  if (angleMatch) {
+    s = angleMatch[2].trim();
+  }
+  s = s
+    .replace(/\s*\(0x[0-9a-fA-F]+\)/g, "")
+    .replace(/\s*Direct3D\d+.*$/i, "")
+    .replace(/\s*OpenGL.*$/i, "")
+    .replace(/\s*Vulkan.*$/i, "")
+    .replace(/\s*vs_\d+_\d+.*$/i, "")
+    .replace(/\(R\)|\(TM\)|™|®/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s.slice(0, 80);
+}
+
 /**
- * Estimate real physical device ROM / internal storage capacity (in GB)
- * Web browsers sandbox navigator.storage.estimate() to origin quota (often 5-15GB or a fraction of free space).
- * This function resolves the user's actual phone / PC internal hardware storage (64GB, 128GB, 256GB, 512GB, 1TB)
- * using standard device market tiers and Chromium reverse-quota mapping.
+ * Estimate physical device storage tier from browser storage quota & platform.
+ * Clearly labeled as estimated because browsers intentionally sandbox real physical disk size.
  */
 export function estimateRealDeviceRom({
   quotaGB = 0,
-  memoryGB = 4,
+  memoryGB = 0,
   cores = 4,
   isMobile = false,
   brand = "",
@@ -350,124 +418,169 @@ export function estimateRealDeviceRom({
 } = {}) {
   const brandModelStr = `${brand} ${model} ${os}`.toLowerCase();
   const isApple = brand === "Apple" || /iphone|ipad|macintosh|mac\s*os|ios|darwin/i.test(brandModelStr);
+  const q = Number(quotaGB || 0);
+  const mem = Number(memoryGB || 0);
+  const c = Number(cores || 4);
 
   // 1. Apple Ecosystem (MacBook, iMac, iPhone, iPad)
   if (isApple) {
-    // A. Mac (macOS / MacBook / iMac / Mac mini / Mac Studio)
     if (!isMobile || /macintosh|mac\s*os|macbook|apple\s*m\d/i.test(brandModelStr)) {
-      if (quotaGB >= 100 || cores >= 10 || memoryGB >= 18) {
-        return { romGB: 1024, storage: "1 TB Apple Unified SSD", type: "Apple Unified SSD" };
-      }
-      if (quotaGB >= 30 || cores >= 8 || memoryGB >= 8) {
-        return { romGB: 512, storage: "512 GB Apple Unified SSD", type: "Apple Unified SSD" };
-      }
-      return { romGB: 256, storage: "256 GB Apple Unified SSD", type: "Apple Unified SSD" };
+      if (q >= 400 || c >= 12) return { romGB: 1024, storage: "~1 TB Apple SSD (Est.)", type: "Apple Unified SSD" };
+      if (q >= 180 || c >= 10) return { romGB: 512, storage: "~512 GB Apple SSD (Est.)", type: "Apple Unified SSD" };
+      return { romGB: 256, storage: "~256 GB Apple SSD (Est.)", type: "Apple Unified SSD" };
     }
-
-    // B. iPhone & iPad (iOS / iPadOS)
     if (/pro\s*max/i.test(model) || /15.*pro\s*max|16.*pro\s*max/i.test(model)) {
-      return { romGB: 256, storage: "256 GB Apple NVMe Storage", type: "Apple NVMe Flash" };
-    }
-    if (/pro/i.test(model)) {
-      return { romGB: 256, storage: "256 GB Apple NVMe Storage", type: "Apple NVMe Flash" };
-    }
-    if (/iphone\s*(1[2-6]|se)/i.test(model) || /12|13|14|15|16/i.test(model)) {
-      return { romGB: 128, storage: "128 GB Apple NVMe Storage", type: "Apple NVMe Flash" };
+      return { romGB: 256, storage: "~256 GB Apple NVMe (Est.)", type: "Apple NVMe Flash" };
     }
     if (/ipad/i.test(brandModelStr)) {
-      return { romGB: 128, storage: "128 GB Apple Fast Storage", type: "Apple Fast Storage" };
+      return { romGB: 128, storage: "~128 GB Apple Storage (Est.)", type: "Apple Flash Storage" };
     }
     if (/iphone\s*(11|xr|x|xs|8|7)/i.test(model)) {
-      return { romGB: 64, storage: "64 GB Apple NVMe Storage", type: "Apple NVMe Flash" };
+      return { romGB: 64, storage: "~64 GB Apple NVMe (Est.)", type: "Apple NVMe Flash" };
     }
-    return { romGB: 128, storage: "128 GB Apple NVMe Storage", type: "Apple NVMe Flash" };
+    return { romGB: 128, storage: "~128 GB Apple NVMe (Est.)", type: "Apple NVMe Flash" };
   }
 
-  // 2. Desktop / Laptop (Windows, Linux)
+  // 2. Desktop / Laptop (Windows, Linux, ChromeOS)
+  // On Chromium desktop, origin quota is ~60% of total disk space (e.g. 256GB SSD -> ~140-150GB quota; 512GB -> ~280-300GB; 1TB -> ~550-600GB)
   if (!isMobile) {
-    if (quotaGB >= 150 || memoryGB >= 16 || cores >= 16) {
-      return { romGB: 1024, storage: "1 TB NVMe SSD", type: "NVMe SSD" };
-    }
-    if (quotaGB >= 45 || memoryGB >= 8 || cores >= 8) {
-      return { romGB: 512, storage: "512 GB Fast SSD", type: "Fast SSD" };
-    }
-    if (quotaGB >= 18 || memoryGB >= 6 || cores >= 4) {
-      return { romGB: 256, storage: "256 GB Fast SSD", type: "Fast SSD" };
-    }
-    return { romGB: 128, storage: "128 GB SSD", type: "SSD" };
+    if (q >= 420) return { romGB: 1024, storage: "~1 TB SSD (Est.)", type: "NVMe SSD" };
+    if (q >= 200) return { romGB: 512, storage: "~512 GB SSD (Est.)", type: "NVMe SSD" };
+    if (q >= 90) return { romGB: 256, storage: "~256 GB SSD (Est.)", type: "SSD" };
+    if (q >= 35) return { romGB: 128, storage: "~128 GB SSD (Est.)", type: "SSD" };
+    // Fallback only if quota was unavailable (e.g. private/incognito window)
+    if (c >= 12 && mem >= 8) return { romGB: 512, storage: "~512 GB SSD (Est.)", type: "SSD" };
+    return { romGB: 256, storage: "~256 GB SSD (Est.)", type: "SSD" };
   }
 
   // 3. Android Mobile
-  const isFlagship = /pro\s*max|ultra|fold|flip|galaxy\s*s2[1-5]|pixel\s*[7-9]\s*pro|oneplus\s*(1[0-3]|9|8\s*pro)/i.test(brandModelStr);
-
-  // High-End / Flagship tier (512 GB ROM)
-  if (quotaGB >= 45 || memoryGB >= 12 || (isFlagship && memoryGB >= 8 && quotaGB >= 25)) {
-    return { romGB: 512, storage: "512 GB ROM (UFS 4.0)", type: "UFS 4.0 ROM" };
-  }
-
-  // Upper Mid-range / Flagship tier (256 GB ROM)
-  if (quotaGB >= 20 || (memoryGB >= 8 && cores >= 8) || (isFlagship && memoryGB >= 6)) {
-    return { romGB: 256, storage: "256 GB ROM (UFS 3.1)", type: "UFS 3.1 ROM" };
-  }
-
-  // Mainstream Standard Mobile (128 GB ROM) - the standard for 90%+ modern phones
-  if (quotaGB >= 6 || memoryGB >= 4 || cores >= 6) {
-    return { romGB: 128, storage: "128 GB ROM (UFS High-Speed)", type: "UFS ROM" };
-  }
-
-  // Budget Tier (64 GB ROM)
-  if (memoryGB >= 3 || cores >= 4 || quotaGB >= 3) {
-    return { romGB: 64, storage: "64 GB ROM (Fast Flash)", type: "Fast Flash ROM" };
-  }
-
-  // Ultra-Budget Tier (32 GB ROM)
-  return { romGB: 32, storage: "32 GB ROM", type: "eMMC ROM" };
+  // On Chromium Android, origin quota is ~60% of free/total user partition
+  if (q >= 220) return { romGB: 512, storage: "~512 GB ROM (Est.)", type: "UFS Storage" };
+  if (q >= 95) return { romGB: 256, storage: "~256 GB ROM (Est.)", type: "UFS Storage" };
+  if (q >= 35) return { romGB: 128, storage: "~128 GB ROM (Est.)", type: "UFS Storage" };
+  if (q >= 12) return { romGB: 64, storage: "~64 GB ROM (Est.)", type: "Flash ROM" };
+  if (mem >= 8 && c >= 8) return { romGB: 128, storage: "~128 GB ROM (Est.)", type: "UFS Storage" };
+  if (mem >= 4 || c >= 6) return { romGB: 128, storage: "~128 GB ROM (Est.)", type: "UFS Storage" };
+  return { romGB: 64, storage: "~64 GB ROM (Est.)", type: "Flash ROM" };
 }
 
-let _memoizedDeviceSpecs = null;
-
 /**
- * Capture crystal-clear hardware specifications and human-readable device model
+ * Capture crystal-clear, accurate hardware specifications and human-readable device model
  */
-export function getClientDeviceSpecs() {
-  if (_memoizedDeviceSpecs) return _memoizedDeviceSpecs;
+export function getClientDeviceSpecs(forceRefresh = false) {
+  if (_memoizedDeviceSpecs && !forceRefresh) return _memoizedDeviceSpecs;
   if (typeof window === "undefined" || typeof navigator === "undefined") {
     return {
       deviceName: "Desktop Web",
+      deviceType: "desktop",
       brand: "Desktop",
       model: "Web",
       os: "Web",
+      osVersion: "",
+      architecture: "",
+      bitness: "",
       browser: "Browser",
+      browserVersion: "",
+      appMode: "Web Browser",
       cores: 4,
-      memoryGB: 4,
-      storage: "256 GB Fast SSD",
+      memoryGB: null,
+      memoryCapped: false,
+      memoryLabel: "Unknown",
+      gpuRenderer: "",
+      gpuVendor: "",
+      storage: "~256 GB SSD (Est.)",
       storageGB: 256,
       romGB: 256,
       realRomGB: 256,
+      realRomLabel: "~256 GB SSD (Est.)",
       browserQuotaGB: 0,
       browserUsageMB: 0,
       isMobile: false,
+      isTouch: false,
+      maxTouchPoints: 0,
       screen: "1920x1080",
+      viewport: "1920x1080",
+      pixelRatio: 1,
+      colorDepth: 24,
+      networkType: "",
+      downlinkMbps: null,
+      rttMs: null,
+      saveData: false,
+      batteryLevel: null,
+      batteryCharging: null,
+      timezone: "",
+      language: "",
+      pagePath: "/",
     };
   }
 
   try {
     const ua = navigator.userAgent || "";
-    let cores = navigator.hardwareConcurrency || 4;
-    let memoryGB = navigator.deviceMemory || 4;
-    const isMobile = window.innerWidth < 768 || /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-    const screenRes = typeof screen !== "undefined" ? `${screen.width}x${screen.height}` : "";
-    const dpr = window.devicePixelRatio || 1;
-    const isTouch = "ontouchstart" in window || (navigator.maxTouchPoints || 0) > 0;
+    const chPlatform = (cachedHighEntropySpecs?.platform || navigator.userAgentData?.platform || "").trim();
+    const chPlatformVer = (cachedHighEntropySpecs?.platformVersion || "").trim();
+    const chArch = (cachedHighEntropySpecs?.architecture || "").trim();
+    const chBitness = (cachedHighEntropySpecs?.bitness || "").trim();
+    const maxTouchPoints = Number(navigator.maxTouchPoints || 0);
+    const isTouch = "ontouchstart" in window || maxTouchPoints > 0;
 
-    // Fast GPU Engine Detection (WebGL unmasked renderer probe for Apple Silicon / M-Series)
+    // Platform-accurate mobile/tablet detection (NEVER mark a resized Windows/Mac/Linux desktop window as Mobile!)
+    const isIphone = /iPhone/i.test(ua);
+    const isIpad = /iPad/i.test(ua) || (navigator.platform === "MacIntel" && maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua) || chPlatform.toLowerCase() === "android";
+    const isWindows = /Windows/i.test(ua) || chPlatform.toLowerCase() === "windows";
+    const isMacDesktop = (/Macintosh|Mac OS X/i.test(ua) || chPlatform.toLowerCase() === "macos") && !isIphone && !isIpad;
+    const isChromeOS = /CrOS/i.test(ua) || chPlatform.toLowerCase() === "chrome os";
+    const isLinuxDesktop = /Linux/i.test(ua) && !isAndroid && !isChromeOS;
+
+    const isMobile = Boolean(
+      isIphone ||
+      isAndroid ||
+      navigator.userAgentData?.mobile === true ||
+      (!isWindows && !isMacDesktop && !isLinuxDesktop && !isChromeOS && !isIpad && /webOS|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(ua))
+    );
+    const deviceType = isIpad ? "tablet" : (isMobile ? "mobile" : "desktop");
+
+    // Accurate CPU logical threads & honest RAM detection
+    const rawCores = Number(navigator.hardwareConcurrency || 0);
+    let cores = rawCores > 0 ? rawCores : (isIphone ? 6 : 4);
+    const hasDeviceMemoryApi = typeof navigator.deviceMemory === "number" && navigator.deviceMemory > 0;
+    const rawMemoryGB = hasDeviceMemoryApi ? Number(navigator.deviceMemory) : null;
+    // Chromium spec caps navigator.deviceMemory at 8 GB for privacy (so 16GB/32GB/64GB machines report 8)
+    const memoryCapped = Boolean(hasDeviceMemoryApi && rawMemoryGB >= 8);
+    let memoryGB = rawMemoryGB;
+    let memoryLabel = "";
+    if (hasDeviceMemoryApi) {
+      memoryLabel = memoryCapped ? `${rawMemoryGB} GB+ RAM (Browser Cap)` : `${rawMemoryGB} GB RAM`;
+    } else if (isMacDesktop) {
+      memoryLabel = "Unified Memory (Hidden by Safari/Firefox)";
+    } else if (isIphone || isIpad) {
+      memoryLabel = "Apple RAM (Hidden by Safari)";
+    } else {
+      memoryLabel = "Hidden by Browser";
+    }
+
+    const screenRes = typeof screen !== "undefined" ? `${screen.width}x${screen.height}` : "";
+    const viewport = `${window.innerWidth}x${window.innerHeight}`;
+    const dpr = Number((window.devicePixelRatio || 1).toFixed(2));
+    const colorDepth = typeof screen !== "undefined" ? Number(screen.colorDepth || 24) : 24;
+
+    // Real GPU Engine Detection (WebGL unmasked vendor & renderer)
     let gpuRenderer = "";
+    let gpuVendor = "";
     try {
       const canvas = document.createElement("canvas");
-      const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+      const gl = canvas.getContext("webgl2") || canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
       if (gl) {
         const dbg = gl.getExtension("WEBGL_debug_renderer_info");
-        if (dbg) gpuRenderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "";
+        if (dbg) {
+          const rawRend = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "";
+          const rawVend = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) || "";
+          gpuRenderer = cleanGpuRendererString(rawRend);
+          gpuVendor = String(rawVend || "").replace(/Google Inc\.\s*\(([^)]+)\)/i, "$1").trim().slice(0, 48);
+        }
+        // Release WebGL context cleanly so we never leak GPU handles
+        const loseExt = gl.getExtension("WEBGL_lose_context");
+        if (loseExt) loseExt.loseContext();
       }
     } catch (_) {}
 
@@ -475,121 +588,176 @@ export function getClientDeviceSpecs() {
     const usageMB = cachedStorageEstimate?.usageMB || 0;
 
     let os = "Unknown OS";
+    let osVersion = chPlatformVer || "";
     let brand = "";
     let model = "";
     let browser = "Browser";
+    let browserVersion = "";
 
-    // 1. Detect OS & Hardware Model
-    if (/iPhone/i.test(ua)) {
+    // 1. Detect OS & Hardware Model accurately
+    if (isIphone) {
       brand = "Apple";
       const m = ua.match(/OS\s([0-9_]+)/i);
-      os = m ? `iOS ${m[1].replace(/_/g, ".")}` : "iOS";
+      osVersion = m ? m[1].replace(/_/g, ".") : "";
+      os = osVersion ? `iOS ${osVersion}` : "iOS";
       const maxDim = Math.max(screen.width, screen.height);
       const minDim = Math.min(screen.width, screen.height);
 
       if (maxDim === 956 && minDim === 440) model = "iPhone 16 Pro Max";
       else if (maxDim === 874 && minDim === 402) model = "iPhone 16 Pro";
-      else if (maxDim === 932 && minDim === 430) model = "iPhone 14/15/16 Pro Max";
-      else if (maxDim === 852 && minDim === 393) model = "iPhone 14/15/16 Pro";
-      else if (maxDim === 926 && minDim === 428) model = "iPhone 13/14 Pro Max";
+      else if (maxDim === 932 && minDim === 430) model = "iPhone 14/15/16 Plus / Pro Max";
+      else if (maxDim === 852 && minDim === 393) model = "iPhone 14/15/16 / Pro";
+      else if (maxDim === 926 && minDim === 428) model = "iPhone 12/13/14 Pro Max";
       else if (maxDim === 844 && minDim === 390) model = "iPhone 12/13/14";
-      else if (maxDim === 896 && minDim === 414) model = dpr >= 3 ? "iPhone 11 Pro Max" : "iPhone 11 / XR";
+      else if (maxDim === 896 && minDim === 414) model = dpr >= 3 ? "iPhone XS/11 Pro Max" : "iPhone XR / 11";
       else if (maxDim === 812 && minDim === 375) model = dpr >= 3 ? "iPhone X / XS / 11 Pro" : "iPhone 12/13 mini";
       else if (maxDim === 667 && minDim === 375) model = "iPhone SE / 8";
       else model = "iPhone";
-
-      // On iOS WebKit, navigator.deviceMemory is undefined. Resolve true iPhone hardware specs:
-      if (!navigator.deviceMemory) {
-        if (/16|Pro\s*Max|15\s*Pro/i.test(model)) memoryGB = 8;
-        else if (/Pro|14|15/i.test(model)) memoryGB = 6;
-        else memoryGB = 4;
-      }
-      if (!navigator.hardwareConcurrency || navigator.hardwareConcurrency < 6) {
-        cores = 6; // Apple A-series Bionic chips have 6 CPU Cores
-      }
-    } else if (/iPad/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+    } else if (isIpad) {
       brand = "Apple";
-      os = "iPadOS";
+      const m = ua.match(/OS\s([0-9_]+)/i);
+      osVersion = m ? m[1].replace(/_/g, ".") : "";
+      os = osVersion ? `iPadOS ${osVersion}` : "iPadOS";
       model = "iPad";
-      if (!navigator.deviceMemory) memoryGB = 8;
-      if (!navigator.hardwareConcurrency || navigator.hardwareConcurrency < 8) cores = 8;
-    } else if (/Android/i.test(ua) || (isMobile && /Linux/i.test(ua))) {
-      os = "Android";
-      const m = ua.match(/Android\s([0-9\.]+)/i);
-      if (m) os = `Android ${m[1]}`;
+    } else if (isAndroid) {
+      const m = ua.match(/Android\s([0-9.]+)/i);
+      const cleanPlatVer = chPlatformVer && chPlatformVer !== "0.0.0" ? chPlatformVer.replace(/\.0+$/, "") : "";
+      osVersion = cleanPlatVer || (m ? m[1] : "");
+      os = osVersion ? `Android ${osVersion}` : "Android";
 
       const rawModel = cachedHighEntropySpecs?.model || navigator.userAgentData?.model || "";
       if (rawModel && rawModel.toLowerCase() !== "k" && rawModel.toLowerCase() !== "android") {
         model = rawModel.trim();
       } else {
         const buildM = ua.match(/;\s([^;)]+)\sBuild\//i);
-        if (buildM && buildM[1]) model = buildM[1].trim();
+        if (buildM && buildM[1] && buildM[1].trim().toLowerCase() !== "k") {
+          model = buildM[1].trim();
+        }
       }
 
       const checkStr = `${ua} ${model}`;
       if (/SM-|Samsung/i.test(checkStr)) brand = "Samsung Galaxy";
-      else if (/Redmi|MI\s|POCO|Xiaomi|2201|2109|2203|2210|2301|2312|2404|2406/i.test(checkStr)) brand = "Xiaomi / Redmi";
+      else if (/Redmi|MI\s|POCO|Xiaomi|2[1-5]\d{2}[0-9A-Z]/i.test(checkStr)) brand = "Xiaomi / Redmi";
       else if (/Pixel/i.test(checkStr)) brand = "Google Pixel";
-      else if (/OnePlus|CPH2/i.test(checkStr)) brand = "OnePlus";
-      else if (/Vivo|V2\d{3}|iQOO/i.test(checkStr)) brand = "Vivo";
-      else if (/Realme|RMX/i.test(checkStr)) brand = "Realme";
-      else if (/Oppo|CPH/i.test(checkStr)) brand = "Oppo";
-      else if (/Moto|XT/i.test(checkStr)) brand = "Motorola";
+      else if (/OnePlus|CPH2[4-6]\d{2}/i.test(checkStr)) brand = "OnePlus";
+      else if (/Vivo|V2\d{3}|iQOO/i.test(checkStr)) brand = "Vivo / iQOO";
+      else if (/Realme|RMX\d{4}/i.test(checkStr)) brand = "Realme";
+      else if (/Oppo|CPH\d{4}/i.test(checkStr)) brand = "Oppo";
+      else if (/Moto|XT\d{4}/i.test(checkStr)) brand = "Motorola";
+      else if (/Nothing|A0\d{2}/i.test(checkStr)) brand = "Nothing Phone";
+      else if (/Infinix|TECNO|itel/i.test(checkStr)) brand = "Transsion (Infinix/Tecno)";
       else brand = "Android Phone";
-    } else if (/Windows NT 10.0/i.test(ua) || navigator.userAgentData?.platform === "Windows") {
+    } else if (isWindows) {
       brand = "Windows PC";
-      const platVer = cachedHighEntropySpecs?.platformVersion || navigator.userAgentData?.platformVersion || "";
-      const isWin11 = platVer ? parseInt(platVer.split(".")[0], 10) >= 13 : false;
-      os = isWin11 ? "Windows 11" : "Windows 10/11";
-      model = `${cores} Cores`;
-    } else if (/Windows/i.test(ua)) {
-      brand = "Windows PC";
-      os = "Windows";
-      model = "PC";
-    } else if (/Macintosh|Mac OS X/i.test(ua)) {
-      brand = "Apple";
-      os = "macOS";
-      const isAppleSilicon = /Apple M\d/i.test(gpuRenderer) || (cores >= 8 && !/Intel/i.test(gpuRenderer));
-      const mMatch = gpuRenderer.match(/Apple M\d(\s*(Pro|Max|Ultra))?/i);
-      const chipName = mMatch ? mMatch[0] : (isAppleSilicon ? "Apple Silicon" : "Intel Core");
-
-      model = isTouch ? "iPad" : `MacBook (${chipName})`;
-
-      // On macOS Safari, navigator.deviceMemory is undefined. Resolve true Mac RAM:
-      if (!navigator.deviceMemory) {
-        if (cores >= 12) memoryGB = 32;
-        else if (cores >= 10) memoryGB = 18;
-        else if (cores >= 8) memoryGB = 16;
-        else memoryGB = 8;
+      if (chPlatformVer) {
+        const major = parseInt(chPlatformVer.split(".")[0], 10);
+        if (!isNaN(major) && major >= 13) {
+          os = "Windows 11";
+          osVersion = "11";
+        } else if (!isNaN(major) && major >= 1) {
+          os = "Windows 10";
+          osVersion = "10";
+        } else {
+          os = "Windows 10/11";
+        }
+      } else if (/Windows NT 10\.0/i.test(ua)) {
+        os = "Windows 10/11";
+      } else if (/Windows NT 6\.3/i.test(ua)) {
+        os = "Windows 8.1";
+      } else if (/Windows NT 6\.1/i.test(ua)) {
+        os = "Windows 7";
+      } else {
+        os = "Windows";
       }
-    } else if (/Linux/i.test(ua)) {
+      const archStr = chArch ? (chBitness ? `${chArch}_${chBitness}`.replace("x86_64", "x64") : chArch) : (/Win64|x64|WOW64/i.test(ua) ? "x64" : "");
+      model = archStr ? `PC (${archStr})` : "PC";
+    } else if (isMacDesktop) {
+      brand = "Apple";
+      const macM = ua.match(/Mac OS X\s([0-9_]+)/i);
+      osVersion = chPlatformVer || (macM ? macM[1].replace(/_/g, ".") : "");
+      os = osVersion ? `macOS ${osVersion}` : "macOS";
+      const mMatch = gpuRenderer.match(/Apple M\d(\s*(Pro|Max|Ultra))?/i);
+      const isAppleSilicon = Boolean(mMatch) || chArch.toLowerCase() === "arm" || (cores >= 8 && !/Intel|AMD|Radeon/i.test(gpuRenderer));
+      const chipName = mMatch ? mMatch[0] : (isAppleSilicon ? "Apple Silicon" : "Intel");
+      model = `Mac (${chipName})`;
+    } else if (isChromeOS) {
+      brand = "Chromebook";
+      os = "ChromeOS";
+      model = "Chromebook";
+    } else if (isLinuxDesktop) {
       brand = "Linux PC";
-      os = "Linux";
+      os = /Ubuntu/i.test(ua) ? "Ubuntu Linux" : (/Fedora/i.test(ua) ? "Fedora Linux" : "Linux");
       model = "PC";
     }
 
-    // 2. Detect Browser
-    if (/Edg\//i.test(ua)) browser = "Microsoft Edge";
-    else if (/SamsungBrowser/i.test(ua)) browser = "Samsung Internet";
-    else if (/Brave/i.test(ua)) browser = "Brave Browser";
-    else if (/Chrome\//i.test(ua)) browser = isMobile ? "Chrome Mobile" : "Google Chrome";
-    else if (/Firefox\//i.test(ua)) browser = "Firefox";
-    else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = isMobile ? "Mobile Safari" : "Safari";
-    else if (/Opera|OPR\//i.test(ua)) browser = "Opera";
+    // 2. Detect Exact Browser + Version
+    const fullVersions = Array.isArray(cachedHighEntropySpecs?.fullVersionList) ? cachedHighEntropySpecs.fullVersionList : [];
+    const findBrandVer = (pattern) => {
+      const hit = fullVersions.find((b) => pattern.test(b.brand || ""));
+      return hit?.version ? String(hit.version).split(".")[0] : "";
+    };
 
-    // 3. Assemble clear device name
+    if (/EdgA?\/([0-9]+)/i.test(ua)) {
+      browser = "Microsoft Edge";
+      browserVersion = findBrandVer(/Edge/i) || (ua.match(/EdgA?\/([0-9]+)/i)?.[1] || "");
+    } else if (/SamsungBrowser\/([0-9]+)/i.test(ua)) {
+      browser = "Samsung Internet";
+      browserVersion = ua.match(/SamsungBrowser\/([0-9]+)/i)?.[1] || "";
+    } else if (cachedIsBrave || /Brave/i.test(ua)) {
+      browser = "Brave Browser";
+      browserVersion = findBrandVer(/Brave|Chrom/i) || (ua.match(/Chrome\/([0-9]+)/i)?.[1] || "");
+    } else if (/OPR\/([0-9]+)|Opera\/([0-9]+)/i.test(ua)) {
+      browser = "Opera";
+      browserVersion = ua.match(/(?:OPR|Opera)\/([0-9]+)/i)?.[1] || "";
+    } else if (/Firefox\/([0-9]+)/i.test(ua)) {
+      browser = "Firefox";
+      browserVersion = ua.match(/Firefox\/([0-9]+)/i)?.[1] || "";
+    } else if (/Chrome\/([0-9]+)/i.test(ua)) {
+      browser = isMobile ? "Chrome Mobile" : "Google Chrome";
+      browserVersion = findBrandVer(/Google Chrome|Chromium/i) || (ua.match(/Chrome\/([0-9]+)/i)?.[1] || "");
+    } else if (/Safari\/([0-9]+)/i.test(ua) && !/Chrome/i.test(ua)) {
+      browser = isMobile ? "Mobile Safari" : "Safari";
+      browserVersion = ua.match(/Version\/([0-9.]+)/i)?.[1] || "";
+    }
+
+    const browserWithVer = browserVersion ? `${browser} ${browserVersion}` : browser;
+    const isStandalonePwa =
+      (typeof window.matchMedia === "function" && window.matchMedia("(display-mode: standalone)").matches) ||
+      navigator.standalone === true;
+    const appMode = isStandalonePwa ? "Installed PWA App" : "Web Browser";
+
+    // Network telemetry (Network Information API when available)
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+    const networkType = conn ? String(conn.type && conn.type !== "unknown" ? `${conn.type}/${conn.effectiveType || ""}`.replace(/\/$/, "") : (conn.effectiveType || "")).toUpperCase() : "";
+    const downlinkMbps = conn && typeof conn.downlink === "number" ? Number(conn.downlink.toFixed(1)) : null;
+    const rttMs = conn && typeof conn.rtt === "number" ? Math.round(conn.rtt) : null;
+    const saveData = Boolean(conn?.saveData);
+
+    // Locale & Timezone
+    let timezone = "";
+    try {
+      timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch (_) {}
+    const language = navigator.language || (Array.isArray(navigator.languages) ? navigator.languages[0] : "") || "";
+
+    // Architecture display
+    const architecture = chArch
+      ? (chBitness ? `${chArch} (${chBitness}-bit)` : chArch)
+      : (/Win64|x64|x86_64|WOW64/i.test(ua) ? "x86 (64-bit)" : (/aarch64|arm64/i.test(ua) ? "arm (64-bit)" : ""));
+
+    // 3. Assemble clear, accurate human device name
     let deviceName = "";
     if (brand === "Apple") {
-      deviceName = `${model || "Apple Device"} (${os}) • ${browser}`;
+      deviceName = `${model || "Apple Device"} (${os}) • ${browserWithVer}`;
     } else if (brand === "Windows PC") {
-      deviceName = `${os} PC (${cores} Cores • ${memoryGB}GB RAM) • ${browser}`;
+      deviceName = `${os} ${model || "PC"} • ${browserWithVer}`;
     } else if (brand && brand !== "Android Phone") {
       const modelPart = model ? ` (${model})` : "";
-      deviceName = `${brand}${modelPart} • ${os} • ${browser}`;
+      deviceName = `${brand}${modelPart} • ${os} • ${browserWithVer}`;
     } else if (model) {
-      deviceName = `${model} • ${os} • ${browser}`;
+      deviceName = `${model} • ${os} • ${browserWithVer}`;
     } else {
-      deviceName = `Student Mobile (${os}) • ${browser}`;
+      deviceName = `${isMobile ? "Android Mobile" : "Desktop PC"} (${os}) • ${browserWithVer}`;
     }
 
     if (screenRes && screenRes !== "0x0") {
@@ -598,7 +766,7 @@ export function getClientDeviceSpecs() {
 
     const realRom = estimateRealDeviceRom({
       quotaGB,
-      memoryGB,
+      memoryGB: memoryGB || 4,
       cores,
       isMobile,
       brand,
@@ -606,14 +774,35 @@ export function getClientDeviceSpecs() {
       os,
     });
 
+    const effectiveMemForTier = memoryGB || (isMacDesktop ? 8 : 4);
+    const tier =
+      (!isMobile && cores >= 8 && effectiveMemForTier >= 8)
+        ? "workstation"
+        : (effectiveMemForTier >= 8 && cores >= 6)
+        ? "high"
+        : (effectiveMemForTier <= 2 || cores <= 2)
+        ? "ultra_low"
+        : "mid";
+
     _memoizedDeviceSpecs = {
       deviceName,
+      deviceType,
       brand: brand || "Student Device",
       model: model || "",
       os,
+      osVersion,
+      architecture,
+      bitness: chBitness || "",
       browser,
+      browserVersion,
+      browserWithVer,
+      appMode,
       cores,
       memoryGB,
+      memoryCapped,
+      memoryLabel,
+      gpuRenderer,
+      gpuVendor,
       storage: realRom.storage,
       storageGB: realRom.romGB,
       romGB: realRom.romGB,
@@ -622,37 +811,99 @@ export function getClientDeviceSpecs() {
       browserQuotaGB: quotaGB,
       browserUsageMB: usageMB,
       isMobile,
+      isTouch,
+      maxTouchPoints,
       screen: screenRes,
+      viewport,
       pixelRatio: dpr,
-      tier: memoryGB >= 8 && cores >= 8 ? "high" : (memoryGB <= 2 || cores <= 2 ? "ultra_low" : "mid"),
+      colorDepth,
+      networkType,
+      downlinkMbps,
+      rttMs,
+      saveData,
+      batteryLevel: cachedBatteryInfo ? cachedBatteryInfo.level : null,
+      batteryCharging: cachedBatteryInfo ? cachedBatteryInfo.charging : null,
+      timezone,
+      language,
+      pagePath: typeof window !== "undefined" ? (window.location.pathname || "/") : "/",
+      tier,
       label: deviceName,
     };
     return _memoizedDeviceSpecs;
   } catch (_) {
     return {
       deviceName: "Active Student Device",
+      deviceType: "desktop",
       brand: "Student Device",
       model: "",
       os: "Web",
+      osVersion: "",
+      architecture: "",
+      bitness: "",
       browser: "Browser",
+      browserVersion: "",
+      appMode: "Web Browser",
       cores: 4,
-      memoryGB: 4,
-      storage: "128 GB ROM (UFS High-Speed)",
+      memoryGB: null,
+      memoryCapped: false,
+      memoryLabel: "Unknown",
+      gpuRenderer: "",
+      gpuVendor: "",
+      storage: "~128 GB Storage (Est.)",
       storageGB: 128,
       romGB: 128,
       realRomGB: 128,
+      realRomLabel: "~128 GB Storage (Est.)",
       browserQuotaGB: 0,
       browserUsageMB: 0,
       isMobile: false,
+      isTouch: false,
+      maxTouchPoints: 0,
       screen: "",
+      viewport: "",
+      pixelRatio: 1,
+      colorDepth: 24,
+      networkType: "",
+      downlinkMbps: null,
+      rttMs: null,
+      saveData: false,
+      batteryLevel: null,
+      batteryCharging: null,
+      timezone: "",
+      language: "",
+      pagePath: "/",
+      tier: "mid",
+      label: "Active Student Device",
     };
   }
+}
+
+/**
+ * Async high-accuracy hardware capture: waits up to 450ms for Windows 11 / Android Model
+ * Client Hints, Storage Quota, Brave check, and Battery API before returning fresh specs.
+ */
+export async function getClientDeviceSpecsAsync(timeoutMs = 450) {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return getClientDeviceSpecs();
+  }
+  try {
+    await Promise.race([
+      Promise.allSettled([
+        highEntropyPromise,
+        cachedStorageEstimate ? Promise.resolve(cachedStorageEstimate) : refreshStorageEstimate(),
+        braveDetectPromise,
+        batteryPromise,
+      ]),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch (_) {}
+  return getClientDeviceSpecs(true);
 }
 
 export const api = {
   // Auth
   register: async (userData) => {
-    const specs = userData?.deviceSpecs || getClientDeviceSpecs();
+    const specs = userData?.deviceSpecs || (await getClientDeviceSpecsAsync());
     const data = await request("/auth/register", {
       method: "POST",
       body: JSON.stringify({ ...userData, deviceSpecs: specs }),
@@ -675,7 +926,7 @@ export const api = {
     }),
 
   registerTelegramVerify: async (verifyData) => {
-    const specs = verifyData?.deviceSpecs || getClientDeviceSpecs();
+    const specs = verifyData?.deviceSpecs || (await getClientDeviceSpecsAsync());
     const data = await request("/auth/register-telegram-verify", {
       method: "POST",
       body: JSON.stringify({ ...verifyData, deviceSpecs: specs }),
@@ -738,7 +989,7 @@ export const api = {
     }),
 
   verifyRegisterOtp: async (email, otp) => {
-    const specs = getClientDeviceSpecs();
+    const specs = await getClientDeviceSpecsAsync();
     const data = await request("/auth/register-verify-otp", {
       method: "POST",
       body: JSON.stringify({ email, otp, deviceSpecs: specs }),
@@ -755,7 +1006,7 @@ export const api = {
   },
 
   login: async (identifier, password, deviceSpecs = null, turnstileToken = null) => {
-    const specs = deviceSpecs || getClientDeviceSpecs();
+    const specs = deviceSpecs || (await getClientDeviceSpecsAsync());
     let fingerprint = "";
     if (typeof window !== "undefined") {
       try {
@@ -784,7 +1035,7 @@ export const api = {
   },
 
   googleLogin: async (googleData) => {
-    const specs = googleData?.deviceSpecs || getClientDeviceSpecs();
+    const specs = googleData?.deviceSpecs || (await getClientDeviceSpecsAsync());
     const data = await request("/auth/google", {
       method: "POST",
       body: JSON.stringify({ ...googleData, deviceSpecs: specs }),
@@ -801,7 +1052,7 @@ export const api = {
   },
 
   googleCompleteProfile: async (profileData) => {
-    const specs = profileData?.deviceSpecs || getClientDeviceSpecs();
+    const specs = profileData?.deviceSpecs || (await getClientDeviceSpecsAsync());
     const data = await request("/auth/google-complete-profile", {
       method: "POST",
       body: JSON.stringify({ ...profileData, deviceSpecs: specs }),
@@ -823,7 +1074,7 @@ export const api = {
     }).catch(() => ({ success: true, online: false })),
 
   syncDeviceSpecs: async (deviceSpecs = null) => {
-    const specs = deviceSpecs || getClientDeviceSpecs();
+    const specs = deviceSpecs || (await getClientDeviceSpecsAsync());
     return request("/auth/sync-device", {
       method: "POST",
       body: JSON.stringify({ deviceSpecs: specs }),
@@ -902,7 +1153,7 @@ export const api = {
     }),
 
   verifyLoginOtp: async (email, otp, deviceSpecs = null) => {
-    const specs = deviceSpecs || getClientDeviceSpecs();
+    const specs = deviceSpecs || (await getClientDeviceSpecsAsync());
     const data = await request("/auth/login-verify-otp", {
       method: "POST",
       body: JSON.stringify({ email, otp, deviceSpecs: specs }),
@@ -1817,20 +2068,23 @@ export const api = {
 
   // ðŸ”‘ Passkey / WebAuthn Biometrics (Face ID, Fingerprint, Windows Hello)
   getPasskeyRegisterOptions: () => request("/auth/passkey/register-options"),
-  verifyPasskeyRegister: (credential, deviceName, context = "") =>
-    request("/auth/passkey/register-verify", {
+  verifyPasskeyRegister: async (credential, deviceName, context = "") => {
+    const specs = await getClientDeviceSpecsAsync();
+    return request("/auth/passkey/register-verify", {
       method: "POST",
-      body: JSON.stringify({ credential, deviceName, context }),
-    }),
+      body: JSON.stringify({ credential, deviceName, context, deviceSpecs: specs }),
+    });
+  },
   getPasskeyLoginOptions: (email = "") =>
     request("/auth/passkey/login-options", {
       method: "POST",
       body: JSON.stringify({ email: email || "" }),
     }),
   verifyPasskeyLogin: async (credential, challenge) => {
+    const specs = await getClientDeviceSpecsAsync();
     const data = await request("/auth/passkey/login-verify", {
       method: "POST",
-      body: JSON.stringify({ credential, challenge }),
+      body: JSON.stringify({ credential, challenge, deviceSpecs: specs }),
     });
     if (data.user) {
       setCurrentUser(data.user);
