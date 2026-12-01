@@ -4,7 +4,7 @@
  * Zero-Blank-Screen Offline Guarantee (Supports Vite Dev & Production Bundles)
  */
 
-const CACHE_NAME = 'fsm-cache-v34';
+const CACHE_NAME = 'fsm-cache-v35';
 
 // Pre-cached core assets guaranteed to exist in all environments
 const PRECACHE_CORE = [
@@ -15,7 +15,7 @@ const PRECACHE_CORE = [
   '/favicon.ico',
 ];
 
-// Production bundle chunks (cached on best-effort basis, never blocks install)
+// Fallback bundle list if sw-precache-manifest.json is unavailable (dev mode)
 const OPTIONAL_ASSETS = [
   '/assets/index.css',
   '/assets/index.js',
@@ -30,7 +30,7 @@ const OPTIONAL_ASSETS = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async (cache) => {
-      console.log('[SW] 📦 Pre-caching resilient core app shell v9');
+      console.log('[SW] 📦 Pre-caching resilient core app shell + offline PDF reader chunks');
 
       // 1. Cache critical core files with allSettled
       await Promise.allSettled(
@@ -46,9 +46,23 @@ self.addEventListener('install', (event) => {
         )
       );
 
-      // 2. Best-effort cache for build assets
+      // 2. Discover exact hashed production build assets (app shell + PreviewModal + VirtualPdfReader + pdf.worker)
+      let manifestAssets = [];
+      try {
+        const manifestRes = await fetch('/sw-precache-manifest.json', { cache: 'no-store' });
+        if (manifestRes && manifestRes.ok) {
+          const manifestData = await manifestRes.json();
+          if (manifestData && Array.isArray(manifestData.assets)) {
+            manifestAssets = manifestData.assets.filter((u) => typeof u === 'string' && u.startsWith('/assets/'));
+          }
+        }
+      } catch (_) {}
+
+      const assetsToPrecache = manifestAssets.length > 0 ? manifestAssets : OPTIONAL_ASSETS;
+
+      // 3. Best-effort cache for exact hashed build assets
       await Promise.allSettled(
-        OPTIONAL_ASSETS.map((url) =>
+        assetsToPrecache.map((url) =>
           fetch(url)
             .then((res) => {
               const ct = (res && res.headers && res.headers.get('content-type')) || '';
@@ -68,10 +82,12 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
-        keys.filter((key) => key !== CACHE_NAME).map((key) => {
-          console.log('[SW] 🧹 Deleting old cache:', key);
-          return caches.delete(key);
-        })
+        keys
+          .filter((key) => key.startsWith('fsm-cache-') && key !== CACHE_NAME)
+          .map((key) => {
+            console.log('[SW] 🧹 Deleting old app-shell cache:', key);
+            return caches.delete(key);
+          })
       );
     }).then(() => self.clients.claim())
   );
@@ -341,12 +357,14 @@ export default {};`,
           }
         }
 
-        // 2. Offline or Network Glitch: Check CacheStorage
+        // 2. Offline or Network Glitch: Check CacheStorage (current cache + any offline PDF vault caches)
         const cached =
           (await cache.match(request)) ||
           (await cache.match(cleanUrl)) ||
           (await cache.match(cleanUrl, { ignoreSearch: true })) ||
-          (await cache.match(request, { ignoreSearch: true }));
+          (await cache.match(request, { ignoreSearch: true })) ||
+          (await caches.match(cleanUrl, { ignoreSearch: true })) ||
+          (await caches.match(request, { ignoreSearch: true }));
 
         if (cached) {
           console.log('[SW] 📴 Offline: Serving cached PDF stream from CacheStorage for', url.pathname);
@@ -458,8 +476,14 @@ export default {};`,
             );
           }
 
-          // If script / module unavailable, return 503 so dynamic imports can handle with retry
-          if (url.pathname.endsWith('.js') || url.pathname.endsWith('.jsx') || request.destination === 'script') {
+          // If script / module unavailable, return 503 so dynamic imports can handle gracefully
+          if (
+            url.pathname.endsWith('.js') ||
+            url.pathname.endsWith('.mjs') ||
+            url.pathname.endsWith('.jsx') ||
+            request.destination === 'script' ||
+            request.destination === 'worker'
+          ) {
             return new Response('/* Offline module unavailable */', {
               status: 503,
               statusText: 'Offline Module Unavailable',

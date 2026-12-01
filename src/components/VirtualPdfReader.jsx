@@ -1822,8 +1822,14 @@ export default function VirtualPdfReader({
 
         setLocalPdfBuffer(safeArrayBuffer);
 
-        // Ensure nativeSrc is set for native Web Reader fallback
-        if (!nativeSrc) setNativeSrc(fallbackStreamUrl);
+        // 📴 Create a local Blob URL from the loaded ArrayBuffer so native Web Reader fallback works 100% OFFLINE (never hits dead /api/notes/:id/stream.pdf offline!)
+        let localBlobUrl = null;
+        try {
+          localBlobUrl = URL.createObjectURL(new Blob([safeArrayBuffer], { type: "application/pdf" }));
+          setNativeSrc(localBlobUrl);
+        } catch (_) {
+          if (!nativeSrc) setNativeSrc(fallbackStreamUrl);
+        }
 
         // Update progress state: buffer ready, now decompressing and building pages
         setPreviewProgress((prev) => ({
@@ -1835,6 +1841,14 @@ export default function VirtualPdfReader({
         // Dynamic realistic timeout based on file size: 10 MB gets ~35s, 1 MB gets ~20s
         const fileSizeMB = safeArrayBuffer.byteLength / (1024 * 1024);
         const dynamicTimeoutMs = Math.max(20000, Math.min(60000, Math.round(fileSizeMB * 3500) + 15000));
+        const isDeviceOnline = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+        const remoteFontOpts = isDeviceOnline
+          ? {
+              cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/cmaps/",
+              cMapPacked: true,
+              standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/standard_fonts/",
+            }
+          : {};
 
         let doc = null;
         let loadingTask = null;
@@ -1844,9 +1858,7 @@ export default function VirtualPdfReader({
           const pdfData1 = new Uint8Array(safeArrayBuffer.slice(0));
           loadingTask = pdfjsLib.getDocument({
             data: pdfData1,
-            cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/cmaps/",
-            cMapPacked: true,
-            standardFontDataUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/standard_fonts/",
+            ...remoteFontOpts,
             isEvalSupported: false,
             useSystemFonts: true,
           });
@@ -1877,9 +1889,9 @@ export default function VirtualPdfReader({
               const fallbackTask = pdfjsLib.getDocument({
                 data: pdfData2,
                 disableWorker: true,
-                cMapUrl: "https://cdn.jsdelivr.net/npm/pdfjs-dist@6.4.299/cmaps/",
-                cMapPacked: true,
+                ...remoteFontOpts,
                 isEvalSupported: false,
+                useSystemFonts: true,
               });
               const fallbackTimeout = new Promise((_, reject) =>
                 setTimeout(() => reject(new Error("Inline parse timeout")), 20000)
@@ -1962,6 +1974,15 @@ export default function VirtualPdfReader({
               window.dispatchEvent(new CustomEvent("fsm:note-deleted", { detail: { noteId } }));
             }
             setError("This study material is currently unavailable or has been archived from the cloud vault.");
+            setLoading(false);
+            setNativeLoading(false);
+            return;
+          }
+
+          // 📴 If device is offline and note wasn't cached in Tier-1 IndexedDB/CacheStorage, show clear offline message immediately without 3x cloud retries
+          const isOnlineNow = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+          if (!isOnlineNow) {
+            setError("This note is not saved in your device's offline storage yet. Connect to the internet once to open or download it offline.");
             setLoading(false);
             setNativeLoading(false);
             return;

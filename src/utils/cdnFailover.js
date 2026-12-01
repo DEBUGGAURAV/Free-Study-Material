@@ -486,6 +486,17 @@ export async function acquireNoteDocument(noteId, {
     console.debug("[WATERFALL] Tier 1 cache lookup notice:", t1Err.message);
   }
 
+  // 📴 Fast Offline Short-Circuit: If device is offline and Tier 1 IndexedDB/CacheStorage missed,
+  // fail immediately instead of hanging for 28-45s on unreachable Edge CDN / Origin nodes!
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    const offlineErr = new Error(
+      "Offline: This note is not cached on your device yet. Please connect to the internet once to save it for offline reading."
+    );
+    offlineErr.status = 503;
+    offlineErr.offline = true;
+    throw offlineErr;
+  }
+
   // =========================================================================
   // TIER 2: Edge CDN (Cloudflare Global Edge Cache • 1ms)
   // =========================================================================

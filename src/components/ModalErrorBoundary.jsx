@@ -24,7 +24,16 @@ export default class ModalErrorBoundary extends Component {
     }
   };
 
+  handleReset = () => {
+    this.setState({ hasError: false, error: null });
+  };
+
   handleReload = () => {
+    const isOnline = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+    if (!isOnline) {
+      this.handleReset();
+      return;
+    }
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.clear();
@@ -49,6 +58,13 @@ export default class ModalErrorBoundary extends Component {
 
   render() {
     if (this.state.hasError) {
+      if (typeof this.props.fallbackRender === "function") {
+        return this.props.fallbackRender({
+          error: this.state.error,
+          reset: this.handleReset,
+          close: this.handleClose,
+        });
+      }
       return (
         <div
           style={{

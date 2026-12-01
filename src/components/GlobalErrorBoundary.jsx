@@ -26,12 +26,14 @@ export default class GlobalErrorBoundary extends Component {
         errStr.includes("referenceerror") ||
         errStr.includes("cannot access");
 
-      if (isChunkOrImportError && typeof window !== "undefined") {
+      const isOnline = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+
+      if (isChunkOrImportError && isOnline && typeof window !== "undefined") {
         const reloadKey = "fsm_boundary_auto_recovered_ts";
         const lastRecovered = Number(sessionStorage.getItem(reloadKey) || 0);
         const now = Date.now();
 
-        // Auto-recover once per 12 seconds to prevent infinite bounce
+        // Auto-recover once per 12 seconds to prevent infinite bounce (ONLY when online — never wipe caches or reload while offline!)
         if (now - lastRecovered > 12000) {
           sessionStorage.setItem(reloadKey, String(now));
           // Cleanly purge stale cache & unregister old service workers immediately
