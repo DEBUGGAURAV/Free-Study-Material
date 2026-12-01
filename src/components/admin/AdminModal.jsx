@@ -292,7 +292,7 @@ export default function AdminModal({
 
   // CDN & Performance
   const [cdnStats, setCdnStats] = useState(null);
-  const [retentionDays, setRetentionDays] = useState(7);
+  const [retentionDays, setRetentionDays] = useState(30);
   const [cdnFiles, setCdnFiles] = useState([]);
   const [ssdDiskStats, setSsdDiskStats] = useState(null);
   const [manualNoteIdToPurge, setManualNoteIdToPurge] = useState("");

@@ -2203,7 +2203,7 @@ router.delete("/users-all-students", authenticateToken, checkAdminOrPermission("
    CDN & EDGE CACHE CONTROL PANEL
    ========================================================================== */
 
-let cdnRetentionDays = 7; // Default 7 days retention
+let cdnRetentionDays = 30; // Default 30 days retention
 let lastEdgePurgeTime = 0;
 let cdnSettingsLoaded = false;
 
@@ -2213,7 +2213,7 @@ router.get("/cdn/stats", authenticateToken, checkAdminOrPermission("all"), async
       const { getSettingFromTurso } = require("../services/tursoService");
       const cdnData = await getSettingFromTurso("cdn");
       if (cdnData && cdnData.retentionDays) {
-        cdnRetentionDays = Number(cdnData.retentionDays) || 7;
+        cdnRetentionDays = Number(cdnData.retentionDays) || 30;
       }
       cdnSettingsLoaded = true;
     } catch (_) {}
@@ -4459,11 +4459,11 @@ router.post("/run-inactivity-purge", authenticateToken, checkAdminOrPermission([
 });
 
 function getCdnRetentionSeconds() {
-  return (cdnRetentionDays || 7) * 86400;
+  return (cdnRetentionDays || 30) * 86400;
 }
 
 function getCdnRetentionDays() {
-  return cdnRetentionDays || 7;
+  return cdnRetentionDays || 30;
 }
 
 /**

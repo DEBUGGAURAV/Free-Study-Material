@@ -640,7 +640,7 @@ export default {
         // Build Response Headers
         const responseHeaders = new Headers(originRes.headers);
         applyCors(responseHeaders, request);
-        responseHeaders.set('Cache-Control', 'public, max-age=604800, s-maxage=604800, immutable');
+        responseHeaders.set('Cache-Control', 'public, max-age=2592000, s-maxage=2592000, immutable');
         responseHeaders.set('Accept-Ranges', 'bytes');
         responseHeaders.set('X-Edge-Location', edgeColo);
         responseHeaders.set('X-Upstream-Origin', activeOriginUsed);
@@ -662,7 +662,7 @@ export default {
           edgeCachedHeaders.delete('set-cookie');
           edgeCachedHeaders.delete('Vary');
           edgeCachedHeaders.delete('vary');
-          edgeCachedHeaders.set('Cache-Control', 'public, max-age=604800, s-maxage=604800, immutable');
+          edgeCachedHeaders.set('Cache-Control', 'public, max-age=2592000, s-maxage=2592000, immutable');
           edgeCachedHeaders.set('X-Real-Source', 'CLOUDFLARE_WORKER');
           edgeCachedHeaders.set('X-Source-Label', `Cloudflare Edge Worker (${edgeColo} CDN Cache)`);
           edgeCachedHeaders.set('X-Edge-Cache', 'HIT');

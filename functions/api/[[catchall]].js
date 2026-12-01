@@ -487,7 +487,7 @@ export async function onRequest(context) {
           cacheHeaders.delete("set-cookie");
           cacheHeaders.delete("Vary");
           cacheHeaders.delete("vary");
-          cacheHeaders.set("Cache-Control", "public, max-age=604800, s-maxage=604800, immutable");
+          cacheHeaders.set("Cache-Control", "public, max-age=2592000, s-maxage=2592000, immutable");
           cacheHeaders.set("CF-Cache-Status", "HIT");
           cacheHeaders.set("X-Edge-Cache", "HIT");
           cacheHeaders.set("X-Real-Source", "CLOUDFLARE_WORKER");

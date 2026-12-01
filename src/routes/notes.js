@@ -2420,7 +2420,7 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
       res.setHeader("CF-Cache-Status", "HIT");
       res.setHeader("X-Cache", "HIT");
       res.setHeader("X-Edge-Cache", "HIT");
-      res.setHeader("Cache-Control", "public, max-age=604800, s-maxage=604800, immutable");
+      res.setHeader("Cache-Control", "public, max-age=2592000, s-maxage=2592000, immutable");
 
       let totalSize = cached?.totalSize || 0;
       if (hasValidDiskFile && !totalSize) {
