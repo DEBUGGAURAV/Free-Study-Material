@@ -103,8 +103,11 @@ export default function AdminModal({
   onToggleNoteDownload,
   maintenanceState,
   onMaintenanceChange,
+  standalonePage = false,
+  initialTab = "notes",
+  onTabChange = null,
 }) {
-  const [activeTab, setActiveTab] = useState("notes");
+  const [activeTab, setActiveTab] = useState(initialTab || "notes");
   const [showKpis, setShowKpis] = useState(() => typeof window !== "undefined" && window.innerWidth > 768);
   const [deletedNoteIds, setDeletedNoteIds] = useState(new Set());
   const isHalfAdmin = currentUser?.role === "half_admin";
@@ -2723,10 +2726,7 @@ export default function AdminModal({
   /**
    * Switches active admin module and triggers its telemetry refresh loaders.
    */
-  const selectAdminTab = (tabId) => {
-    setActiveTab(tabId);
-    setQuickJumpOpen(false);
-    setQuickJumpQuery("");
+  const loadTabTelemetry = (tabId) => {
     if (tabId === "students") {
       setSelectedStudentForActivity(null);
       loadStudents(studentPage, studentSearch);
@@ -2756,6 +2756,34 @@ export default function AdminModal({
       loadTursoAudits();
     }
   };
+
+  const selectAdminTab = (tabId, { skipUrlPush = false } = {}) => {
+    setActiveTab(tabId);
+    setQuickJumpOpen(false);
+    setQuickJumpQuery("");
+    if (!skipUrlPush && typeof onTabChange === "function") {
+      onTabChange(tabId);
+    }
+    loadTabTelemetry(tabId);
+  };
+
+  // Sync standalone /admin/:tab URL changes (initial deep-link & browser Back/Forward popstate)
+  const initialHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!isOpen || !standalonePage) return;
+    const targetTab = initialTab || "notes";
+    if (!initialHydratedRef.current) {
+      initialHydratedRef.current = true;
+      if (targetTab !== "notes") {
+        setActiveTab(targetTab);
+        loadTabTelemetry(targetTab);
+      }
+      return;
+    }
+    if (targetTab !== activeTab) {
+      selectAdminTab(targetTab, { skipUrlPush: true });
+    }
+  }, [isOpen, standalonePage, initialTab]);
 
   const getTabBadgeText = (tabId) => {
     if (tabId === "notes") return `${notes.filter((n) => !deletedNoteIds.has(n.id)).length}`;
@@ -2792,22 +2820,56 @@ export default function AdminModal({
     .filter((g) => g.items.length > 0);
 
   return (
-    <div className="modal-overlay admin-modal-overlay-wrap" onClick={onClose} style={{ zIndex: 10000 }}>
+    <div
+      className={standalonePage ? "admin-standalone-page-wrap" : "modal-overlay admin-modal-overlay-wrap"}
+      onClick={standalonePage ? undefined : onClose}
+      style={
+        standalonePage
+          ? {
+              minHeight: "100vh",
+              height: "100vh",
+              width: "100vw",
+              background: "#f8fafc",
+              display: "flex",
+              flexDirection: "column",
+              overflow: "hidden",
+            }
+          : { zIndex: 10000 }
+      }
+    >
       <div
         className="modal-content admin-modal-container"
-        style={{
-          maxWidth: "min(1480px, 98vw)",
-          width: "98vw",
-          height: "95vh",
-          display: "flex",
-          flexDirection: "column",
-          padding: "0",
-          overflow: "hidden",
-          borderRadius: "18px",
-          background: "#ffffff",
-          border: "1.5px solid #cbd5e1",
-          boxShadow: "0 25px 70px -15px rgba(15, 23, 42, 0.16)",
-        }}
+        style={
+          standalonePage
+            ? {
+                maxWidth: "100vw",
+                width: "100vw",
+                height: "100vh",
+                maxHeight: "100vh",
+                margin: 0,
+                display: "flex",
+                flexDirection: "column",
+                padding: "0",
+                overflow: "hidden",
+                borderRadius: "0",
+                background: "#ffffff",
+                border: "none",
+                boxShadow: "none",
+              }
+            : {
+                maxWidth: "min(1480px, 98vw)",
+                width: "98vw",
+                height: "95vh",
+                display: "flex",
+                flexDirection: "column",
+                padding: "0",
+                overflow: "hidden",
+                borderRadius: "18px",
+                background: "#ffffff",
+                border: "1.5px solid #cbd5e1",
+                boxShadow: "0 25px 70px -15px rgba(15, 23, 42, 0.16)",
+              }
+        }
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Executive Header */}
@@ -3001,22 +3063,47 @@ export default function AdminModal({
             >
               <RefreshCw size={16} />
             </button>
-            <button
-              className="modal-close-btn"
-              onClick={onClose}
-              style={{
-                width: "38px",
-                height: "38px",
-                borderRadius: "9px",
-                border: "1.5px solid #fecaca",
-                background: "#fef2f2",
-                color: "#ef4444",
-                cursor: "pointer",
-              }}
-              title="Close Admin Studio"
-            >
-              <X size={20} />
-            </button>
+            {standalonePage ? (
+              <a
+                href="/notes"
+                style={{
+                  height: "38px",
+                  padding: "0 13px",
+                  borderRadius: "9px",
+                  border: "1.5px solid #cbd5e1",
+                  background: "#f8fafc",
+                  color: "#0f172a",
+                  fontSize: "0.78rem",
+                  fontWeight: 750,
+                  textDecoration: "none",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  whiteSpace: "nowrap",
+                  cursor: "pointer",
+                }}
+                title="Return to Student Notes Vault (/notes)"
+              >
+                <ChevronLeft size={15} /> Back to Vault
+              </a>
+            ) : (
+              <button
+                className="modal-close-btn"
+                onClick={onClose}
+                style={{
+                  width: "38px",
+                  height: "38px",
+                  borderRadius: "9px",
+                  border: "1.5px solid #fecaca",
+                  background: "#fef2f2",
+                  color: "#ef4444",
+                  cursor: "pointer",
+                }}
+                title="Close Admin Studio"
+              >
+                <X size={20} />
+              </button>
+            )}
           </div>
         </div>
 

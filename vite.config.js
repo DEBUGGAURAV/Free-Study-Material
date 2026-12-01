@@ -16,8 +16,12 @@ export default defineConfig({
             res.writeHead(302, { Location: '/' });
             return res.end();
           }
-          // Hybrid dev routing: '/' serves static landing (index.html); app routes serve SPA shell (app/index.html)
-          if (
+          // Hybrid dev routing: '/' -> index.html, '/admin*' -> admin/index.html, other app routes -> app/index.html
+          if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+            if (pathname !== '/admin/index.html' && !/\.[a-zA-Z0-9]+$/.test(pathname)) {
+              req.url = '/admin/index.html';
+            }
+          } else if (
             pathname !== '/' &&
             pathname !== '/index.html' &&
             pathname !== '/app/' &&
@@ -33,6 +37,79 @@ export default defineConfig({
             req.url = '/app/index.html';
           }
           next();
+        });
+      },
+    },
+    {
+      name: 'sw-precache-manifest',
+      apply: 'build',
+      generateBundle(_options, bundle) {
+        const urls = new Set();
+        const visited = new Set();
+        const queue = [];
+
+        // Seed with core SPA entry + offline PDF reader chunks & worker
+        for (const [fileName, item] of Object.entries(bundle)) {
+          if (!fileName.startsWith('assets/')) continue;
+          const lower = fileName.toLowerCase();
+          const isSeed =
+            item.isEntry ||
+            lower.includes('previewmodal') ||
+            lower.includes('virtualpdfreader') ||
+            lower.includes('vendor-react') ||
+            lower.includes('vendor-icons') ||
+            lower.includes('vendor-pdf') ||
+            lower.includes('vendor-qrcode') ||
+            lower.includes('vendor-minisearch') ||
+            lower.includes('pdf.worker');
+          if (isSeed) {
+            queue.push(fileName);
+          }
+        }
+
+        // Walk static imports + imported CSS/assets of every seeded chunk so offline reader never misses a shared chunk
+        while (queue.length > 0) {
+          const current = queue.shift();
+          if (!current || visited.has(current)) continue;
+          visited.add(current);
+          const item = bundle[current];
+          if (!item) continue;
+          urls.add('/' + current.replace(/^\/+/, ''));
+          if (item.type === 'chunk') {
+            if (Array.isArray(item.imports)) {
+              for (const imp of item.imports) {
+                if (!visited.has(imp)) queue.push(imp);
+              }
+            }
+            const meta = item.viteMetadata;
+            if (meta) {
+              if (meta.importedCss) {
+                for (const cssFile of meta.importedCss) {
+                  urls.add('/' + cssFile.replace(/^\/+/, ''));
+                }
+              }
+              if (meta.importedAssets) {
+                for (const assetFile of meta.importedAssets) {
+                  if (assetFile.toLowerCase().includes('pdf.worker')) {
+                    urls.add('/' + assetFile.replace(/^\/+/, ''));
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        this.emitFile({
+          type: 'asset',
+          fileName: 'sw-precache-manifest.json',
+          source: JSON.stringify(
+            {
+              generatedAt: new Date().toISOString(),
+              assets: Array.from(urls),
+            },
+            null,
+            2
+          ),
         });
       },
     },
@@ -53,6 +130,7 @@ export default defineConfig({
       input: {
         landing: path.resolve(__dirname, 'index.html'),
         app: path.resolve(__dirname, 'app/index.html'),
+        admin: path.resolve(__dirname, 'admin/index.html'),
       },
       output: {
         entryFileNames: 'assets/[name]-[hash].js',

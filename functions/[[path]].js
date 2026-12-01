@@ -32,6 +32,27 @@ export async function onRequest(context) {
     return context.next();
   }
 
+  // 1.5 Dedicated Multi-Page Admin Studio Portal (/admin & /admin/* -> dist/admin/index.html, 200 OK, noindex)
+  if (
+    (pathname === "/admin" || pathname.startsWith("/admin/")) &&
+    !/\.(?:js|mjs|css|map|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf|json|xml|txt|wasm|gz)$/i.test(pathname)
+  ) {
+    const adminAssetUrl = new URL("/admin/", url.origin);
+    const adminRes = await env.ASSETS.fetch(
+      new Request(adminAssetUrl.toString(), {
+        method: request.method === "HEAD" ? "HEAD" : "GET",
+        headers: request.headers,
+      })
+    );
+    const adminHeaders = new Headers(adminRes.headers);
+    adminHeaders.set("Cache-Control", "no-cache, no-store, must-revalidate");
+    adminHeaders.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+    return new Response(adminRes.body, {
+      status: 200,
+      headers: adminHeaders,
+    });
+  }
+
   // 2. For SPA multi-page routes (/notes, /branch/*, /note/*, /notices, /chat, /help, /vault):
   // Fetch /app/ (dist/app/index.html) directly from Pages ASSETS binding -> returns 200 OK with ZERO 308 redirect!
   const appAssetUrl = new URL("/app/", url.origin);

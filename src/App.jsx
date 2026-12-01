@@ -15,7 +15,7 @@ import { initTabLeaderElection } from "./utils/tabLeaderLock";
 import { syncStudentProfileContext } from "./utils/studentStudyContext";
 import { triggerClientLockdown } from "./utils/antiTamperDefense";
 import { SITE_NAME, SITE_VAULT_NAME, SITE_TAGLINE, getClientDomain } from "./config/clientConfig";
-import { runOfflineVaultAutoMaintenance, wipeAllDeviceOfflineStorage, getAllStoredOfflineNotes } from "./utils/offlineQueue";
+import { runOfflineVaultAutoMaintenance, wipeAllDeviceOfflineStorage, getAllStoredOfflineNotes, getAnyCachedNoteBuffer } from "./utils/offlineQueue";
 import { triggerIdleCatalogPrecache } from "./utils/intelligentNoteCacher";
 import { clearStudySessionHistory } from "./utils/studentSessionHistory";
 import { broadcastTechFlagsUpdate } from "./utils/techFlagsStore";
@@ -30,7 +30,7 @@ import GeminiIcon from "./components/GeminiIcon";
 import ModalErrorBoundary from "./components/ModalErrorBoundary";
 // AdminModal is dynamically lazy-loaded below
 
-// ⚡ Heavy Modals: Code-split with retry & recovery
+// ⚡ Heavy Modals: Code-split with retry & recovery (100% offline-safe: NEVER reloads page when offline!)
 function lazyWithRetry(componentFactory, retries = 2, interval = 700) {
   return React.lazy(() =>
     new Promise((resolve, reject) => {
@@ -38,7 +38,16 @@ function lazyWithRetry(componentFactory, retries = 2, interval = 700) {
         componentFactory()
           .then(resolve)
           .catch((error) => {
-            console.warn(`[LazyImport] Chunk load attempt failed (${remainingRetries} retries left):`, error?.message || error);
+            const isOnline = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+            console.warn(`[LazyImport] Chunk load attempt failed (${remainingRetries} retries left, online=${isOnline}):`, error?.message || error);
+
+            // 📴 Offline Guard: NEVER trigger window.location.reload() while offline!
+            // Reject cleanly so ModalErrorBoundary / OfflinePdfFallbackViewer opens the cached note immediately.
+            if (!isOnline) {
+              reject(error);
+              return;
+            }
+
             if (remainingRetries > 0) {
               setTimeout(() => attempt(remainingRetries - 1), interval);
             } else {
@@ -56,6 +65,167 @@ function lazyWithRetry(componentFactory, retries = 2, interval = 700) {
       };
       attempt(retries);
     })
+  );
+}
+
+// 📴 Zero-Chunk Built-In Offline PDF Viewer Fallback:
+// Even if PreviewModal/PDF.js JS chunks were not cached before going offline,
+// this opens the locally saved PDF directly from IndexedDB / CacheStorage with ZERO page refresh!
+function OfflinePdfFallbackViewer({ note, onClose }) {
+  const [blobUrl, setBlobUrl] = useState(null);
+  const [status, setStatus] = useState("loading"); // 'loading' | 'ready' | 'missing'
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl = null;
+
+    async function loadOfflinePdf() {
+      if (!note?.id) {
+        if (active) setStatus("missing");
+        return;
+      }
+      try {
+        const buf = await getAnyCachedNoteBuffer(String(note.id));
+        if (!active) return;
+        if (buf && buf.byteLength > 200) {
+          const blob = new Blob([buf], { type: "application/pdf" });
+          createdUrl = URL.createObjectURL(blob);
+          setBlobUrl(createdUrl);
+          setStatus("ready");
+        } else {
+          setStatus("missing");
+        }
+      } catch (_) {
+        if (active) setStatus("missing");
+      }
+    }
+
+    loadOfflinePdf();
+    return () => {
+      active = false;
+      if (createdUrl) {
+        try { URL.revokeObjectURL(createdUrl); } catch (_) {}
+      }
+    };
+  }, [note?.id]);
+
+  return (
+    <div
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 99999,
+        background: "#020617",
+        display: "flex",
+        flexDirection: "column",
+        color: "#f8fafc",
+        fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "12px",
+          padding: "12px 16px",
+          background: "#0f172a",
+          borderBottom: "1px solid rgba(56, 189, 248, 0.25)",
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: "0.72rem", fontWeight: 700, color: "#34d399", marginBottom: "2px" }}>
+            📴 OFFLINE VAULT READER (LOCAL DEVICE STORAGE)
+          </div>
+          <div style={{ fontSize: "0.95rem", fontWeight: 700, color: "#fff", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+            {note?.title || "Offline Study Material"}
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+          {blobUrl && (
+            <a
+              href={blobUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                padding: "8px 14px",
+                borderRadius: "8px",
+                background: "linear-gradient(135deg, #0284c7, #2563eb)",
+                color: "#fff",
+                fontSize: "0.8rem",
+                fontWeight: 700,
+                textDecoration: "none",
+              }}
+            >
+              Open Fullscreen
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              padding: "8px 12px",
+              borderRadius: "8px",
+              background: "rgba(255, 255, 255, 0.1)",
+              border: "1px solid rgba(255, 255, 255, 0.18)",
+              color: "#fff",
+              fontSize: "0.82rem",
+              fontWeight: 700,
+              cursor: "pointer",
+            }}
+          >
+            ✕ Close
+          </button>
+        </div>
+      </div>
+
+      <div style={{ flex: 1, position: "relative", background: "#0b1120", display: "flex", alignItems: "center", justifyContent: "center" }}>
+        {status === "loading" && (
+          <div style={{ textAlign: "center", padding: "24px" }}>
+            <div className="spinner" style={{ width: "32px", height: "32px", margin: "0 auto 12px" }} />
+            <div style={{ color: "#94a3b8", fontSize: "0.88rem" }}>Opening cached PDF from offline storage...</div>
+          </div>
+        )}
+        {status === "ready" && blobUrl && (
+          <object
+            data={`${blobUrl}#toolbar=1&navpanes=0`}
+            type="application/pdf"
+            style={{ width: "100%", height: "100%", border: "none" }}
+          >
+            <iframe
+              src={blobUrl}
+              title={note?.title || "Offline PDF"}
+              style={{ width: "100%", height: "100%", border: "none" }}
+            />
+          </object>
+        )}
+        {status === "missing" && (
+          <div style={{ maxWidth: "420px", textAlign: "center", padding: "28px 22px", background: "#0f172a", borderRadius: "16px", border: "1px solid rgba(248, 113, 113, 0.35)" }}>
+            <div style={{ fontSize: "2rem", marginBottom: "10px" }}>📴</div>
+            <h3 style={{ margin: "0 0 8px", fontSize: "1.05rem", color: "#fff" }}>Note Not Saved on Device Yet</h3>
+            <p style={{ margin: "0 0 18px", fontSize: "0.84rem", color: "#94a3b8", lineHeight: 1.55 }}>
+              This PDF is not in your device's offline storage. Please connect to the internet once and open or download it to save it for offline reading.
+            </p>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                padding: "9px 20px",
+                borderRadius: "8px",
+                background: "#3b82f6",
+                border: "none",
+                color: "#fff",
+                fontWeight: 700,
+                cursor: "pointer",
+              }}
+            >
+              Back to Notes
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -418,30 +588,54 @@ export default function App() {
         }
       }
 
-      api.getNoteById(urlNoteId)
-        .then((res) => {
-          if (res?.note) applyScannedNote(res.note);
-        })
-        .catch(() => {
-          // Guest fallback: fetch public-meta (0 PII) so we can queue the note & prompt login smoothly
-          fetch(`/api/notes/${encodeURIComponent(urlNoteId)}/public-meta`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((metaRes) => {
-              if (metaRes?.note) {
-                applyScannedNote(metaRes.note);
-                return;
-              }
-              try {
-                const cachedNotes = safeStorage.getItem("all_raw_notes") || safeStorage.getItem("fsm_cached_notes");
-                if (cachedNotes) {
-                  const list = JSON.parse(cachedNotes);
-                  const found = list.find((n) => n.id === urlNoteId);
-                  if (found) applyScannedNote(found);
+      const tryOpenFromLocalOfflineCache = async () => {
+        try {
+          const cachedNotes = safeStorage.getItem("all_raw_notes") || safeStorage.getItem("fsm_cached_notes");
+          if (cachedNotes) {
+            const list = JSON.parse(cachedNotes);
+            const found = Array.isArray(list) ? list.find((n) => String(n?.id) === String(urlNoteId)) : null;
+            if (found) {
+              applyScannedNote(found);
+              return true;
+            }
+          }
+        } catch (_) {}
+        try {
+          const offlineNotes = await getAllStoredOfflineNotes();
+          const foundOffline = Array.isArray(offlineNotes)
+            ? offlineNotes.find((n) => String(n?.id) === String(urlNoteId))
+            : null;
+          if (foundOffline) {
+            applyScannedNote(foundOffline);
+            return true;
+          }
+        } catch (_) {}
+        return false;
+      };
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        tryOpenFromLocalOfflineCache();
+      } else {
+        api.getNoteById(urlNoteId)
+          .then((res) => {
+            if (res?.note) applyScannedNote(res.note);
+          })
+          .catch(() => {
+            // Guest/offline fallback: fetch public-meta (0 PII) or open directly from local offline cache
+            fetch(`/api/notes/${encodeURIComponent(urlNoteId)}/public-meta`)
+              .then((r) => (r.ok ? r.json() : null))
+              .then((metaRes) => {
+                if (metaRes?.note) {
+                  applyScannedNote(metaRes.note);
+                  return;
                 }
-              } catch (_) {}
-            })
-            .catch(() => {});
-        });
+                tryOpenFromLocalOfflineCache();
+              })
+              .catch(() => {
+                tryOpenFromLocalOfflineCache();
+              });
+          });
+      }
     }
 
     return () => {
@@ -583,13 +777,16 @@ export default function App() {
     sortBy,
   ]);
 
-  // ⚡ 0ms Instant Modal Opening: Background idle prefetching for Profile & Admin modals
+  // ⚡ 0ms Instant Modal & Offline Reader Opening: Background idle prefetching while online
   useEffect(() => {
     const prefetchKeyModals = () => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       try {
-        import("./components/ProfileModal");
+        // Warm PreviewModal + VirtualPdfReader + PDF.js chunks so offline notes open with 0ms latency!
+        import("./components/PreviewModal").catch(() => {});
+        import("./components/ProfileModal").catch(() => {});
         if (currentUser?.role === "admin" || currentUser?.role === "half_admin" || currentUser?.isMainAdmin) {
-          import("./components/admin/AdminModal");
+          import("./components/admin/AdminModal").catch(() => {});
         }
       } catch (_) {}
     };
@@ -1929,7 +2126,7 @@ export default function App() {
           if (!currentUser) {
             openAuth("signin");
           } else {
-            setIsAdminOpen(true);
+            window.location.assign("/admin");
           }
         }}
         onOpenNotices={() => setIsNoticeBoardOpen(true)}
@@ -2885,30 +3082,41 @@ export default function App() {
         )}
 
         {previewNote && (
-          <PreviewModal
-            note={previewNote}
+          <ModalErrorBoundary
+            key={`preview-boundary-${previewNote.id || "note"}`}
             onClose={() => {
               setPreviewNote(null);
               setPreviewInitialPage(1);
             }}
-            currentUser={currentUser}
-            allowNotesDownload={allowNotesDownload}
-            downloadDisabledReason={downloadDisabledReason}
-            initialPage={previewInitialPage || previewNote?._initialPage || 1}
-            onOpenAuth={(mode) => {
-              setPreviewNote(null);
-              setPreviewInitialPage(1);
-              openAuth(mode || "signin");
-            }}
-            onOpenChat={() => {
-              if (!currentUser) {
-                openAuth("signin");
-              } else {
-                setIsChatOpen(true);
-              }
-            }}
-            onOpenHelp={() => setIsHelpOpen(true)}
-          />
+            fallbackRender={({ close }) => (
+              <OfflinePdfFallbackViewer note={previewNote} onClose={close} />
+            )}
+          >
+            <PreviewModal
+              note={previewNote}
+              onClose={() => {
+                setPreviewNote(null);
+                setPreviewInitialPage(1);
+              }}
+              currentUser={currentUser}
+              allowNotesDownload={allowNotesDownload}
+              downloadDisabledReason={downloadDisabledReason}
+              initialPage={previewInitialPage || previewNote?._initialPage || 1}
+              onOpenAuth={(mode) => {
+                setPreviewNote(null);
+                setPreviewInitialPage(1);
+                openAuth(mode || "signin");
+              }}
+              onOpenChat={() => {
+                if (!currentUser) {
+                  openAuth("signin");
+                } else {
+                  setIsChatOpen(true);
+                }
+              }}
+              onOpenHelp={() => setIsHelpOpen(true)}
+            />
+          </ModalErrorBoundary>
         )}
 
         {isAdminOpen && (

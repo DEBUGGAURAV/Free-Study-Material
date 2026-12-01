@@ -550,8 +550,17 @@ app.get("*", (req, res) => {
     return res.status(404).json({ success: false, message: "Resource not found" });
   }
   const fs = require("fs");
+  const isAdminPage = req.path === "/admin" || req.path.startsWith("/admin/");
+  const adminHtmlPath = path.join(distPath, "admin", "index.html");
   const appHtmlPath = path.join(distPath, "app", "index.html");
-  const indexPath = fs.existsSync(appHtmlPath) ? appHtmlPath : path.join(distPath, "index.html");
+  const indexPath = isAdminPage && fs.existsSync(adminHtmlPath)
+    ? adminHtmlPath
+    : fs.existsSync(appHtmlPath)
+    ? appHtmlPath
+    : path.join(distPath, "index.html");
+  if (isAdminPage) {
+    res.setHeader("X-Robots-Tag", "noindex, nofollow, noarchive");
+  }
   res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
   res.sendFile(indexPath, (err) => {
     if (err) {

@@ -137,7 +137,7 @@ export default function Navbar({
     try { import("./ProfileModal"); } catch (_) {}
   };
   const handlePrefetchAdmin = () => {
-    try { import("./admin/AdminModal"); } catch (_) {}
+    // Admin Studio now lives on its own dedicated multi-page entry (/admin) — zero Admin JS loaded in Student Vault!
   };
 
   const handleToggleWebPush = async () => {
