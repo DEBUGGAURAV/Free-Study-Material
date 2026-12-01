@@ -151,7 +151,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     let cornerStamped = false;
 
     // =========================================================================
-    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Bottom-Right QR + Bottom-Left URL)
+    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Top-Right Upper QR + Subtle Bottom-Left URL)
     // =========================================================================
     if (!isHeavyPdf) {
       const shortTitle = noteTitle.length > 36 ? `${noteTitle.slice(0, 33)}...` : noteTitle;
@@ -162,12 +162,12 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
         const { width, height } = page.getSize();
         if (!width || !height || width < 140 || height < 140) continue;
 
-        // Bottom-right micro-QR: 26x26pt (~9.2mm) with crisp white backing so it never clashes with scans
+        // Top-right (upper corner) micro-QR: 26x26pt (~9.2mm) with crisp white backing so it never clashes with scans
         if (qrImage) {
           const qrSize = Math.min(26, Math.max(20, Math.round(Math.min(width, height) * 0.043)));
           const margin = 8;
           const qrX = width - qrSize - margin;
-          const qrY = margin;
+          const qrY = height - qrSize - margin;
 
           page.drawRectangle({
             x: qrX - 2,
