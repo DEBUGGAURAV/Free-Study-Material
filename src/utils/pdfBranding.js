@@ -1,0 +1,268 @@
+/**
+ * Client-Side PDF Branding & Print Orchestrator (0% Server CPU/RAM, Lazy-Loaded)
+ *
+ * - Generates 1 crisp QR PNG via lazy `qrcode` import
+ * - Runs `pdf-lib` stamping inside a dedicated background Web Worker (with automatic main-thread fallback)
+ * - Guarantees safe fallback to original PDF if anything fails (downloads/prints NEVER break!)
+ */
+import { SITE_NAME } from "../config/clientConfig";
+import { applyPdfBrandingCore } from "./pdfBrandingCore";
+
+const DEFAULT_PUBLIC_ORIGIN = "https://freestudymaterial.pages.dev";
+
+function resolvePublicSiteInfo(note = null) {
+  let origin = DEFAULT_PUBLIC_ORIGIN;
+  if (typeof window !== "undefined" && window.location?.origin) {
+    const h = (window.location.hostname || "").toLowerCase();
+    if (h && h !== "localhost" && h !== "127.0.0.1" && !h.startsWith("192.168.")) {
+      origin = window.location.origin.replace(/\/+$/, "");
+    }
+  }
+  const siteDomain = origin.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const noteId = note?.id ? String(note.id).trim() : "";
+  const noteUrl = noteId ? `${origin}/note/${encodeURIComponent(noteId)}` : origin;
+  return { origin, siteDomain, noteUrl };
+}
+
+function dataUrlToUint8Array(dataUrl) {
+  const base64 = String(dataUrl || "").split(",")[1] || "";
+  if (!base64) return null;
+  const binStr = atob(base64);
+  const bytes = new Uint8Array(binStr.length);
+  for (let i = 0; i < binStr.length; i++) {
+    bytes[i] = binStr.charCodeAt(i);
+  }
+  return bytes;
+}
+
+// Cache generated QR PNG bytes by URL (instant repeat reuse, tiny ~2KB per entry)
+const qrPngCache = new Map();
+
+async function generateQrPngBytes(targetUrl) {
+  if (!targetUrl) return null;
+  if (qrPngCache.has(targetUrl)) {
+    return qrPngCache.get(targetUrl).slice(0);
+  }
+  try {
+    const QRCodeModule = await import("qrcode");
+    const QRCode = QRCodeModule.default || QRCodeModule;
+    const dataUrl = await QRCode.toDataURL(targetUrl, {
+      errorCorrectionLevel: "M",
+      type: "image/png",
+      width: 240,
+      margin: 1,
+      color: {
+        dark: "#0f172a",
+        light: "#ffffff",
+      },
+    });
+    const bytes = dataUrlToUint8Array(dataUrl);
+    if (bytes && bytes.byteLength > 50) {
+      if (qrPngCache.size > 40) {
+        const firstKey = qrPngCache.keys().next().value;
+        if (firstKey) qrPngCache.delete(firstKey);
+      }
+      qrPngCache.set(targetUrl, bytes);
+      return bytes.slice(0);
+    }
+  } catch (err) {
+    console.warn("[PDF-BRANDING] QR generation notice:", err?.message || err);
+  }
+  return null;
+}
+
+function runBrandingInWorker(pdfBuffer, qrPngBytes, meta) {
+  return new Promise((resolve, reject) => {
+    if (typeof Worker === "undefined") {
+      return reject(new Error("Web Worker unavailable"));
+    }
+    let worker = null;
+    let settled = false;
+    const timeoutId = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try { worker?.terminate(); } catch (_) {}
+      reject(new Error("PDF branding worker timeout"));
+    }, 18000);
+
+    try {
+      worker = new Worker(new URL("./pdfBrandingWorker.js", import.meta.url), { type: "module" });
+    } catch (ctorErr) {
+      clearTimeout(timeoutId);
+      return reject(ctorErr);
+    }
+
+    worker.onmessage = (event) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      try { worker.terminate(); } catch (_) {}
+      const data = event.data || {};
+      if (data.success && data.pdfBuffer) {
+        resolve({
+          buffer: data.pdfBuffer,
+          branded: Boolean(data.branded),
+          originalPages: data.originalPages || 0,
+          cornerStamped: Boolean(data.cornerStamped),
+        });
+      } else {
+        reject(new Error(data.error || "Worker branding failed"));
+      }
+    };
+
+    worker.onerror = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutId);
+      try { worker.terminate(); } catch (_) {}
+      reject(err instanceof Error ? err : new Error(err?.message || "Worker error"));
+    };
+
+    // Clone buffers before transferring so caller's original buffer stays completely intact for fallback!
+    const pdfCopy = pdfBuffer.slice(0);
+    const qrCopy = qrPngBytes ? qrPngBytes.buffer.slice(qrPngBytes.byteOffset, qrPngBytes.byteOffset + qrPngBytes.byteLength) : null;
+    const transferList = qrCopy ? [pdfCopy, qrCopy] : [pdfCopy];
+    worker.postMessage({ id: Date.now(), pdfBuffer: pdfCopy, qrPngBuffer: qrCopy, meta }, transferList);
+  });
+}
+
+/**
+ * Stamps Front Cover Page, Corner Micro-QR + URL on pages, and Back Cover CTA onto a PDF ArrayBuffer.
+ * Always falls back cleanly to original ArrayBuffer if stamping cannot run.
+ */
+export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {}) {
+  if (!arrayBuffer || !(arrayBuffer.byteLength > 200)) {
+    return { buffer: arrayBuffer, branded: false };
+  }
+
+  // Skip branding on extremely massive >60MB PDFs to guarantee zero mobile OOM
+  if (arrayBuffer.byteLength > 60 * 1024 * 1024) {
+    return { buffer: arrayBuffer, branded: false };
+  }
+
+  try {
+    const { siteDomain, noteUrl } = resolvePublicSiteInfo(note);
+    const cleanTitle = (note?.title || options.fileName || "Academic Study Notes")
+      .replace(/\.pdf$/i, "")
+      .replace(/_/g, " ")
+      .trim();
+
+    const meta = {
+      title: cleanTitle,
+      subject: note?.subject || "",
+      branch: note?.branch || "",
+      course: note?.course || "",
+      year: note?.year || note?.semester || "",
+      siteName: SITE_NAME || "Free Study Material",
+      siteDomain,
+      noteUrl,
+    };
+
+    const qrPngBytes = await generateQrPngBytes(noteUrl);
+
+    // Attempt 1: Off-main-thread Web Worker (zero UI jank!)
+    try {
+      const workerRes = await runBrandingInWorker(arrayBuffer, qrPngBytes, meta);
+      if (workerRes?.buffer && workerRes.buffer.byteLength > 200) {
+        return workerRes;
+      }
+    } catch (workerErr) {
+      console.debug("[PDF-BRANDING] Switching to inline branding engine:", workerErr?.message);
+    }
+
+    // Attempt 2: Direct inline fallback (same core, lazy-loaded pdf-lib)
+    const inlineRes = await applyPdfBrandingCore({
+      pdfBytes: new Uint8Array(arrayBuffer.slice(0)),
+      qrPngBytes,
+      meta,
+    });
+    if (inlineRes?.bytes && inlineRes.bytes.byteLength > 200) {
+      const outBuf = inlineRes.bytes.buffer.slice(
+        inlineRes.bytes.byteOffset,
+        inlineRes.bytes.byteOffset + inlineRes.bytes.byteLength
+      );
+      return {
+        buffer: outBuf,
+        branded: inlineRes.branded,
+        originalPages: inlineRes.originalPages,
+        cornerStamped: inlineRes.cornerStamped,
+      };
+    }
+  } catch (err) {
+    console.warn("[PDF-BRANDING] Fallback to original PDF:", err?.message || err);
+  }
+
+  return { buffer: arrayBuffer, branded: false };
+}
+
+/**
+ * Stamps the PDF with Cover + Corner QR + Back Cover and opens the native browser Print dialog cleanly.
+ */
+export async function printBrandedNotePdf(arrayBuffer, note = null, fileName = "Study_Notes.pdf") {
+  if (typeof window === "undefined" || !arrayBuffer) return false;
+
+  const { buffer: stampedBuffer } = await brandNotePdfBuffer(arrayBuffer, note, { fileName });
+  const blob = new Blob([stampedBuffer || arrayBuffer], { type: "application/pdf" });
+  const blobUrl = URL.createObjectURL(blob);
+
+  // Mobile browsers often block hidden iframe PDF printing -> open clean PDF tab so mobile OS print works smoothly
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "");
+  if (isMobile) {
+    const win = window.open(blobUrl, "_blank", "noopener,noreferrer");
+    if (!win) {
+      // Popup blocked -> fallback to download trigger
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    setTimeout(() => {
+      try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+    }, 120000);
+    return true;
+  }
+
+  return new Promise((resolve) => {
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.src = blobUrl;
+
+    const cleanup = () => {
+      setTimeout(() => {
+        try {
+          if (iframe.parentNode) document.body.removeChild(iframe);
+          URL.revokeObjectURL(blobUrl);
+        } catch (_) {}
+      }, 60000);
+    };
+
+    iframe.onload = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+        cleanup();
+        resolve(true);
+      } catch (_) {
+        window.open(blobUrl, "_blank", "noopener,noreferrer");
+        cleanup();
+        resolve(true);
+      }
+    };
+
+    iframe.onerror = () => {
+      window.open(blobUrl, "_blank", "noopener,noreferrer");
+      cleanup();
+      resolve(true);
+    };
+
+    document.body.appendChild(iframe);
+  });
+}

@@ -109,7 +109,7 @@ export default function PreviewModal({
     }
     recordStudentAcademicDownload(note);
     try {
-      await api.downloadNoteWithProgress(note.id, finalFileName);
+      await api.downloadNoteWithProgress(note.id, finalFileName, undefined, null, null, note);
     } catch (err) {
       if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
         alert(err.message || "Download is currently unavailable.");

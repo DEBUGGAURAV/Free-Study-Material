@@ -1882,7 +1882,8 @@ export default function App() {
           setTableDownloads((prev) => ({ ...prev, [note.id]: metrics }));
         },
         null,
-        fileHandle
+        fileHandle,
+        note
       );
     } catch (err) {
       console.warn("Table download error, fallback to direct url:", err.message);

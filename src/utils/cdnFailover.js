@@ -187,6 +187,37 @@ export function parseSourceFromHeaders(headers) {
 }
 
 /**
+ * Lazily stamps Cover Page + Corner Micro-QR + Back Cover purely in the user's browser (0% Server CPU/RAM)
+ * Only runs on final Download output — original cached buffer in IndexedDB/CDN stays clean & never double-stamped!
+ */
+async function brandDownloadBufferSafe(rawBuffer, noteObj, cleanName, onProgress, tierInfo = {}) {
+  if (!rawBuffer || !(rawBuffer.byteLength > 200)) return rawBuffer;
+  try {
+    if (typeof onProgress === "function") {
+      onProgress({
+        tier: tierInfo.tier || 1,
+        tierLabel: "Applying Cover Page & QR Branding (Local)...",
+        percent: 98,
+        speed: "Zero Server Load • Browser Worker",
+        loadedMB: (rawBuffer.byteLength / (1024 * 1024)).toFixed(2),
+        totalMB: (rawBuffer.byteLength / (1024 * 1024)).toFixed(2),
+        timeRemaining: "Finalizing...",
+        source: tierInfo.source || "local",
+        icon: "✨",
+      });
+    }
+    const { brandNotePdfBuffer } = await import("./pdfBranding");
+    const res = await brandNotePdfBuffer(rawBuffer, noteObj, { fileName: cleanName });
+    if (res?.buffer && isValidPdfArrayBuffer(res.buffer)) {
+      return res.buffer;
+    }
+  } catch (brandErr) {
+    console.debug("[PDF-BRANDING] Download stamp skipped (safe fallback):", brandErr?.message);
+  }
+  return rawBuffer;
+}
+
+/**
  * Trigger reliable browser download via anchor tag with 45s delayed revocation
  * Or saves directly using Native File System Access API if fileHandle is provided
  */
@@ -473,7 +504,14 @@ export async function acquireNoteDocument(noteId, {
 
       let blob = null;
       if (mode === "download") {
-        blob = await triggerBrowserDownload(localBuf, cleanName, fileHandle);
+        const finalDlBuf = await brandDownloadBufferSafe(
+          localBuf,
+          note || { id: cleanId, title: cleanName },
+          cleanName,
+          onProgress,
+          { tier: 1, source: "local" }
+        );
+        blob = await triggerBrowserDownload(finalDlBuf, cleanName, fileHandle);
       } else {
         blob = new Blob([localBuf], { type: "application/pdf" });
       }
@@ -582,7 +620,14 @@ export async function acquireNoteDocument(noteId, {
           }
           let blob = null;
           if (mode === "download") {
-            blob = await triggerBrowserDownload(buffer, cleanName, fileHandle);
+            const finalDlBuf = await brandDownloadBufferSafe(
+              buffer,
+              note || { id: cleanId, title: cleanName },
+              cleanName,
+              onProgress,
+              { tier: resolvedTier, source: resolvedSource }
+            );
+            blob = await triggerBrowserDownload(finalDlBuf, cleanName, fileHandle);
           } else {
             blob = new Blob([buffer], { type: "application/pdf" });
           }
@@ -791,7 +836,14 @@ export async function acquireNoteDocument(noteId, {
 
   let blob = null;
   if (mode === "download") {
-    blob = await triggerBrowserDownload(buffer, cleanName, fileHandle);
+    const finalDlBuf = await brandDownloadBufferSafe(
+      buffer,
+      note || { id: cleanId, title: cleanName },
+      cleanName,
+      onProgress,
+      { tier: tierNum, source: tierSource }
+    );
+    blob = await triggerBrowserDownload(finalDlBuf, cleanName, fileHandle);
   } else {
     blob = new Blob([buffer], { type: "application/pdf" });
   }

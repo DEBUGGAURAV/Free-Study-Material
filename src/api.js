@@ -1479,11 +1479,12 @@ export const api = {
    * Unified 4-Tier Document Download Engine (Waterfall)
    * Tier 1: IndexedDB -> Tier 2: Local Server -> Tier 3: Server SSD -> Tier 4: Cloud Storage
    */
-  downloadNoteWithProgress: async (id, fileName, onProgress, signal = null, fileHandle = null) => {
+  downloadNoteWithProgress: async (id, fileName, onProgress, signal = null, fileHandle = null, note = null) => {
     const token = getAuthToken();
     const result = await acquireNoteDocument(id, {
       mode: "download",
       fileName,
+      note,
       token,
       onProgress,
       signal,

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { X, Moon, Sun, Search, ChevronLeft, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Download, FileText, AlertCircle, Sparkles, RefreshCw, Volume2, VolumeX, Users, Bot, Send, Mic, MicOff, Scissors, Smartphone, Zap, QrCode, MessageSquare, Copy, Check, Bookmark, Highlighter, Timer, Play, Pause, RotateCcw, Trash2, Share2, HelpCircle } from "lucide-react";
+import { X, Moon, Sun, Search, ChevronLeft, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Download, Printer, FileText, AlertCircle, Sparkles, RefreshCw, Volume2, VolumeX, Users, Bot, Send, Mic, MicOff, Scissors, Smartphone, Zap, QrCode, MessageSquare, Copy, Check, Bookmark, Highlighter, Timer, Play, Pause, RotateCcw, Trash2, Share2, HelpCircle } from "lucide-react";
 import { useTechFlags } from "../utils/techFlagsStore";
 import { shareOrDownloadRevisionCard } from "../utils/revisionCardCanvas";
 import QRCode from "qrcode";
@@ -2114,6 +2114,47 @@ export default function VirtualPdfReader({
       clearTimeout(safetyTimer);
     };
   }, [useNativeViewer, nativeSrc, url, streamSource, note?.id]);
+
+  // 🖨️ Branded Print Engine (Cover Page + Corner QR + Back Cover, 100% Client-Side, Respects Admin Print Lock!)
+  const [isPrintingPdf, setIsPrintingPdf] = useState(false);
+  const handleInternalPrint = async () => {
+    if (isBlocked) {
+      alert(effectiveReason);
+      return;
+    }
+    if (isPrintingPdf) return;
+    setIsPrintingPdf(true);
+    setOcrStatusText("🖨️ Preparing branded PDF for printing (Cover + QR + Back Page)...");
+    try {
+      const fileName = getNotePdfFileName(note || { title, id: noteId, originalName: (file && file.name) || note?.originalName, fileName: (file && file.name) || note?.fileName });
+      let sourceBuf = localPdfBuffer && localPdfBuffer.byteLength > 200 ? localPdfBuffer : null;
+      if (!sourceBuf && file) {
+        sourceBuf = await file.arrayBuffer();
+      }
+      if (!sourceBuf && noteId) {
+        const acquired = await acquireNoteDocument(noteId, {
+          mode: "read",
+          fileName,
+          note,
+          token: getActiveReaderToken(),
+        });
+        sourceBuf = acquired?.buffer || null;
+      }
+      if (!sourceBuf) {
+        throw new Error("Document is still loading. Please wait a moment and try printing again.");
+      }
+      const { printBrandedNotePdf } = await import("../utils/pdfBranding");
+      await printBrandedNotePdf(sourceBuf, note || { id: noteId, title, subject }, fileName);
+      setOcrStatusText("🖨️ Print dialog opened with branded Cover, QR & Back Page!");
+      setTimeout(() => setOcrStatusText(""), 4000);
+    } catch (err) {
+      console.warn("[PRINT] Branded print notice:", err?.message || err);
+      setOcrStatusText("⚠️ Print notice: " + (err?.message || "Please try again."));
+      setTimeout(() => setOcrStatusText(""), 4500);
+    } finally {
+      setIsPrintingPdf(false);
+    }
+  };
 
   // ⚡ Unified 4-Tier Document Download Engine (Waterfall)
   const handleInternalDownload = async () => {
@@ -4638,6 +4679,35 @@ export default function VirtualPdfReader({
                   <span>Marks{annotations.length > 0 ? ` (${annotations.length})` : ""}</span>
                 </button>
 
+                {/* 🖨️ Print Branded PDF (Hidden when Download/Print Locked by Admin) */}
+                {(onDownload || noteId || file) && !isBlocked && (
+                  <button
+                    type="button"
+                    onClick={handleInternalPrint}
+                    disabled={isPrintingPdf}
+                    style={{
+                      padding: "4px 9px",
+                      borderRadius: "6px",
+                      fontSize: "0.73rem",
+                      fontWeight: 700,
+                      background: nightMode ? "rgba(99, 102, 241, 0.18)" : "#eef2ff",
+                      border: nightMode ? "1px solid rgba(99, 102, 241, 0.45)" : "1.5px solid #6366f1",
+                      color: nightMode ? "#a5b4fc" : "#4338ca",
+                      cursor: isPrintingPdf ? "wait" : "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                      opacity: isPrintingPdf ? 0.7 : 1,
+                    }}
+                    title="Print Branded PDF (Includes Cover Page, Corner QR & Back Page)"
+                  >
+                    <Printer size={13} />
+                    <span>{isPrintingPdf ? "Preparing..." : "Print"}</span>
+                  </button>
+                )}
+
                 {/* 💾 Save (Download) */}
                 {(onDownload || noteId) && !isBlocked && (
                   <button
@@ -4916,6 +4986,35 @@ export default function VirtualPdfReader({
               <Highlighter size={11} />
               <span>Marks{annotations.length > 0 ? ` (${annotations.length})` : ""}</span>
             </button>
+
+            {/* 🖨️ Print Branded PDF (Mobile — Hidden when Locked) */}
+            {(onDownload || noteId || file) && !isBlocked && (
+              <button
+                type="button"
+                onClick={handleInternalPrint}
+                disabled={isPrintingPdf}
+                style={{
+                  padding: "3px 7px",
+                  borderRadius: "5px",
+                  fontSize: "0.68rem",
+                  fontWeight: 700,
+                  background: nightMode ? "rgba(99, 102, 241, 0.18)" : "#eef2ff",
+                  border: nightMode ? "1px solid rgba(99, 102, 241, 0.45)" : "1px solid #6366f1",
+                  color: nightMode ? "#a5b4fc" : "#4338ca",
+                  cursor: isPrintingPdf ? "wait" : "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "3px",
+                  whiteSpace: "nowrap",
+                  flexShrink: 0,
+                  opacity: isPrintingPdf ? 0.7 : 1,
+                }}
+                title="Print Branded PDF (Cover + QR + Back Page)"
+              >
+                <Printer size={11} />
+                <span>{isPrintingPdf ? "..." : "Print"}</span>
+              </button>
+            )}
 
             {/* 💾 Save Document */}
             {(onDownload || noteId) && !isBlocked && (
