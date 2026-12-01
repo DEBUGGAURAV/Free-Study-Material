@@ -84,12 +84,18 @@ function markOriginUp(origin) {
   failedOriginCooldowns.delete(origin);
 }
 
-// Cluster origins are deployment configuration, not code defaults.
+const DEFAULT_CLUSTER_ORIGINS = [
+  "https://freestudymaterial.onrender.com",
+  "https://freestudymaterial1.onrender.com",
+  "https://freestudymaterial2.onrender.com",
+];
+
 function getAllClusterOrigins(env) {
   const list = [
-    env.BACKUP_ORIGIN_URL_1,
-    env.BACKUP_ORIGIN_URL_2,
-    env.ORIGIN_URL,
+    env?.ORIGIN_URL,
+    env?.BACKUP_ORIGIN_URL_1,
+    env?.BACKUP_ORIGIN_URL_2,
+    ...DEFAULT_CLUSTER_ORIGINS,
   ];
   const unique = [];
   for (const item of list) {

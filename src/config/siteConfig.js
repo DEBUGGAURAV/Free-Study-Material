@@ -13,8 +13,8 @@ const DEFAULT_SITE_NAME = process.env.SITE_NAME || "Free Study Material";
 const DEFAULT_VAULT_NAME = process.env.SITE_VAULT_NAME || `${DEFAULT_SITE_NAME} Vault`;
 const FALLBACK_PUBLIC_SITE = "https://freestudymaterial.pages.dev";
 
-// Retired/suspended hosts that must NEVER be emitted in public Telegram receipts or user links
-const RETIRED_SITE_HOSTS = new Set(["freestudymaterial.onrender.com"]);
+// Optional retired hosts blocklist (empty while all 3 Render nodes + Pages are active)
+const RETIRED_SITE_HOSTS = new Set([]);
 
 // Remember the most recent valid public frontend origin observed on incoming requests
 let rememberedPublicSiteUrl = "";

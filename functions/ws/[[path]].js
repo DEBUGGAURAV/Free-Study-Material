@@ -5,9 +5,9 @@
  */
 
 const WS_BACKEND_ORIGINS = [
-  "https://freestudymaterial1.onrender.com", // Primary live chat broker (Node #1)
-  "https://freestudymaterial2.onrender.com", // Failover live chat broker (Node #2)
-  "https://freestudymaterial.onrender.com",  // Failover live chat broker (Node #3)
+  "https://freestudymaterial.onrender.com",  // Primary live chat broker (Node #1)
+  "https://freestudymaterial1.onrender.com", // Failover live chat broker (Node #2)
+  "https://freestudymaterial2.onrender.com", // Failover live chat broker (Node #3)
 ];
 
 const unhealthyWsOrigins = new Map();

@@ -1,7 +1,7 @@
 const DEFAULT_CLUSTER_URLS = [
+  "https://freestudymaterial.onrender.com",
   "https://freestudymaterial1.onrender.com",
   "https://freestudymaterial2.onrender.com",
-  "https://freestudymaterial.onrender.com",
 ];
 
 function normalizeOrigin(value) {

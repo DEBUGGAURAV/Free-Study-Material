@@ -54,9 +54,9 @@ const COOLDOWN_MS = 25000;
 function getClusterOrigins(env) {
   const e = env || {};
   const raw = [
-    e.ORIGIN_URL || "https://freestudymaterial1.onrender.com",
-    e.BACKUP_ORIGIN_URL_1 || "https://freestudymaterial2.onrender.com",
-    e.BACKUP_ORIGIN_URL_2 || "https://freestudymaterial.onrender.com",
+    e.ORIGIN_URL || "https://freestudymaterial.onrender.com",
+    e.BACKUP_ORIGIN_URL_1 || "https://freestudymaterial1.onrender.com",
+    e.BACKUP_ORIGIN_URL_2 || "https://freestudymaterial2.onrender.com",
   ];
   const unique = [];
   for (const item of raw) {

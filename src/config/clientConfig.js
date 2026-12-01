@@ -23,9 +23,9 @@ export const SITE_DESCRIPTION =
   `${SITE_NAME} — High performance university study notes, engineering blueprints, and cloud lecture archives.`;
 
 export const DEFAULT_CLUSTER_URLS = [
+  "https://freestudymaterial.onrender.com",
   "https://freestudymaterial1.onrender.com",
   "https://freestudymaterial2.onrender.com",
-  "https://freestudymaterial.onrender.com",
 ];
 
 export const BACKEND_CLUSTER_URLS = (() => {

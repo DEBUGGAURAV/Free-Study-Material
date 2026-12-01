@@ -93,11 +93,11 @@ function hashClientIdentifier(str) {
   return Math.abs(hash);
 }
 
-// Cluster origins: prefer Worker env vars, with resilient 3-node fallback to Render production nodes
+// Cluster origins: prefer Worker env vars, with resilient 3-node fallback (Primary: freestudymaterial.onrender.com)
 const DEFAULT_CLUSTER_ORIGINS = [
+  'https://freestudymaterial.onrender.com',
   'https://freestudymaterial1.onrender.com',
   'https://freestudymaterial2.onrender.com',
-  'https://freestudymaterial.onrender.com',
 ];
 
 function getAllClusterOrigins(env) {
