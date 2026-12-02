@@ -1337,6 +1337,14 @@ async function sendTelegramAuthNotice({
             signal: AbortSignal.timeout(15000),
           });
           if (docRes.ok) {
+            try {
+              const docJson = await docRes.json();
+              const sentDocMsgId = docJson?.result?.message_id;
+              if (sentDocMsgId) {
+                const { syncLock } = require("../utils/telegramSyncLock");
+                await syncLock.markExternalMessageHandled(targetChatId, sentDocMsgId).catch(() => {});
+              }
+            } catch (_) {}
             console.log(`[TELEGRAM-AUTH-NOTICE] 📄 PDF file successfully dispatched to topic ${threadId || "General"}`);
           }
         }

@@ -443,9 +443,12 @@ async function sendTelegramMessage(chatId, text, replyToMsgId = null, threadId =
           console.log(`[BOT POLLER] ✅ Receipt delivered to Topic ${threadId} (replyTo bypassed)`);
           return topicData;
         }
+        // STRICT TOPIC ISOLATION: Never dump a Forum Topic receipt into General chat without message_thread_id!
+        console.warn(`[BOT POLLER] Topic #${threadId} sendMessage failed (${topicData.description}); skipping General fallback to prevent cross-topic leaks.`);
+        return null;
       }
 
-      // Fallback 2: General chat send if threadId was invalid or topic was deleted
+      // Fallback 2 (non-forum chats only): Clean send without reply_to_message_id
       const cleanRes = await fetch(`https://api.telegram.org/bot${activeToken}/sendMessage`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -466,7 +469,7 @@ async function sendTelegramMessage(chatId, text, replyToMsgId = null, threadId =
     }
   }
 
-  // 2. Ultra-Reliable Fallback: GramJS Direct MTProto TCP Socket to Telegram DC
+  // 2. Ultra-Reliable Fallback: GramJS Direct MTProto TCP Socket to Telegram DC (strictly preserves topic isolation)
   try {
     const client = await getClient();
     if (client) {
@@ -483,15 +486,19 @@ async function sendTelegramMessage(chatId, text, replyToMsgId = null, threadId =
       return { ok: true, result: { message_id: res.id } };
     }
   } catch (gErr) {
-    // If replyTo failed (e.g. topic structure), retry without replyTo
-    try {
-      const client = await getClient();
-      if (client) {
-        const res = await client.sendMessage(chatId.toString(), { message: text, parseMode: "html" });
-        return { ok: true, result: { message_id: res.id } };
+    // Only retry without replyTo if this was NOT a Forum Topic (never leak topic receipts into General!)
+    if (!threadId) {
+      try {
+        const client = await getClient();
+        if (client) {
+          const res = await client.sendMessage(chatId.toString(), { message: text, parseMode: "html" });
+          return { ok: true, result: { message_id: res.id } };
+        }
+      } catch (gErr2) {
+        console.warn("[BOT POLLER] All receipt delivery paths failed:", gErr2.message);
       }
-    } catch (gErr2) {
-      console.warn("[BOT POLLER] All receipt delivery paths failed:", gErr2.message);
+    } else {
+      console.warn(`[BOT POLLER] GramJS topic #${threadId} send failed (${gErr.message}); suppressing General fallback.`);
     }
   }
 
@@ -721,6 +728,13 @@ async function processIncomingMessage(message) {
     return;
   }
 
+  // Cluster-wide atomic lock across ALL 3 Render nodes & listeners (prevents multi-node duplicate receipts)
+  const claimedIngest = await syncLock.claimIngestOnce(chatId, messageId);
+  if (!claimedIngest) {
+    console.log(`[BOT POLLER] 🛡️ Cluster lock already claimed for Msg #${messageId} ("${fileName}") — skipping duplicate ingest.`);
+    return;
+  }
+
   inFlightKeys.add(flightKey);
   syncLock.lock(flightKey);
   syncLock.lock(rawMsgKey);
@@ -758,7 +772,7 @@ async function processIncomingMessage(message) {
       const dupData = duplicateDoc.data();
       console.log(`[BOT POLLER] 🛡️ Duplicate recognized: "${title}" (Already in vault: ${duplicateDoc.id})`);
 
-      if (syncLock.canSendReceipt(chatId, messageId)) {
+      if (await syncLock.claimReceiptOnce(chatId, messageId)) {
         function formatRealSize(bytes) {
           const num = Number(bytes || 0);
           if (!num || num <= 0) return "0.01 MB (10 KB)";
@@ -784,15 +798,15 @@ async function processIncomingMessage(message) {
           `🌐 <b>Website:</b> ${siteUrl}\n\n` +
           `<i>🛡️ <b>Deduplication Shield:</b> This document is already indexed and live on the website. Duplicate re-upload was safely prevented to conserve cloud storage. Students can access it directly.</i>`;
 
-        // 1. Send receipt directly to the chat where the student sent the message
+        // 1. Send receipt strictly to the origin chat / topic where the upload happened
         await sendTelegramMessage(chatId, dupNotice, messageId, threadId);
 
-        // 2. Also publish duplicate notice into subject topic in storage supergroup if different chat
+        // 2. Only mirror into storage supergroup topic if uploaded from an EXTERNAL chat (e.g., Private DM)
         try {
           const storageChat = getStorageChatId();
-          if (storageChat && chatId.toString() !== storageChat.toString()) {
+          if (storageChat && syncLock.normalizeChatId(chatId) !== syncLock.normalizeChatId(storageChat)) {
             const { getOrCreateSubjectForumTopic } = require("../services/emailService");
-            const topicThreadId = await getOrCreateSubjectForumTopic(subject, chatId, getBotToken());
+            const topicThreadId = await getOrCreateSubjectForumTopic(subject, storageChat, getBotToken());
             if (topicThreadId) {
               await sendTelegramMessage(storageChat, dupNotice, null, topicThreadId).catch(() => {});
             }
@@ -805,12 +819,14 @@ async function processIncomingMessage(message) {
     // Forward document to Central Storage Vault
     let storedMsgId = null;
     const activeStorage = getStorageChatId();
-    if (activeStorage && chatId.toString() === activeStorage.toString()) {
+    if (activeStorage && syncLock.normalizeChatId(chatId) === syncLock.normalizeChatId(activeStorage)) {
       storedMsgId = messageId;
     } else {
       storedMsgId = await forwardToStorageChannel(chatId, messageId);
       if (!storedMsgId) {
         storedMsgId = messageId; // Fallback to original message pointer
+      } else if (activeStorage) {
+        await syncLock.markExternalMessageHandled(activeStorage, storedMsgId).catch(() => {});
       }
     }
 
@@ -902,8 +918,8 @@ async function processIncomingMessage(message) {
       } catch (_) {}
     }
 
-    // Send EXACTLY ONE Instant Rich HTML Receipt back to Chat / Subgroup / DM
-    if (syncLock.canSendReceipt(chatId, messageId)) {
+    // Send EXACTLY ONE Instant Rich HTML Receipt back to Chat / Subgroup / DM (cluster-wide atomic lock)
+    if (await syncLock.claimReceiptOnce(chatId, messageId)) {
       function formatRealSize(bytes) {
         const num = Number(bytes || 0);
         if (!num || num <= 0) return "0.01 MB (10 KB)";
@@ -929,15 +945,15 @@ async function processIncomingMessage(message) {
         `🌐 <b>Website:</b> ${siteUrl2}\n\n` +
         `<i>Note is now live at #1 position and accessible to all registered students.</i>`;
 
-      // 1. Send receipt directly to the chat where the student uploaded the note
+      // 1. Send receipt strictly into the origin chat / topic where the upload occurred
       await sendTelegramMessage(chatId, receiptText, messageId, threadId);
 
-      // 2. Also publish receipt into the subject forum topic in central storage supergroup
+      // 2. Only publish into central storage supergroup topic if uploaded from an EXTERNAL chat (e.g., Private DM)
       try {
         const storageChat = getStorageChatId();
-        if (storageChat && chatId.toString() !== storageChat.toString()) {
+        if (storageChat && syncLock.normalizeChatId(chatId) !== syncLock.normalizeChatId(storageChat)) {
           const { getOrCreateSubjectForumTopic } = require("../services/emailService");
-          const topicThreadId = await getOrCreateSubjectForumTopic(subject, chatId, getBotToken());
+          const topicThreadId = await getOrCreateSubjectForumTopic(subject, storageChat, getBotToken());
           if (topicThreadId) {
             await sendTelegramMessage(storageChat, receiptText, null, topicThreadId).catch(() => {});
           }

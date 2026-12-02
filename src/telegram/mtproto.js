@@ -545,14 +545,16 @@ function setupChannelSyncListeners(c) {
       }
 
       if (!message.media || !message.media.document) return;
+      // Ignore our own bot/account outgoing uploads so web/bot uploads never trigger duplicate MTProto receipts
+      if (message.out) return;
 
       const doc = message.media.document;
       const docIdStr = doc.id?.toString();
       const msgId = Number(message.id);
 
-      // Give botPoller.js a 650ms head-start on Forum Topic / Supergroup uploads so botPoller claims syncLock first
+      // Give botPoller.js a 900ms head-start on Forum Topic / Supergroup uploads so botPoller claims cluster lock first
       if ((process.env.TELEGRAM_BOT_TOKEN || "").trim()) {
-        await new Promise((r) => setTimeout(r, 650));
+        await new Promise((r) => setTimeout(r, 900));
       }
 
       // =========================================================================
@@ -579,6 +581,13 @@ function setupChannelSyncListeners(c) {
       const sig = syncLock.getDocSignature(originalName, fileSize);
       if (sig && !syncLock.canProcess(sig)) return;
 
+      // Cluster-wide atomic lock across ALL 3 Render nodes & Bot Poller (eliminates multi-node duplicate receipts!)
+      const claimedIngest = await syncLock.claimIngestOnce(storageChatId, msgId);
+      if (!claimedIngest) {
+        console.log(`[MTProto SYNC] 🛡️ Cluster lock already claimed for Msg #${msgId} ("${originalName}") — skipping duplicate ingest.`);
+        return;
+      }
+
       // Reserve IMMEDIATELY in memory & syncLock BEFORE any async await calls to prevent race conditions with botPoller
       if (processingMsgIds.size >= 300) {
         const oldestMsg = processingMsgIds.values().next().value;
@@ -596,8 +605,57 @@ function setupChannelSyncListeners(c) {
       if (sig) syncLock.lock(sig);
 
       try {
-        // Topic thread ID detection from GramJS message reply header
-        const topicThreadId = message.replyTo?.replyToTopId || message.replyTo?.replyToMsgId || null;
+        // Strict Forum Topic thread ID detection (prevents normal reply IDs from leaking into wrong topics)
+        const topicThreadId = message.replyTo?.forumTopic
+          ? (message.replyTo.replyToTopId || message.replyTo.replyToMsgId || null)
+          : (message.replyTo?.replyToTopId || null);
+
+        // Helper: Strictly send receipt inside the exact Forum Topic via Bot API (never leaks to General or another topic)
+        const sendStrictTopicReceipt = async (htmlText) => {
+          if (!topicThreadId || isNaN(Number(topicThreadId))) return false;
+          const activeToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+          if (activeToken) {
+            try {
+              const r1 = await fetch(`https://api.telegram.org/bot${activeToken}/sendMessage`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  chat_id: storageChatId,
+                  message_thread_id: Number(topicThreadId),
+                  reply_to_message_id: Number(msgId),
+                  text: htmlText,
+                  parse_mode: "HTML",
+                }),
+              });
+              const d1 = await r1.json().catch(() => ({}));
+              if (d1.ok) return true;
+
+              const r2 = await fetch(`https://api.telegram.org/bot${activeToken}/sendMessage`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  chat_id: storageChatId,
+                  message_thread_id: Number(topicThreadId),
+                  text: htmlText,
+                  parse_mode: "HTML",
+                }),
+              });
+              const d2 = await r2.json().catch(() => ({}));
+              if (d2.ok) return true;
+              console.warn(`[MTProto SYNC] Strict topic #${topicThreadId} Bot API send failed: ${d2.description || d1.description}`);
+              return false;
+            } catch (botErr) {
+              console.warn("[MTProto SYNC] Strict topic Bot API error:", botErr.message);
+            }
+          }
+          // GramJS fallback strictly pinned to topicThreadId
+          await c.sendMessage(storageChatId, {
+            message: htmlText,
+            parseMode: "html",
+            replyTo: Number(topicThreadId),
+          });
+          return true;
+        };
         let threadTitle = "";
         if (topicThreadId) {
           try {
@@ -634,7 +692,7 @@ function setupChannelSyncListeners(c) {
           }
           console.log(`[MTProto SYNC] 🛡️ Duplicate note ignored in channel: "${title}" (Msg ID: ${msgId}, Doc ID: ${docIdStr})`);
 
-          if (topicThreadId && syncLock.canSendReceipt(storageChatId, msgId)) {
+          if (topicThreadId && (await syncLock.claimReceiptOnce(storageChatId, msgId))) {
             function formatRealSize(bytes) {
               const num = Number(bytes || 0);
               if (!num || num <= 0) return "0.01 MB (10 KB)";
@@ -656,11 +714,7 @@ function setupChannelSyncListeners(c) {
               `🌐 <b>Website:</b> ${siteUrl}\n\n` +
               `<i>🛡️ This document is already live on the platform. Duplicate re-upload was safely prevented.</i>`;
 
-            c.sendMessage(storageChatId, {
-              message: dupNotice,
-              parseMode: "html",
-              replyTo: Number(topicThreadId),
-            }).catch(() => {});
+            await sendStrictTopicReceipt(dupNotice).catch(() => {});
           }
           return;
         }
@@ -746,8 +800,8 @@ function setupChannelSyncListeners(c) {
         } catch (_) {}
       } catch (_) {}
 
-      // Deliver instant rich HTML receipt back to the Topic in Telegram!
-      if (topicThreadId && syncLock.canSendReceipt(storageChatId, msgId)) {
+      // Deliver EXACTLY ONE rich HTML receipt back to the exact Forum Topic (cluster-wide atomic lock)
+      if (topicThreadId && (await syncLock.claimReceiptOnce(storageChatId, msgId))) {
         function formatRealSize(bytes) {
           const num = Number(bytes || 0);
           if (!num || num <= 0) return "0.01 MB (10 KB)";
@@ -772,12 +826,10 @@ function setupChannelSyncListeners(c) {
           `<i>Note is now live at #1 position and accessible to all registered students.</i>`;
 
         try {
-          await c.sendMessage(storageChatId, {
-            message: receiptText,
-            parseMode: "html",
-            replyTo: Number(topicThreadId),
-          });
-          console.log(`[MTProto SYNC] ✅ Receipt successfully delivered to Topic #${topicThreadId}`);
+          const delivered = await sendStrictTopicReceipt(receiptText);
+          if (delivered) {
+            console.log(`[MTProto SYNC] ✅ Single atomic receipt delivered strictly to Topic #${topicThreadId}`);
+          }
         } catch (receiptErr) {
           console.warn("[MTProto SYNC] Topic receipt dispatch warning:", receiptErr.message);
         }
@@ -1241,56 +1293,9 @@ async function syncTelegramChannel() {
         knownMsgIds.add(msgId);
         if (docIdStr) processingDocIds.add(docIdStr);
         importedCount++;
-        console.log(`[MTProto RECONCILE] Imported new material "${title}" (Msg ID: ${msgId})`);
-
-        // Dispatch receipt directly into the channel replying to the uploaded message
-        try {
-          if (syncLock.canSendReceipt(storageChatId, msgId)) {
-            const formatMb = (docSize / (1024 * 1024)).toFixed(2);
-            const siteUrl = getSiteUrl();
-            const receiptText = `⚡ <b>${getVaultName()} Receipt</b>\n\n` +
-              `✅ <b>Note Successfully Indexed to Website!</b>\n` +
-              `📄 <b>Title:</b> ${title}\n` +
-              `📚 <b>Subject:</b> ${subject}\n` +
-              `🎓 <b>Program:</b> ${course} (${branch} • ${year})\n` +
-              `💾 <b>Size:</b> ${formatMb} MB\n` +
-              `🆔 <b>Note ID:</b> <code>${noteRef.id}</code>\n` +
-              `🔗 <b>Direct Link:</b> ${getNotePublicUrl(noteRef.id)}\n` +
-              `📂 <b>Portable Path:</b> <code>/note/${noteRef.id}</code>\n` +
-              `🌐 <b>Website:</b> ${siteUrl}\n\n` +
-              `<i>Note is now live at #1 position and accessible to all registered students.</i>`;
-
-            const activeBotToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
-            if (activeBotToken && storageChatId) {
-              fetch(`https://api.telegram.org/bot${activeBotToken}/sendMessage`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  chat_id: storageChatId,
-                  text: receiptText,
-                  reply_to_message_id: msgId,
-                  parse_mode: "HTML",
-                }),
-              }).then(async (r) => {
-                const resJson = await r.json();
-                if (!resJson.ok) {
-                  // Fallback without reply_to_message_id
-                  fetch(`https://api.telegram.org/bot${activeBotToken}/sendMessage`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      chat_id: storageChatId,
-                      text: receiptText,
-                      parse_mode: "HTML",
-                    }),
-                  }).catch(() => {});
-                }
-              }).catch(() => {});
-            }
-          }
-        } catch (rcptErr) {
-          console.warn("[MTProto RECONCILE] Channel receipt warning:", rcptErr.message);
-        }
+        console.log(`[MTProto RECONCILE] Silently imported historical material "${title}" (Msg ID: ${msgId}${recTopicId ? `, Topic #${recTopicId}` : ""}) — receipt suppressed to prevent cross-topic spam.`);
+        // Mark handled cluster-wide so live listeners never re-fire a receipt for this reconciled message
+        syncLock.markExternalMessageHandled(targetStorageChatId, msgId).catch(() => {});
       }
     }
   }
@@ -1434,7 +1439,10 @@ async function uploadToStorageChannel(filePath, caption = "", fileName = null, o
     workers: 16,
   });
 
-  if (message.id) processingMsgIds.add(Number(message.id));
+  if (message.id) {
+    processingMsgIds.add(Number(message.id));
+    await syncLock.markExternalMessageHandled(targetChannel, message.id).catch(() => {});
+  }
   if (message.media?.document?.id) processingDocIds.add(message.media.document.id.toString());
 
   return {
