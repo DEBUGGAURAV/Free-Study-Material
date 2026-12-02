@@ -570,7 +570,6 @@ export async function applyPdfBrandingCore({
     const siteUrl = toPdfSafeText(meta.siteUrl || `https://${siteDomain}`, `https://${siteDomain}`);
     const noteUrl = toPdfSafeText(meta.noteUrl || siteUrl, siteUrl);
     const telegramUrl = toPdfSafeText(meta.telegramUrl || "https://t.me/AKTUNOTESGROUP", "https://t.me/AKTUNOTESGROUP");
-    const telegramHandle = telegramUrl.replace(/^https?:\/\/(?:t\.me|telegram\.me)\//i, "@") || "@AKTUNOTESGROUP";
 
     const addLink = (page, rect, url) =>
       addPdfLinkAnnotation(pdfDoc, page, { ...rect, url, PDFName, PDFString });
@@ -964,11 +963,11 @@ export async function applyPdfBrandingCore({
       }
     }
 
-    // --- MIDNIGHT-NAVY INTERACTIVE DUAL-QR ACCESS DOCK (BIG CLICKABLE NOTE CTA + LIVE NOTE QR + TELEGRAM COMMUNITY QR — ZERO RAW URL!) ---
+    // --- MIDNIGHT-NAVY INTERACTIVE DUAL-QR ACCESS DOCK (LIVE NOTE QR + TELEGRAM COMMUNITY QR — ZERO RAW URL!) ---
     const dockX = 42;
     const dockW = A4_W - 84; // 511.28pt
-    const dockH = 226;
-    const dockY = Math.max(74, Math.min(passY - dockH - 18, 126));
+    const dockH = 186;
+    const dockY = Math.max(88, Math.min(passY - dockH - 26, 152));
 
     // Main rounded midnight-navy container
     drawRoundedRect(coverPage, {
@@ -984,64 +983,17 @@ export async function applyPdfBrandingCore({
     coverPage.drawRectangle({ x: dockX + 14, y: dockY + dockH - 3, width: (dockW - 28) * 0.52, height: 3, color: cCyan });
     coverPage.drawRectangle({ x: dockX + 14 + (dockW - 28) * 0.52, y: dockY + dockH - 3, width: (dockW - 28) * 0.48, height: 3, color: cTelegram });
 
-    // 1. TOP ROW — BIG, BOLD CLICKABLE NOTE ACTION BUTTON (Opens this exact note directly in browser!)
-    const bigBtnX = dockX + 18;
-    const bigBtnW = dockW - 36; // 475.28pt
-    const bigBtnH = 42;
-    const bigBtnY = dockY + dockH - bigBtnH - 16;
-
-    drawRoundedRect(coverPage, {
-      x: bigBtnX,
-      y: bigBtnY,
-      width: bigBtnW,
-      height: bigBtnH,
-      radius: 11,
-      color: cCyan,
-    });
-    // Sleek dark-navy arrow badge on the right side of the big CTA button
-    const arrowPillW = 92;
-    drawRoundedRect(coverPage, {
-      x: bigBtnX + bigBtnW - arrowPillW - 7,
-      y: bigBtnY + 7,
-      width: arrowPillW,
-      height: bigBtnH - 14,
-      radius: 7,
-      color: cNavyHero,
-    });
-    const openNowTxt = "TAP TO OPEN >>";
-    const openNowW = fontBold.widthOfTextAtSize(openNowTxt, 8.6);
-    coverPage.drawText(openNowTxt, {
-      x: bigBtnX + bigBtnW - arrowPillW - 7 + (arrowPillW - openNowW) / 2,
-      y: bigBtnY + 17.5,
-      size: 8.6,
-      font: fontBold,
-      color: cCyanBright,
-    });
-
-    coverPage.drawText("OPEN THIS LIVE NOTE ONLINE & AI STUDY POD", {
-      x: bigBtnX + 16,
-      y: bigBtnY + 23.5,
-      size: 11.8,
-      font: fontBold,
-      color: cNavyHero,
-    });
-    coverPage.drawText("Instant HD Cloud Reader  |  AI Doubt Solver  |  Zero Ads", {
-      x: bigBtnX + 16,
-      y: bigBtnY + 9.5,
-      size: 8.5,
-      font: fontRegular,
-      color: cNavyCard,
-    });
-    addLink(coverPage, { x: bigBtnX, y: bigBtnY, width: bigBtnW, height: bigBtnH }, noteUrl);
-
-    // 2. BOTTOM ROW — SIDE-BY-SIDE DUAL-QR CARDS (LEFT: LIVE NOTE VAULT QR, RIGHT: TELEGRAM COMMUNITY QR)
-    const subCardY = dockY + 14;
-    const subCardH = bigBtnY - subCardY - 12; // ~142pt
-    const subGap = 12;
-    const subCardW = (bigBtnW - subGap) / 2; // ~231.6pt each
-    const leftCardX = bigBtnX;
-    const rightCardX = bigBtnX + subCardW + subGap;
-    const dualQrBox = 86;
+    // SIDE-BY-SIDE DUAL-QR CARDS (LEFT: LIVE NOTE VAULT QR, RIGHT: TELEGRAM COMMUNITY QR)
+    const innerPadX = 16;
+    const innerPadY = 16;
+    const innerW = dockW - innerPadX * 2;
+    const subCardY = dockY + innerPadY;
+    const subCardH = dockH - innerPadY * 2 - 2; // 152pt
+    const subGap = 14;
+    const subCardW = (innerW - subGap) / 2; // ~232.6pt each
+    const leftCardX = dockX + innerPadX;
+    const rightCardX = leftCardX + subCardW + subGap;
+    const dualQrBox = 94;
 
     // --- LEFT CARD: LIVE NOTE / CLOUD VAULT QR ---
     drawRoundedRect(coverPage, {
@@ -1049,31 +1001,31 @@ export async function applyPdfBrandingCore({
       y: subCardY,
       width: subCardW,
       height: subCardH,
-      radius: 10,
+      radius: 11,
       color: cNavySub,
       borderColor: cCyan,
-      borderWidth: 0.9,
-      borderOpacity: 0.45,
+      borderWidth: 0.95,
+      borderOpacity: 0.5,
     });
 
-    const lQrX = leftCardX + 14;
+    const lQrX = leftCardX + 13;
     const lQrY = subCardY + (subCardH - dualQrBox) / 2;
     drawRoundedRect(coverPage, { x: lQrX, y: lQrY, width: dualQrBox, height: dualQrBox, radius: 7, color: cWhite });
     if (qrImage) {
       const innerQ = dualQrBox - 10;
       coverPage.drawImage(qrImage, { x: lQrX + 5, y: lQrY + 5, width: innerQ, height: innerQ });
     }
-    drawScannerBrackets(coverPage, { x: lQrX, y: lQrY, size: dualQrBox, arm: 12, thickness: 1.9, gap: 4.5, color: cCyanBright });
+    drawScannerBrackets(coverPage, { x: lQrX, y: lQrY, size: dualQrBox, arm: 13, thickness: 2, gap: 4.5, color: cCyanBright });
 
     const lInfoX = lQrX + dualQrBox + 14;
-    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + subCardH - 30, width: 92, height: 16, radius: 8, color: cCyan });
-    coverPage.drawText("LIVE NOTE PASS", { x: lInfoX + 11, y: subCardY + subCardH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
-    coverPage.drawText("Scan & Revise", { x: lInfoX, y: subCardY + subCardH - 50, size: 11.5, font: fontBold, color: cWhite });
-    coverPage.drawText("Smart Cloud Vault", { x: lInfoX, y: subCardY + subCardH - 65, size: 9.2, font: fontBold, color: cCyanBright });
-    coverPage.drawText("PYQs, Flashcards", { x: lInfoX, y: subCardY + subCardH - 83, size: 8, font: fontRegular, color: cIceText });
-    coverPage.drawText("& AI Revision Pod", { x: lInfoX, y: subCardY + subCardH - 95, size: 8, font: fontRegular, color: cIceText });
-    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + 14, width: 96, height: 20, radius: 6, color: cPrimary });
-    coverPage.drawText("OPEN VAULT >>", { x: lInfoX + 14, y: subCardY + 21, size: 8, font: fontBold, color: cWhite });
+    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + subCardH - 30, width: 92, height: 17, radius: 8.5, color: cCyan });
+    coverPage.drawText("LIVE NOTE PASS", { x: lInfoX + 11, y: subCardY + subCardH - 24, size: 7.4, font: fontBold, color: cNavyHero });
+    coverPage.drawText("Scan & Revise", { x: lInfoX, y: subCardY + subCardH - 52, size: 11.8, font: fontBold, color: cWhite });
+    coverPage.drawText("Smart Cloud Vault", { x: lInfoX, y: subCardY + subCardH - 68, size: 9.4, font: fontBold, color: cCyanBright });
+    coverPage.drawText("PYQs, Flashcards", { x: lInfoX, y: subCardY + subCardH - 87, size: 8.2, font: fontRegular, color: cIceText });
+    coverPage.drawText("& AI Revision Pod", { x: lInfoX, y: subCardY + subCardH - 99, size: 8.2, font: fontRegular, color: cIceText });
+    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + 14, width: 100, height: 24, radius: 7, color: cPrimary });
+    coverPage.drawText("OPEN NOTE >>", { x: lInfoX + 16, y: subCardY + 23, size: 8.4, font: fontBold, color: cWhite });
     addLink(coverPage, { x: leftCardX, y: subCardY, width: subCardW, height: subCardH }, noteUrl);
 
     // --- RIGHT CARD: TELEGRAM COMMUNITY QR (https://t.me/AKTUNOTESGROUP) ---
@@ -1082,31 +1034,31 @@ export async function applyPdfBrandingCore({
       y: subCardY,
       width: subCardW,
       height: subCardH,
-      radius: 10,
+      radius: 11,
       color: cNavySub,
       borderColor: cTelegram,
-      borderWidth: 0.9,
+      borderWidth: 0.95,
       borderOpacity: 0.55,
     });
 
-    const rQrX = rightCardX + 14;
+    const rQrX = rightCardX + 13;
     const rQrY = subCardY + (subCardH - dualQrBox) / 2;
     drawRoundedRect(coverPage, { x: rQrX, y: rQrY, width: dualQrBox, height: dualQrBox, radius: 7, color: cWhite });
     if (telegramQrImage) {
       const innerTgQ = dualQrBox - 10;
       coverPage.drawImage(telegramQrImage, { x: rQrX + 5, y: rQrY + 5, width: innerTgQ, height: innerTgQ });
     }
-    drawScannerBrackets(coverPage, { x: rQrX, y: rQrY, size: dualQrBox, arm: 12, thickness: 1.9, gap: 4.5, color: cTelegram });
+    drawScannerBrackets(coverPage, { x: rQrX, y: rQrY, size: dualQrBox, arm: 13, thickness: 2, gap: 4.5, color: cTelegram });
 
     const rInfoX = rQrX + dualQrBox + 14;
-    drawRoundedRect(coverPage, { x: rInfoX, y: subCardY + subCardH - 30, width: 102, height: 16, radius: 8, color: cTelegram });
-    coverPage.drawText("TELEGRAM GROUP", { x: rInfoX + 11, y: subCardY + subCardH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
-    coverPage.drawText("Join Students", { x: rInfoX, y: subCardY + subCardH - 50, size: 11.5, font: fontBold, color: cWhite });
-    coverPage.drawText(fitSingleLine(telegramHandle, fontBold, 9.2, 108), { x: rInfoX, y: subCardY + subCardH - 65, size: 9.2, font: fontBold, color: cCyanBright });
-    coverPage.drawText("Daily Free Notes,", { x: rInfoX, y: subCardY + subCardH - 83, size: 8, font: fontRegular, color: cIceText });
-    coverPage.drawText("PYQs & Updates", { x: rInfoX, y: subCardY + subCardH - 95, size: 8, font: fontRegular, color: cIceText });
-    drawRoundedRect(coverPage, { x: rInfoX, y: subCardY + 14, width: 96, height: 20, radius: 6, color: cTelegram });
-    coverPage.drawText("JOIN NOW >>", { x: rInfoX + 17, y: subCardY + 21, size: 8, font: fontBold, color: cNavyHero });
+    drawRoundedRect(coverPage, { x: rInfoX, y: subCardY + subCardH - 30, width: 102, height: 17, radius: 8.5, color: cTelegram });
+    coverPage.drawText("TELEGRAM GROUP", { x: rInfoX + 11, y: subCardY + subCardH - 24, size: 7.4, font: fontBold, color: cNavyHero });
+    coverPage.drawText("Join Students", { x: rInfoX, y: subCardY + subCardH - 52, size: 11.8, font: fontBold, color: cWhite });
+    coverPage.drawText("Study Community", { x: rInfoX, y: subCardY + subCardH - 68, size: 9.4, font: fontBold, color: cCyanBright });
+    coverPage.drawText("Daily Free Notes,", { x: rInfoX, y: subCardY + subCardH - 87, size: 8.2, font: fontRegular, color: cIceText });
+    coverPage.drawText("PYQs & Updates", { x: rInfoX, y: subCardY + subCardH - 99, size: 8.2, font: fontRegular, color: cIceText });
+    drawRoundedRect(coverPage, { x: rInfoX, y: subCardY + 14, width: 100, height: 24, radius: 7, color: cTelegram });
+    coverPage.drawText("JOIN NOW >>", { x: rInfoX + 19, y: subCardY + 23, size: 8.4, font: fontBold, color: cNavyHero });
     addLink(coverPage, { x: rightCardX, y: subCardY, width: subCardW, height: subCardH }, telegramUrl);
 
     // Subtle Helpful Creative Tagline Above Footer (Zero raw URL!)
@@ -1508,11 +1460,11 @@ export async function applyPdfBrandingCore({
       color: cSlate,
     });
 
-    // --- MIDNIGHT-NAVY DUAL-QR "CLOUD & COMMUNITY ACCESS PASS" (CLICKABLE CTA + DUAL QR — ZERO RAW URL!) ---
+    // --- MIDNIGHT-NAVY DUAL-QR "CLOUD & COMMUNITY ACCESS PASS" (DUAL QR — ZERO RAW URL!) ---
     const ticketX = 42;
     const ticketW = A4_W - 84; // 511.28pt
-    const ticketH = 224;
-    const ticketY = Math.max(76, Math.min(c2Y - ticketH - 18, 128));
+    const ticketH = 186;
+    const ticketY = Math.max(90, Math.min(c2Y - ticketH - 26, 152));
 
     drawRoundedRect(backPage, {
       x: ticketX,
@@ -1527,62 +1479,17 @@ export async function applyPdfBrandingCore({
     backPage.drawRectangle({ x: ticketX + 14, y: ticketY + ticketH - 3, width: (ticketW - 28) * 0.52, height: 3, color: cCyan });
     backPage.drawRectangle({ x: ticketX + 14 + (ticketW - 28) * 0.52, y: ticketY + ticketH - 3, width: (ticketW - 28) * 0.48, height: 3, color: cTelegram });
 
-    // Top Row — BIG Clickable Portal Launch Bar (Creative CTA — Zero Raw URL!)
-    const bCtaX = ticketX + 18;
-    const bCtaW = ticketW - 36;
-    const bCtaH = 38;
-    const bCtaY = ticketY + ticketH - bCtaH - 16;
-
-    drawRoundedRect(backPage, {
-      x: bCtaX,
-      y: bCtaY,
-      width: bCtaW,
-      height: bCtaH,
-      radius: 10,
-      color: cPrimary,
-    });
-    const bLaunchW = 104;
-    drawRoundedRect(backPage, {
-      x: bCtaX + bCtaW - bLaunchW - 7,
-      y: bCtaY + 6,
-      width: bLaunchW,
-      height: bCtaH - 12,
-      radius: 7,
-      color: cCyan,
-    });
-    const launchTxt = "LAUNCH VAULT >>";
-    const launchW = fontBold.widthOfTextAtSize(launchTxt, 8.2);
-    backPage.drawText(launchTxt, {
-      x: bCtaX + bCtaW - bLaunchW - 7 + (bLaunchW - launchW) / 2,
-      y: bCtaY + 15.5,
-      size: 8.2,
-      font: fontBold,
-      color: cNavyHero,
-    });
-    backPage.drawText("UNLOCK COMPLETE FREE NOTES & PYQ LIBRARY", {
-      x: bCtaX + 16,
-      y: bCtaY + 21,
-      size: 11.2,
-      font: fontBold,
-      color: cWhite,
-    });
-    backPage.drawText("All Engineering Branches  |  Handwritten Notes  |  Free AI Tutor", {
-      x: bCtaX + 16,
-      y: bCtaY + 8.5,
-      size: 8.2,
-      font: fontRegular,
-      color: cIceText,
-    });
-    addLink(backPage, { x: bCtaX, y: bCtaY, width: bCtaW, height: bCtaH }, siteUrl);
-
-    // Bottom Row — Side-by-Side Dual QR Cards (Left: Web Notes Vault QR, Right: Telegram Community QR)
-    const bSubY = ticketY + 14;
-    const bSubH = bCtaY - bSubY - 12; // ~144pt
-    const bSubGap = 12;
-    const bSubW = (bCtaW - bSubGap) / 2;
-    const bLeftX = bCtaX;
-    const bRightX = bCtaX + bSubW + bSubGap;
-    const bQrSize = 86;
+    // Side-by-Side Dual QR Cards (Left: Web Notes Vault QR, Right: Telegram Community QR)
+    const bPadX = 16;
+    const bPadY = 16;
+    const bInnerW = ticketW - bPadX * 2;
+    const bSubY = ticketY + bPadY;
+    const bSubH = ticketH - bPadY * 2 - 2; // 152pt
+    const bSubGap = 14;
+    const bSubW = (bInnerW - bSubGap) / 2;
+    const bLeftX = ticketX + bPadX;
+    const bRightX = bLeftX + bSubW + bSubGap;
+    const bQrSize = 94;
 
     // Left Sub-Card: Web Notes Vault QR
     drawRoundedRect(backPage, {
@@ -1590,30 +1497,30 @@ export async function applyPdfBrandingCore({
       y: bSubY,
       width: bSubW,
       height: bSubH,
-      radius: 10,
+      radius: 11,
       color: cNavySub,
       borderColor: cCyan,
-      borderWidth: 0.9,
-      borderOpacity: 0.45,
+      borderWidth: 0.95,
+      borderOpacity: 0.5,
     });
-    const blQrX = bLeftX + 14;
+    const blQrX = bLeftX + 13;
     const blQrY = bSubY + (bSubH - bQrSize) / 2;
     drawRoundedRect(backPage, { x: blQrX, y: blQrY, width: bQrSize, height: bQrSize, radius: 7, color: cWhite });
     if (qrImage) {
       const iq = bQrSize - 10;
       backPage.drawImage(qrImage, { x: blQrX + 5, y: blQrY + 5, width: iq, height: iq });
     }
-    drawScannerBrackets(backPage, { x: blQrX, y: blQrY, size: bQrSize, arm: 12, thickness: 1.9, gap: 4.5, color: cCyanBright });
+    drawScannerBrackets(backPage, { x: blQrX, y: blQrY, size: bQrSize, arm: 13, thickness: 2, gap: 4.5, color: cCyanBright });
 
     const blInfoX = blQrX + bQrSize + 14;
-    drawRoundedRect(backPage, { x: blInfoX, y: bSubY + bSubH - 30, width: 96, height: 16, radius: 8, color: cCyan });
-    backPage.drawText("CLOUD VAULT QR", { x: blInfoX + 10, y: bSubY + bSubH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
-    backPage.drawText("Free Study", { x: blInfoX, y: bSubY + bSubH - 50, size: 11.5, font: fontBold, color: cWhite });
-    backPage.drawText("Material Hub", { x: blInfoX, y: bSubY + bSubH - 65, size: 10, font: fontBold, color: cCyanBright });
-    backPage.drawText("Scan or Tap for", { x: blInfoX, y: bSubY + bSubH - 83, size: 8, font: fontRegular, color: cIceText });
-    backPage.drawText("Latest Notes PDFs", { x: blInfoX, y: bSubY + bSubH - 95, size: 8, font: fontRegular, color: cIceText });
-    drawRoundedRect(backPage, { x: blInfoX, y: bSubY + 14, width: 96, height: 20, radius: 6, color: cPrimary });
-    backPage.drawText("OPEN PORTAL >>", { x: blInfoX + 11, y: bSubY + 21, size: 7.8, font: fontBold, color: cWhite });
+    drawRoundedRect(backPage, { x: blInfoX, y: bSubY + bSubH - 30, width: 96, height: 17, radius: 8.5, color: cCyan });
+    backPage.drawText("CLOUD VAULT QR", { x: blInfoX + 10, y: bSubY + bSubH - 24, size: 7.4, font: fontBold, color: cNavyHero });
+    backPage.drawText("Free Study", { x: blInfoX, y: bSubY + bSubH - 52, size: 11.8, font: fontBold, color: cWhite });
+    backPage.drawText("Material Hub", { x: blInfoX, y: bSubY + bSubH - 68, size: 10, font: fontBold, color: cCyanBright });
+    backPage.drawText("Scan or Tap for", { x: blInfoX, y: bSubY + bSubH - 87, size: 8.2, font: fontRegular, color: cIceText });
+    backPage.drawText("Latest Notes PDFs", { x: blInfoX, y: bSubY + bSubH - 99, size: 8.2, font: fontRegular, color: cIceText });
+    drawRoundedRect(backPage, { x: blInfoX, y: bSubY + 14, width: 100, height: 24, radius: 7, color: cPrimary });
+    backPage.drawText("OPEN PORTAL >>", { x: blInfoX + 11, y: bSubY + 23, size: 8.2, font: fontBold, color: cWhite });
     addLink(backPage, { x: bLeftX, y: bSubY, width: bSubW, height: bSubH }, siteUrl);
 
     // Right Sub-Card: Official Telegram Community QR (https://t.me/AKTUNOTESGROUP)
@@ -1622,30 +1529,30 @@ export async function applyPdfBrandingCore({
       y: bSubY,
       width: bSubW,
       height: bSubH,
-      radius: 10,
+      radius: 11,
       color: cNavySub,
       borderColor: cTelegram,
-      borderWidth: 0.9,
+      borderWidth: 0.95,
       borderOpacity: 0.55,
     });
-    const brQrX = bRightX + 14;
+    const brQrX = bRightX + 13;
     const brQrY = bSubY + (bSubH - bQrSize) / 2;
     drawRoundedRect(backPage, { x: brQrX, y: brQrY, width: bQrSize, height: bQrSize, radius: 7, color: cWhite });
     if (telegramQrImage) {
       const itq = bQrSize - 10;
       backPage.drawImage(telegramQrImage, { x: brQrX + 5, y: brQrY + 5, width: itq, height: itq });
     }
-    drawScannerBrackets(backPage, { x: brQrX, y: brQrY, size: bQrSize, arm: 12, thickness: 1.9, gap: 4.5, color: cTelegram });
+    drawScannerBrackets(backPage, { x: brQrX, y: brQrY, size: bQrSize, arm: 13, thickness: 2, gap: 4.5, color: cTelegram });
 
     const brInfoX = brQrX + bQrSize + 14;
-    drawRoundedRect(backPage, { x: brInfoX, y: bSubY + bSubH - 30, width: 102, height: 16, radius: 8, color: cTelegram });
-    backPage.drawText("JOIN COMMUNITY", { x: brInfoX + 12, y: bSubY + bSubH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
-    backPage.drawText("AKTU Notes", { x: brInfoX, y: bSubY + bSubH - 50, size: 11.5, font: fontBold, color: cWhite });
-    backPage.drawText(fitSingleLine(telegramHandle, fontBold, 9.2, 108), { x: brInfoX, y: bSubY + bSubH - 65, size: 9.2, font: fontBold, color: cCyanBright });
-    backPage.drawText("Connect With Us", { x: brInfoX, y: bSubY + bSubH - 83, size: 8, font: fontRegular, color: cIceText });
-    backPage.drawText("on Telegram Free!", { x: brInfoX, y: bSubY + bSubH - 95, size: 8, font: fontRegular, color: cIceText });
-    drawRoundedRect(backPage, { x: brInfoX, y: bSubY + 14, width: 96, height: 20, radius: 6, color: cTelegram });
-    backPage.drawText("JOIN GROUP >>", { x: brInfoX + 13, y: bSubY + 21, size: 7.8, font: fontBold, color: cNavyHero });
+    drawRoundedRect(backPage, { x: brInfoX, y: bSubY + bSubH - 30, width: 102, height: 17, radius: 8.5, color: cTelegram });
+    backPage.drawText("JOIN COMMUNITY", { x: brInfoX + 12, y: bSubY + bSubH - 24, size: 7.4, font: fontBold, color: cNavyHero });
+    backPage.drawText("Join Students", { x: brInfoX, y: bSubY + bSubH - 52, size: 11.8, font: fontBold, color: cWhite });
+    backPage.drawText("Telegram Group", { x: brInfoX, y: bSubY + bSubH - 68, size: 9.6, font: fontBold, color: cCyanBright });
+    backPage.drawText("Connect With Us", { x: brInfoX, y: bSubY + bSubH - 87, size: 8.2, font: fontRegular, color: cIceText });
+    backPage.drawText("on Telegram Free!", { x: brInfoX, y: bSubY + bSubH - 99, size: 8.2, font: fontRegular, color: cIceText });
+    drawRoundedRect(backPage, { x: brInfoX, y: bSubY + 14, width: 100, height: 24, radius: 7, color: cTelegram });
+    backPage.drawText("JOIN GROUP >>", { x: brInfoX + 14, y: bSubY + 23, size: 8.2, font: fontBold, color: cNavyHero });
     addLink(backPage, { x: bRightX, y: bSubY, width: bSubW, height: bSubH }, telegramUrl);
 
     // Also make Top-Left Back Cover Brand Lockup clickable to portal
@@ -1666,7 +1573,7 @@ export async function applyPdfBrandingCore({
       y: 36,
       color: cCyan,
     });
-    drawCenteredText(backPage, `SHARE THIS PDF WITH FRIENDS   |   TAP TO JOIN ${telegramHandle}`, {
+    drawCenteredText(backPage, "SHARE THIS PDF WITH FRIENDS   |   TAP TO JOIN OUR TELEGRAM COMMUNITY", {
       y: 14,
       font: fontBold,
       size: 9,
