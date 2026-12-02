@@ -323,7 +323,7 @@ async function isDuplicateNote(db, { docIdStr, msgId, originalName, title, fileS
               const sizeDiff = Math.abs(Number(item.fileSize || 0) - Number(fileSize || 0));
               const maxDiff = Math.max(3 * 1024 * 1024, Number(fileSize || 0) * 0.25);
               if (!fileSize || !item.fileSize || sizeDiff <= maxDiff || Number(item.fileSize) < 5000 || Number(fileSize) < 5000) {
-                candidateDoc = { id: itemId, data: () => item };
+                candidateDoc = { id: itemId, data: () => item, _fromCache: true };
                 break;
               }
             }
@@ -348,6 +348,20 @@ async function isDuplicateNote(db, { docIdStr, msgId, originalName, title, fileS
 
     // 🛡️ LIVENESS & TOPIC REPLACEMENT CHECK:
     if (candidateDoc) {
+      // If candidate came from L1 RAM cache, confirm it wasn't already deleted on another Render node
+      if (candidateDoc._fromCache && db) {
+        try {
+          const liveCheck = await db.collection("notes").doc(candidateDoc.id).get();
+          if (!liveCheck.exists) {
+            console.log(`[MTProto] 🧹 Ignoring stale L1 cached note ${candidateDoc.id} (already deleted in Firestore).`);
+            purgeNoteFromWebAndCdn(candidateDoc.id);
+            syncLock.releaseNoteLock(candidateDoc.data());
+            return null;
+          }
+          candidateDoc = liveCheck;
+        } catch (_) {}
+      }
+
       const d = candidateDoc.data();
 
       // A. Self-Message Guard: If botPoller just indexed this exact message milliseconds ago, do NOT send a duplicate receipt!
@@ -898,6 +912,8 @@ function setupChannelSyncListeners(c) {
                 archivedBy: "Telegram Two-Way Sync Deletion",
               });
               await db.collection("notes").doc(doc.id).delete();
+              syncLock.releaseNoteLock(noteData);
+              if (noteData.telegramDocumentId) processingDocIds.delete(String(noteData.telegramDocumentId));
               purgeNoteFromWebAndCdn(doc.id);
               directPurgedCount++;
             }
@@ -925,6 +941,8 @@ function setupChannelSyncListeners(c) {
                 archivedBy: "Telegram Two-Way Sync Deletion",
               });
               await db.collection("notes").doc(doc.id).delete();
+              syncLock.releaseNoteLock(noteData);
+              if (noteData.telegramDocumentId) processingDocIds.delete(String(noteData.telegramDocumentId));
               purgeNoteFromWebAndCdn(doc.id);
               directPurgedCount++;
             }
@@ -964,6 +982,8 @@ function setupChannelSyncListeners(c) {
               if (noteData.telegramMessageId && storageChatId && noteData.telegramMessageId !== delId) {
                 deleteTelegramMessages([noteData.telegramMessageId], storageChatId).catch(() => {});
               }
+              syncLock.releaseNoteLock(noteData);
+              if (noteData.telegramDocumentId) processingDocIds.delete(String(noteData.telegramDocumentId));
               purgeNoteFromWebAndCdn(doc.id);
               directPurgedCount++;
             }

@@ -77,6 +77,28 @@ class TelegramSyncLock {
     this.processedKeys.set(key, now);
   }
 
+  /**
+   * Releases in-memory file signature & document locks when a note is deleted from Telegram
+   * so re-uploading the same file minutes later is accepted cleanly instead of blocked for 30m.
+   */
+  releaseNoteLock(noteData = {}) {
+    if (!noteData || typeof noteData !== "object") return;
+    const names = [noteData.originalName, noteData.fileName, noteData.title].filter(Boolean);
+    const size = Number(noteData.fileSize || noteData.compressedSize || 0);
+    for (const n of names) {
+      const sig = this.getDocSignature(n, size);
+      if (sig) {
+        this.inFlight.delete(sig);
+        this.processedKeys.delete(sig);
+      }
+    }
+    if (noteData.telegramDocumentId) {
+      const docKey = `doc_${String(noteData.telegramDocumentId)}`;
+      this.inFlight.delete(docKey);
+      this.processedKeys.delete(docKey);
+    }
+  }
+
   canSendReceipt(chatId, messageId) {
     const normChat = normalizeChatId(chatId);
     const key = `rcpt_${normChat}_${messageId}`;

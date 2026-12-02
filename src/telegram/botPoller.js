@@ -65,6 +65,7 @@ async function purgeStaleNoteDoc(docSnapshot, reason = "Telegram Pre-Upload Stal
       archivedBy: reason,
     }).catch(() => {});
     await db.collection("notes").doc(docId).delete().catch(() => {});
+    syncLock.releaseNoteLock(d);
 
     try {
       const { purgeNoteFromWebAndCdn } = require("./mtproto");
@@ -247,7 +248,7 @@ async function checkDuplicateInDatabase({ fileUniqueId, fileName, title, fileSiz
               const sizeDiff = Math.abs(Number(item.fileSize || 0) - Number(fileSize || 0));
               const maxDiff = Math.max(3 * 1024 * 1024, Number(fileSize || 0) * 0.25);
               if (!fileSize || !item.fileSize || sizeDiff <= maxDiff || Number(item.fileSize) < 5000 || Number(fileSize) < 5000) {
-                matchedDoc = { id: itemId, data: () => item };
+                matchedDoc = { id: itemId, data: () => item, _fromCache: true };
                 break;
               }
             }
@@ -271,8 +272,25 @@ async function checkDuplicateInDatabase({ fileUniqueId, fileName, title, fileSiz
     }
 
     // 🛡️ LIVENESS & TOPIC REPLACEMENT CHECK:
-    // Verify if the matched note's Telegram message AND parent Forum Topic are ACTUALLY still alive!
+    // Verify if the matched note's Firestore record, Telegram message AND parent Forum Topic are ACTUALLY still alive!
     if (matchedDoc) {
+      // If candidate came from L1 RAM cache, confirm it wasn't already deleted on another Render node
+      if (matchedDoc._fromCache && db) {
+        try {
+          const liveCheck = await db.collection("notes").doc(matchedDoc.id).get();
+          if (!liveCheck.exists) {
+            console.log(`[BOT POLLER] 🧹 Ignoring stale L1 cached note ${matchedDoc.id} (already deleted in Firestore).`);
+            try {
+              const { purgeNoteFromWebAndCdn } = require("./mtproto");
+              if (typeof purgeNoteFromWebAndCdn === "function") purgeNoteFromWebAndCdn(matchedDoc.id);
+            } catch (_) {}
+            syncLock.releaseNoteLock(matchedDoc.data());
+            return null;
+          }
+          matchedDoc = liveCheck;
+        } catch (_) {}
+      }
+
       const d = matchedDoc.data();
 
       // A. Self-Message Guard: Never flag the exact message currently being ingested as a duplicate of itself
