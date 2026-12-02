@@ -70,8 +70,14 @@ const { startAntiSleepService, getAntiSleepTelemetry } = require("./services/ant
 const { requestTelemetryMiddleware } = require("./services/clusterTelemetryService");
 
 const app = express();
-const PORT = process.env.PORT || 5000;
-const HOST = process.env.HOST || "0.0.0.0";
+const isRenderEnv = String(process.env.RENDER || "").toLowerCase() === "true";
+const parsedEnvPort = Number(process.env.PORT);
+const PORT = Number.isInteger(parsedEnvPort) && parsedEnvPort > 0 && parsedEnvPort < 65536
+  ? parsedEnvPort
+  : (isRenderEnv ? 10000 : 5000);
+// 🛡️ Render Port-Scanner Shield: On Render (RENDER=true), ALWAYS bind 0.0.0.0 so a stray HOST env var
+// (like localhost / 127.0.0.1 / hostname) can NEVER cause "No open ports detected" deploy timeouts.
+const HOST = isRenderEnv ? "0.0.0.0" : (process.env.HOST || "0.0.0.0");
 
 // Trust reverse proxy (Cloudflare / Render - full chain resolution)
 app.set("trust proxy", true);
@@ -625,24 +631,34 @@ server.requestTimeout = 300000; // 300s (5 minutes) prevents cutting off slow mo
 if (server.maxRequestsPerSocket !== undefined) {
   server.maxRequestsPerSocket = 1000;
 }
-chatRoutes.initChatWebSocket(server);
+try {
+  chatRoutes.initChatWebSocket(server);
+} catch (wsInitErr) {
+  console.warn("[CHAT-WS] Non-fatal WebSocket attach warning:", wsInitErr.message);
+}
 
 const initialPort = Number(PORT);
 
-function startServer(portToTry, attempt = 1) {
+function startServer(portToTry, attempt = 1, hostToTry = HOST) {
   server.once("error", (err) => {
-    if ((err.code === "EADDRINUSE" || err.code === "EACCES") && attempt < 5) {
+    if ((err.code === "EADDRNOTAVAIL" || err.code === "ENOTFOUND" || err.code === "EINVAL") && hostToTry !== "0.0.0.0") {
+      console.warn(`[SERVER] Host "${hostToTry}" unavailable (${err.code}). Falling back immediately to 0.0.0.0:${portToTry}...`);
+      startServer(portToTry, attempt, "0.0.0.0");
+    } else if ((err.code === "EADDRINUSE" || err.code === "EACCES") && attempt < 5) {
       console.warn(`[SERVER] Port ${portToTry} unavailable (${err.code}). Auto-switching to ${portToTry + 1}...`);
-      startServer(portToTry + 1, attempt + 1);
+      startServer(portToTry + 1, attempt + 1, hostToTry);
     } else {
-      console.error(`[SERVER] Fatal listen error on port ${portToTry}:`, err.message);
+      console.error(`[SERVER] Fatal listen error on ${hostToTry}:${portToTry}:`, err.message);
     }
   });
 
   // 🛡️ High-Concurrency TCP Backlog (2,048 Queue Depth): Prevents ECONNREFUSED under massive traffic surges
-  server.listen(portToTry, HOST, 2048, async () => {
+  server.listen(portToTry, hostToTry, 2048, async () => {
+    const bound = server.address();
+    const boundHost = bound && typeof bound === "object" ? bound.address : hostToTry;
+    const boundPort = bound && typeof bound === "object" ? bound.port : portToTry;
     console.log(`=======================================================`);
-    console.log(`⚡ ${getVaultName().toUpperCase()} RUNNING ON PORT ${portToTry}`);
+    console.log(`⚡ ${getVaultName().toUpperCase()} RUNNING ON ${boundHost}:${boundPort}`);
     console.log(`🌐 Domain: ${getSiteUrl()}`);
     console.log(`🧬 SHA-256 Deduplication: ENABLED`);
     console.log(`🗜️ PDF Compressor (pdf-lib): ENABLED`);
