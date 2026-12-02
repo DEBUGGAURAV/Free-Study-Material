@@ -472,21 +472,58 @@ function drawOrbitalPrismGraphic(page, { cx, cy, cCyan, cPrimary, cViolet, cWhit
 }
 
 /**
- * Stamps Front Cover, Per-Page Corner Micro-Branding, and Back Cover onto a PDF Uint8Array.
+ * Adds a true clickable native PDF URI hyperlink annotation (ISO 32000 /Subtype /Link /S /URI)
+ * so tapping buttons, banners, or QR cards opens the destination URL in all PDF viewers.
+ */
+function addPdfLinkAnnotation(pdfDoc, page, { x, y, width, height, url, PDFName, PDFString }) {
+  const cleanUrl = String(url || "").trim();
+  if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || width <= 0 || height <= 0) return;
+  try {
+    const linkAnnot = pdfDoc.context.obj({
+      Type: "Annot",
+      Subtype: "Link",
+      Rect: [x, y, x + width, y + height],
+      Border: [0, 0, 0],
+      A: {
+        Type: "Action",
+        S: "URI",
+        URI: PDFString.of(cleanUrl),
+      },
+    });
+    const linkRef = pdfDoc.context.register(linkAnnot);
+    const annotsKey = PDFName.of("Annots");
+    const existingAnnots = page.node.lookup(annotsKey);
+    if (existingAnnots && typeof existingAnnots.push === "function") {
+      existingAnnots.push(linkRef);
+    } else {
+      page.node.set(annotsKey, pdfDoc.context.obj([linkRef]));
+    }
+  } catch (_) {}
+}
+
+/**
+ * Stamps Front Cover, Per-Page Flush Corner Micro-QR, and Back Cover Dual-QR onto a PDF Uint8Array.
  *
  * @param {Object} params
  * @param {Uint8Array} params.pdfBytes - Original valid PDF binary
- * @param {Uint8Array|null} params.qrPngBytes - Pre-rendered QR PNG bytes (shared across all pages!)
- * @param {Object} params.meta - { title, subject, branch, course, year, siteName, siteDomain, noteUrl, siteUrl }
+ * @param {Uint8Array|null} params.qrPngBytes - Pre-rendered Note/Vault QR PNG bytes (shared across all pages!)
+ * @param {Uint8Array|null} params.telegramQrPngBytes - Pre-rendered Telegram Community QR PNG bytes (Front & Back covers!)
+ * @param {Object} params.meta - { title, subject, branch, course, year, siteName, siteDomain, noteUrl, siteUrl, telegramUrl }
  * @returns {Promise<{ bytes: Uint8Array, branded: boolean, originalPages: number, cornerStamped: boolean }>}
  */
-export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta = {} }) {
+export async function applyPdfBrandingCore({
+  pdfBytes,
+  qrPngBytes = null,
+  telegramQrPngBytes = null,
+  meta = {},
+}) {
   if (!pdfBytes || pdfBytes.byteLength < 200) {
     return { bytes: pdfBytes, branded: false, originalPages: 0, cornerStamped: false };
   }
 
   try {
-    const { PDFDocument, StandardFonts, rgb, LineCapStyle } = await import("pdf-lib");
+    const { PDFDocument, StandardFonts, rgb, LineCapStyle, PDFName, PDFString } = await import("pdf-lib");
 
     const pdfDoc = await PDFDocument.load(pdfBytes, {
       ignoreEncryption: true,
@@ -502,13 +539,23 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
     const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
 
-    // Embed the QR PNG ONCE as a single shared PDF XObject (~15-25 KB total even across 100+ pages!)
+    // Embed the Note/Vault QR PNG ONCE as a single shared PDF XObject (~15-25 KB total even across 100+ pages!)
     let qrImage = null;
     if (qrPngBytes && qrPngBytes.byteLength > 50) {
       try {
         qrImage = await pdfDoc.embedPng(qrPngBytes);
       } catch (_) {
         qrImage = null;
+      }
+    }
+
+    // Embed the Telegram Community QR PNG ONCE (shared across Front & Back Cover)
+    let telegramQrImage = null;
+    if (telegramQrPngBytes && telegramQrPngBytes.byteLength > 50) {
+      try {
+        telegramQrImage = await pdfDoc.embedPng(telegramQrPngBytes);
+      } catch (_) {
+        telegramQrImage = null;
       }
     }
 
@@ -520,15 +567,23 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     const branch = toPdfSafeText(meta.branch, "");
     const course = toPdfSafeText(meta.course, "");
     const year = toPdfSafeText(meta.year, "");
-    const noteUrl = toPdfSafeText(meta.noteUrl || `https://${siteDomain}`, `https://${siteDomain}`);
+    const siteUrl = toPdfSafeText(meta.siteUrl || `https://${siteDomain}`, `https://${siteDomain}`);
+    const noteUrl = toPdfSafeText(meta.noteUrl || siteUrl, siteUrl);
+    const telegramUrl = toPdfSafeText(meta.telegramUrl || "https://t.me/AKTUNOTESGROUP", "https://t.me/AKTUNOTESGROUP");
+    const telegramHandle = telegramUrl.replace(/^https?:\/\/(?:t\.me|telegram\.me)\//i, "@") || "@AKTUNOTESGROUP";
+
+    const addLink = (page, rect, url) =>
+      addPdfLinkAnnotation(pdfDoc, page, { ...rect, url, PDFName, PDFString });
 
     // Futuristic High-Contrast Print-Friendly Palette
     const cNavyHero = rgb(0.03, 0.055, 0.125); // #070e20 Midnight Obsidian Hero
     const cNavyCard = rgb(0.045, 0.075, 0.155); // #0b1327 Midnight Dock/Ticket
+    const cNavySub = rgb(0.075, 0.115, 0.22); // #131d38 Inner Sub-Card
     const cPrimary = rgb(0.31, 0.275, 0.9); // #4f46e5 Electric Indigo
     const cIndigoDark = rgb(0.24, 0.21, 0.74); // #3d36bd Deep Indigo Ribbon
     const cCyan = rgb(0.025, 0.715, 0.83); // #06b6d4 Electric Cyan
     const cCyanBright = rgb(0.22, 0.74, 0.97); // #38bdf8 Sky Cyan
+    const cTelegram = rgb(0.165, 0.67, 0.933); // #2aabee Official Telegram Blue
     const cViolet = rgb(0.486, 0.227, 0.929); // #7c3aed Royal Violet
     const cInk = rgb(0.06, 0.09, 0.165); // #0f172a Deep Slate Ink
     const cSlate = rgb(0.28, 0.34, 0.43); // #475569 Body Slate
@@ -553,7 +608,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     let cornerStamped = false;
 
     // =========================================================================
-    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Unified Top-Right Larger QR + Domain Link Directly Underneath)
+    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Flush Edge-Pinned Compact Top-Right QR — Never Overlaps Page Text!)
     // =========================================================================
     if (!isHeavyPdf) {
       for (let i = 0; i < originalPageCount; i++) {
@@ -561,23 +616,21 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
         const { width, height } = page.getSize();
         if (!width || !height || width < 140 || height < 140) continue;
 
-        // Unified Top-Right (Upper Corner) solid-white badge: slightly larger QR + ONLY website link right underneath
-        // Clean bottom margin (no extra bottom strip) and 100% high-contrast on both dark slides & white scans!
+        // Flush top-right edge micro-QR card (ekdam kinare: margin 2.5pt, compact scannable QR + tiny clickable link)
         if (qrImage) {
-          const qrSize = Math.min(44, Math.max(28, Math.round(Math.min(width, height) * 0.074)));
-          const margin = 9;
-          const pad = 3.5;
+          const qrSize = Math.min(31, Math.max(22, Math.round(Math.min(width, height) * 0.052)));
+          const margin = 2.5;
+          const pad = 2;
 
-          // Dynamically size the domain link so it matches the QR badge cleanly ("according to QR")
-          let linkSize = 4.6;
-          const maxLinkW = qrSize + 18;
-          while (linkSize > 3.2 && fontBold.widthOfTextAtSize(siteDomain, linkSize) > maxLinkW) {
+          let linkSize = 3.8;
+          const maxLinkW = qrSize + 8;
+          while (linkSize > 2.8 && fontBold.widthOfTextAtSize(siteDomain, linkSize) > maxLinkW) {
             linkSize = Number((linkSize - 0.15).toFixed(2));
           }
           const linkW = fontBold.widthOfTextAtSize(siteDomain, linkSize);
-          const linkRowH = Math.max(9.5, linkSize + 5);
+          const linkRowH = Math.max(7.2, linkSize + 3.4);
 
-          const cardW = Math.max(qrSize + pad * 2, linkW + pad * 2 + 2);
+          const cardW = Math.max(qrSize + pad * 2, linkW + pad * 2 + 1);
           const cardH = pad + qrSize + linkRowH;
           const cardX = width - cardW - margin;
           const cardY = height - cardH - margin;
@@ -589,12 +642,11 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
             height: cardH,
             color: cWhite,
             borderColor: cBorder,
-            borderWidth: 0.7,
+            borderWidth: 0.55,
             opacity: 1,
-            borderOpacity: 0.95,
+            borderOpacity: 0.92,
           });
 
-          // QR centered at top of the badge
           const qrX = cardX + (cardW - qrSize) / 2;
           const qrY = cardY + linkRowH;
           page.drawImage(qrImage, {
@@ -604,15 +656,17 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
             height: qrSize,
           });
 
-          // ONLY the website link centered directly beneath the QR
           page.drawText(siteDomain, {
             x: cardX + (cardW - linkW) / 2,
-            y: cardY + (linkRowH - linkSize) / 2 + 0.6,
+            y: cardY + (linkRowH - linkSize) / 2 + 0.4,
             size: linkSize,
             font: fontBold,
             color: cInk,
-            opacity: 0.92,
+            opacity: 0.9,
           });
+
+          // Make the corner QR card itself clickable directly to this live note
+          addLink(page, { x: cardX, y: cardY, width: cardW, height: cardH }, noteUrl);
         }
       }
       cornerStamped = true;
@@ -715,6 +769,8 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       font: fontBold,
       color: cCyanBright,
     });
+    // Make Hero Brand Header clickable directly to portal
+    addLink(coverPage, { x: 38, y: heroY + 24, width: 280, height: 145 }, siteUrl);
 
     // Sharp Dual-Tone Indigo + Cyan bottom divider bar beneath Hero
     coverPage.drawRectangle({ x: 0, y: heroY - 5, width: A4_W * 0.62, height: 5, color: cPrimary });
@@ -810,9 +866,9 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
     // --- PERFORATED NOTCHED "NOTE DETAILS PASS" TICKET CARD ---
     const passX = 42;
     const passW = A4_W - 84; // 511.28pt
-    const passH = 122;
-    const passY = Math.min(362, divY - passH - 26);
-    const notchFromTop = 43;
+    const passH = 112;
+    const passY = Math.min(378, divY - passH - 18);
+    const notchFromTop = 39;
     const perfLineY = passY + passH - notchFromTop;
 
     drawNotchedPassCard(coverPage, {
@@ -908,11 +964,11 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       }
     }
 
-    // --- MIDNIGHT-NAVY "DIGITAL ACCESS DOCK" QR CARD ---
+    // --- MIDNIGHT-NAVY INTERACTIVE DUAL-QR ACCESS DOCK (BIG CLICKABLE NOTE CTA + LIVE NOTE QR + TELEGRAM COMMUNITY QR — ZERO RAW URL!) ---
     const dockX = 42;
-    const dockW = A4_W - 84;
-    const dockH = 178;
-    const dockY = Math.max(108, passY - dockH - 26);
+    const dockW = A4_W - 84; // 511.28pt
+    const dockH = 226;
+    const dockY = Math.max(74, Math.min(passY - dockH - 18, 126));
 
     // Main rounded midnight-navy container
     drawRoundedRect(coverPage, {
@@ -924,155 +980,154 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       color: cNavyCard,
     });
 
-    // Subtle glowing cyan left accent bar inside dock
+    // Subtle top two-tone glow accent strip along the dock top border
+    coverPage.drawRectangle({ x: dockX + 14, y: dockY + dockH - 3, width: (dockW - 28) * 0.52, height: 3, color: cCyan });
+    coverPage.drawRectangle({ x: dockX + 14 + (dockW - 28) * 0.52, y: dockY + dockH - 3, width: (dockW - 28) * 0.48, height: 3, color: cTelegram });
+
+    // 1. TOP ROW — BIG, BOLD CLICKABLE NOTE ACTION BUTTON (Opens this exact note directly in browser!)
+    const bigBtnX = dockX + 18;
+    const bigBtnW = dockW - 36; // 475.28pt
+    const bigBtnH = 42;
+    const bigBtnY = dockY + dockH - bigBtnH - 16;
+
     drawRoundedRect(coverPage, {
-      x: dockX,
-      y: dockY + 12,
-      width: 6,
-      height: dockH - 24,
-      radius: 3,
+      x: bigBtnX,
+      y: bigBtnY,
+      width: bigBtnW,
+      height: bigBtnH,
+      radius: 11,
       color: cCyan,
     });
-
-    // Subtle dark-glass orbital accent rings tucked cleanly inside dock bounds
-    coverPage.drawCircle({
-      x: dockX + dockW - 88,
-      y: dockY + dockH - 64,
-      size: 46,
-      borderColor: cPrimary,
-      borderWidth: 0.85,
-      borderOpacity: 0.28,
-    });
-    coverPage.drawCircle({
-      x: dockX + dockW - 88,
-      y: dockY + dockH - 64,
-      size: 28,
-      borderColor: cCyan,
-      borderWidth: 0.75,
-      borderOpacity: 0.24,
-    });
-
-    // Left QR Module with Pure White Rounded Backing + 4 Glowing Cyan Scanner Viewfinder Brackets
-    const qrBoxSize = 110;
-    const qrBoxX = dockX + 34;
-    const qrBoxY = dockY + (dockH - qrBoxSize) / 2;
-
+    // Sleek dark-navy arrow badge on the right side of the big CTA button
+    const arrowPillW = 92;
     drawRoundedRect(coverPage, {
-      x: qrBoxX,
-      y: qrBoxY,
-      width: qrBoxSize,
-      height: qrBoxSize,
-      radius: 8,
-      color: cWhite,
+      x: bigBtnX + bigBtnW - arrowPillW - 7,
+      y: bigBtnY + 7,
+      width: arrowPillW,
+      height: bigBtnH - 14,
+      radius: 7,
+      color: cNavyHero,
     });
-    if (qrImage) {
-      const innerQr = 98;
-      coverPage.drawImage(qrImage, {
-        x: qrBoxX + (qrBoxSize - innerQr) / 2,
-        y: qrBoxY + (qrBoxSize - innerQr) / 2,
-        width: innerQr,
-        height: innerQr,
-      });
-    }
-    drawScannerBrackets(coverPage, {
-      x: qrBoxX,
-      y: qrBoxY,
-      size: qrBoxSize,
-      arm: 16,
-      thickness: 2.3,
-      gap: 6.5,
+    const openNowTxt = "TAP TO OPEN >>";
+    const openNowW = fontBold.widthOfTextAtSize(openNowTxt, 8.6);
+    coverPage.drawText(openNowTxt, {
+      x: bigBtnX + bigBtnW - arrowPillW - 7 + (arrowPillW - openNowW) / 2,
+      y: bigBtnY + 17.5,
+      size: 8.6,
+      font: fontBold,
       color: cCyanBright,
     });
 
-    // Center/Right Info Stack inside Digital Access Dock
-    const infoX = qrBoxX + qrBoxSize + 30;
-    coverPage.drawText("Digital Access Dock", {
-      x: infoX,
-      y: dockY + dockH - 36,
-      size: 13.5,
-      font: fontBold,
-      color: cWhite,
-    });
-
-    const scanPillText = "SCAN & OPEN LIVE NOTE";
-    const scanPillW = fontBold.widthOfTextAtSize(scanPillText, 8.5) + 22;
-    const scanPillY = dockY + dockH - 68;
-    drawRoundedRect(coverPage, {
-      x: infoX,
-      y: scanPillY,
-      width: scanPillW,
-      height: 21,
-      radius: 10.5,
-      color: cCyan,
-    });
-    coverPage.drawText(scanPillText, {
-      x: infoX + 11,
-      y: scanPillY + 7.2,
-      size: 8.5,
+    coverPage.drawText("OPEN THIS LIVE NOTE ONLINE & AI STUDY POD", {
+      x: bigBtnX + 16,
+      y: bigBtnY + 23.5,
+      size: 11.8,
       font: fontBold,
       color: cNavyHero,
     });
-
-    coverPage.drawText(fitSingleLine(siteDomain, fontBold, 15.5, 275), {
-      x: infoX,
-      y: scanPillY - 28,
-      size: 15.5,
-      font: fontBold,
-      color: cWhite,
-    });
-
-    coverPage.drawText("AI Doubt Solver  |  Solved PYQs  |  Zero Ads", {
-      x: infoX,
-      y: scanPillY - 49,
-      size: 9.5,
+    coverPage.drawText("Instant HD Cloud Reader  |  AI Doubt Solver  |  Zero Ads", {
+      x: bigBtnX + 16,
+      y: bigBtnY + 9.5,
+      size: 8.5,
       font: fontRegular,
-      color: cIceText,
+      color: cNavyCard,
+    });
+    addLink(coverPage, { x: bigBtnX, y: bigBtnY, width: bigBtnW, height: bigBtnH }, noteUrl);
+
+    // 2. BOTTOM ROW — SIDE-BY-SIDE DUAL-QR CARDS (LEFT: LIVE NOTE VAULT QR, RIGHT: TELEGRAM COMMUNITY QR)
+    const subCardY = dockY + 14;
+    const subCardH = bigBtnY - subCardY - 12; // ~142pt
+    const subGap = 12;
+    const subCardW = (bigBtnW - subGap) / 2; // ~231.6pt each
+    const leftCardX = bigBtnX;
+    const rightCardX = bigBtnX + subCardW + subGap;
+    const dualQrBox = 86;
+
+    // --- LEFT CARD: LIVE NOTE / CLOUD VAULT QR ---
+    drawRoundedRect(coverPage, {
+      x: leftCardX,
+      y: subCardY,
+      width: subCardW,
+      height: subCardH,
+      radius: 10,
+      color: cNavySub,
+      borderColor: cCyan,
+      borderWidth: 0.9,
+      borderOpacity: 0.45,
     });
 
-    coverPage.drawText(fitSingleLine(noteUrl, fontRegular, 7.8, 270), {
-      x: infoX,
-      y: scanPillY - 68,
-      size: 7.8,
-      font: fontRegular,
-      color: cMuted,
-    });
-
-    // Minimal Futuristic Vertical Barcode Accent on Far-Right edge of Dock
-    const barcodeX = dockX + dockW - 34;
-    const barcodeW = 16;
-    const barPattern = [2.2, 1, 3, 1.2, 1, 2.6, 0.9, 1.8, 2.8, 1, 1.4, 2.4, 0.9, 2.8, 1.2, 1.6, 2.2, 1, 2.6, 1.2, 1.8, 2.4, 1, 2];
-    let by = dockY + 26;
-    for (let b = 0; b < barPattern.length && by < dockY + dockH - 26; b++) {
-      const hBar = barPattern[b];
-      coverPage.drawRectangle({
-        x: barcodeX,
-        y: by,
-        width: barcodeW,
-        height: hBar,
-        color: cWhite,
-        opacity: 0.78,
-      });
-      by += hBar + (b % 3 === 0 ? 3.2 : 2.1);
+    const lQrX = leftCardX + 14;
+    const lQrY = subCardY + (subCardH - dualQrBox) / 2;
+    drawRoundedRect(coverPage, { x: lQrX, y: lQrY, width: dualQrBox, height: dualQrBox, radius: 7, color: cWhite });
+    if (qrImage) {
+      const innerQ = dualQrBox - 10;
+      coverPage.drawImage(qrImage, { x: lQrX + 5, y: lQrY + 5, width: innerQ, height: innerQ });
     }
+    drawScannerBrackets(coverPage, { x: lQrX, y: lQrY, size: dualQrBox, arm: 12, thickness: 1.9, gap: 4.5, color: cCyanBright });
 
-    // Subtle Helpful Note Above Footer
-    drawCenteredText(coverPage, "Scan QR anytime for latest updated notes, PYQs & Free AI Study Tools", {
-      y: 62,
+    const lInfoX = lQrX + dualQrBox + 14;
+    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + subCardH - 30, width: 92, height: 16, radius: 8, color: cCyan });
+    coverPage.drawText("LIVE NOTE PASS", { x: lInfoX + 11, y: subCardY + subCardH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
+    coverPage.drawText("Scan & Revise", { x: lInfoX, y: subCardY + subCardH - 50, size: 11.5, font: fontBold, color: cWhite });
+    coverPage.drawText("Smart Cloud Vault", { x: lInfoX, y: subCardY + subCardH - 65, size: 9.2, font: fontBold, color: cCyanBright });
+    coverPage.drawText("PYQs, Flashcards", { x: lInfoX, y: subCardY + subCardH - 83, size: 8, font: fontRegular, color: cIceText });
+    coverPage.drawText("& AI Revision Pod", { x: lInfoX, y: subCardY + subCardH - 95, size: 8, font: fontRegular, color: cIceText });
+    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + 14, width: 96, height: 20, radius: 6, color: cPrimary });
+    coverPage.drawText("OPEN VAULT >>", { x: lInfoX + 14, y: subCardY + 21, size: 8, font: fontBold, color: cWhite });
+    addLink(coverPage, { x: leftCardX, y: subCardY, width: subCardW, height: subCardH }, noteUrl);
+
+    // --- RIGHT CARD: TELEGRAM COMMUNITY QR (https://t.me/AKTUNOTESGROUP) ---
+    drawRoundedRect(coverPage, {
+      x: rightCardX,
+      y: subCardY,
+      width: subCardW,
+      height: subCardH,
+      radius: 10,
+      color: cNavySub,
+      borderColor: cTelegram,
+      borderWidth: 0.9,
+      borderOpacity: 0.55,
+    });
+
+    const rQrX = rightCardX + 14;
+    const rQrY = subCardY + (subCardH - dualQrBox) / 2;
+    drawRoundedRect(coverPage, { x: rQrX, y: rQrY, width: dualQrBox, height: dualQrBox, radius: 7, color: cWhite });
+    if (telegramQrImage) {
+      const innerTgQ = dualQrBox - 10;
+      coverPage.drawImage(telegramQrImage, { x: rQrX + 5, y: rQrY + 5, width: innerTgQ, height: innerTgQ });
+    }
+    drawScannerBrackets(coverPage, { x: rQrX, y: rQrY, size: dualQrBox, arm: 12, thickness: 1.9, gap: 4.5, color: cTelegram });
+
+    const rInfoX = rQrX + dualQrBox + 14;
+    drawRoundedRect(coverPage, { x: rInfoX, y: subCardY + subCardH - 30, width: 102, height: 16, radius: 8, color: cTelegram });
+    coverPage.drawText("TELEGRAM GROUP", { x: rInfoX + 11, y: subCardY + subCardH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
+    coverPage.drawText("Join Students", { x: rInfoX, y: subCardY + subCardH - 50, size: 11.5, font: fontBold, color: cWhite });
+    coverPage.drawText(fitSingleLine(telegramHandle, fontBold, 9.2, 108), { x: rInfoX, y: subCardY + subCardH - 65, size: 9.2, font: fontBold, color: cCyanBright });
+    coverPage.drawText("Daily Free Notes,", { x: rInfoX, y: subCardY + subCardH - 83, size: 8, font: fontRegular, color: cIceText });
+    coverPage.drawText("PYQs & Updates", { x: rInfoX, y: subCardY + subCardH - 95, size: 8, font: fontRegular, color: cIceText });
+    drawRoundedRect(coverPage, { x: rInfoX, y: subCardY + 14, width: 96, height: 20, radius: 6, color: cTelegram });
+    coverPage.drawText("JOIN NOW >>", { x: rInfoX + 17, y: subCardY + 21, size: 8, font: fontBold, color: cNavyHero });
+    addLink(coverPage, { x: rightCardX, y: subCardY, width: subCardW, height: subCardH }, telegramUrl);
+
+    // Subtle Helpful Creative Tagline Above Footer (Zero raw URL!)
+    drawCenteredText(coverPage, "Tap any button or scan QR above to launch Interactive Notes & Join our Study Community", {
+      y: 50,
       font: fontRegular,
-      size: 9.5,
+      size: 9,
       color: cSlate,
     });
 
-    // Bottom Full-Bleed Midnight-Navy Footer Strip
+    // Bottom Full-Bleed Midnight-Navy Clickable Footer Strip (Creative Branded Text — Zero Raw URL!)
     coverPage.drawRectangle({ x: 0, y: 0, width: A4_W, height: 34, color: cNavyHero });
     coverPage.drawRectangle({ x: 0, y: 34, width: A4_W * 0.4, height: 2, color: cCyan });
     coverPage.drawRectangle({ x: A4_W * 0.4, y: 34, width: A4_W * 0.6, height: 2, color: cPrimary });
-    drawCenteredText(coverPage, `100% FREE ACADEMIC CLOUD   |   ZERO ADS   |   ${siteDomain.toUpperCase()}`, {
+    drawCenteredText(coverPage, "FREE STUDY MATERIAL CLOUD   |   100% FREE & ZERO ADS   |   TAP TO EXPLORE VAULT", {
       y: 13.5,
       font: fontBold,
-      size: 8.8,
+      size: 8.6,
       color: cWhite,
     });
+    addLink(coverPage, { x: 0, y: 0, width: A4_W, height: 36 }, siteUrl);
 
     // =========================================================================
     // 3. BACK COVER CTA PAGE (Appended at End - Clean White Sheet + Asymmetric Bento + Scan Pass)
@@ -1453,171 +1508,171 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       color: cSlate,
     });
 
-    // --- PERFORATED MIDNIGHT-NAVY "SCAN PASS" BOARDING-TICKET QR CARD ---
+    // --- MIDNIGHT-NAVY DUAL-QR "CLOUD & COMMUNITY ACCESS PASS" (CLICKABLE CTA + DUAL QR — ZERO RAW URL!) ---
     const ticketX = 42;
-    const ticketW = A4_W - 84;
-    const ticketH = 196;
-    const ticketY = Math.max(92, c2Y - ticketH - 24);
-    const splitOffsetX = 186;
-    const splitLineX = ticketX + splitOffsetX;
+    const ticketW = A4_W - 84; // 511.28pt
+    const ticketH = 224;
+    const ticketY = Math.max(76, Math.min(c2Y - ticketH - 18, 128));
 
-    drawSplitScanTicket(backPage, {
+    drawRoundedRect(backPage, {
       x: ticketX,
       y: ticketY,
       width: ticketW,
       height: ticketH,
       radius: 14,
-      sideNotchR: 11,
-      splitNotchR: 8.5,
-      splitX: splitOffsetX,
       color: cNavyCard,
     });
 
-    // Subtle vertical dashed perforation line at splitLineX
-    backPage.drawLine({
-      start: { x: splitLineX, y: ticketY + 15 },
-      end: { x: splitLineX, y: ticketY + ticketH - 15 },
-      thickness: 1,
-      color: cCyanBright,
-      opacity: 0.4,
-      dashArray: [5, 4],
-    });
+    // Crisp dual-accent top highlight bar
+    backPage.drawRectangle({ x: ticketX + 14, y: ticketY + ticketH - 3, width: (ticketW - 28) * 0.52, height: 3, color: cCyan });
+    backPage.drawRectangle({ x: ticketX + 14 + (ticketW - 28) * 0.52, y: ticketY + ticketH - 3, width: (ticketW - 28) * 0.48, height: 3, color: cTelegram });
 
-    // Subtle dark-glass orbital accent rings tucked cleanly inside ticket bounds
-    backPage.drawCircle({
-      x: ticketX + ticketW - 76,
-      y: ticketY + ticketH - 68,
-      size: 48,
-      borderColor: cPrimary,
-      borderWidth: 0.85,
-      borderOpacity: 0.28,
-    });
-    backPage.drawCircle({
-      x: ticketX + ticketW - 76,
-      y: ticketY + ticketH - 68,
-      size: 28,
-      borderColor: cCyan,
-      borderWidth: 0.75,
-      borderOpacity: 0.22,
-    });
+    // Top Row — BIG Clickable Portal Launch Bar (Creative CTA — Zero Raw URL!)
+    const bCtaX = ticketX + 18;
+    const bCtaW = ticketW - 36;
+    const bCtaH = 38;
+    const bCtaY = ticketY + ticketH - bCtaH - 16;
 
-    // Left Stub: "SCAN PASS" + Crisp Pure-White QR + Glowing Cyan Camera Brackets
-    const stubCenterX = ticketX + splitOffsetX / 2 + 4;
-    const stubTitle = "SCAN PASS";
-    const stW = fontBold.widthOfTextAtSize(stubTitle, 8.8);
-    backPage.drawText(stubTitle, {
-      x: stubCenterX - stW / 2,
-      y: ticketY + ticketH - 27,
-      size: 8.8,
-      font: fontBold,
-      color: cCyanBright,
-    });
-
-    const bQrBoxSize = 112;
-    const bQrBoxX = stubCenterX - bQrBoxSize / 2;
-    const bQrBoxY = ticketY + 34;
     drawRoundedRect(backPage, {
-      x: bQrBoxX,
-      y: bQrBoxY,
-      width: bQrBoxSize,
-      height: bQrBoxSize,
-      radius: 8,
-      color: cWhite,
+      x: bCtaX,
+      y: bCtaY,
+      width: bCtaW,
+      height: bCtaH,
+      radius: 10,
+      color: cPrimary,
     });
-    if (qrImage) {
-      const innerBackQr = 100;
-      backPage.drawImage(qrImage, {
-        x: bQrBoxX + (bQrBoxSize - innerBackQr) / 2,
-        y: bQrBoxY + (bQrBoxSize - innerBackQr) / 2,
-        width: innerBackQr,
-        height: innerBackQr,
-      });
-    }
-    drawScannerBrackets(backPage, {
-      x: bQrBoxX,
-      y: bQrBoxY,
-      size: bQrBoxSize,
-      arm: 16,
-      thickness: 2.3,
-      gap: 6.5,
-      color: cCyanBright,
-    });
-
-    // Right CTA Zone inside Scan Pass Ticket
-    const ctaX = splitLineX + 26;
-    backPage.drawText("Unlock Full Notes Library", {
-      x: ctaX,
-      y: ticketY + ticketH - 42,
-      size: 14,
-      font: fontBold,
-      color: cWhite,
-    });
-
-    const camPillTxt = "SCAN WITH PHONE CAMERA";
-    const camPillW = fontBold.widthOfTextAtSize(camPillTxt, 8.5) + 22;
-    const camPillY = ticketY + ticketH - 76;
+    const bLaunchW = 104;
     drawRoundedRect(backPage, {
-      x: ctaX,
-      y: camPillY,
-      width: camPillW,
-      height: 22,
-      radius: 11,
+      x: bCtaX + bCtaW - bLaunchW - 7,
+      y: bCtaY + 6,
+      width: bLaunchW,
+      height: bCtaH - 12,
+      radius: 7,
       color: cCyan,
     });
-    backPage.drawText(camPillTxt, {
-      x: ctaX + 11,
-      y: camPillY + 7.5,
-      size: 8.5,
+    const launchTxt = "LAUNCH VAULT >>";
+    const launchW = fontBold.widthOfTextAtSize(launchTxt, 8.2);
+    backPage.drawText(launchTxt, {
+      x: bCtaX + bCtaW - bLaunchW - 7 + (bLaunchW - launchW) / 2,
+      y: bCtaY + 15.5,
+      size: 8.2,
       font: fontBold,
       color: cNavyHero,
     });
-
-    backPage.drawText(fitSingleLine(siteDomain, fontBold, 16.5, 274), {
-      x: ctaX,
-      y: camPillY - 32,
-      size: 16.5,
+    backPage.drawText("UNLOCK COMPLETE FREE NOTES & PYQ LIBRARY", {
+      x: bCtaX + 16,
+      y: bCtaY + 21,
+      size: 11.2,
       font: fontBold,
       color: cWhite,
     });
-
-    backPage.drawText("Instant access to updated semester notes & PYQs", {
-      x: ctaX,
-      y: camPillY - 54,
-      size: 9.5,
+    backPage.drawText("All Engineering Branches  |  Handwritten Notes  |  Free AI Tutor", {
+      x: bCtaX + 16,
+      y: bCtaY + 8.5,
+      size: 8.2,
       font: fontRegular,
       color: cIceText,
     });
+    addLink(backPage, { x: bCtaX, y: bCtaY, width: bCtaW, height: bCtaH }, siteUrl);
 
-    backPage.drawText(`https://${siteDomain}`, {
-      x: ctaX,
-      y: camPillY - 74,
-      size: 8.5,
-      font: fontRegular,
-      color: cMuted,
+    // Bottom Row — Side-by-Side Dual QR Cards (Left: Web Notes Vault QR, Right: Telegram Community QR)
+    const bSubY = ticketY + 14;
+    const bSubH = bCtaY - bSubY - 12; // ~144pt
+    const bSubGap = 12;
+    const bSubW = (bCtaW - bSubGap) / 2;
+    const bLeftX = bCtaX;
+    const bRightX = bCtaX + bSubW + bSubGap;
+    const bQrSize = 86;
+
+    // Left Sub-Card: Web Notes Vault QR
+    drawRoundedRect(backPage, {
+      x: bLeftX,
+      y: bSubY,
+      width: bSubW,
+      height: bSubH,
+      radius: 10,
+      color: cNavySub,
+      borderColor: cCyan,
+      borderWidth: 0.9,
+      borderOpacity: 0.45,
     });
+    const blQrX = bLeftX + 14;
+    const blQrY = bSubY + (bSubH - bQrSize) / 2;
+    drawRoundedRect(backPage, { x: blQrX, y: blQrY, width: bQrSize, height: bQrSize, radius: 7, color: cWhite });
+    if (qrImage) {
+      const iq = bQrSize - 10;
+      backPage.drawImage(qrImage, { x: blQrX + 5, y: blQrY + 5, width: iq, height: iq });
+    }
+    drawScannerBrackets(backPage, { x: blQrX, y: blQrY, size: bQrSize, arm: 12, thickness: 1.9, gap: 4.5, color: cCyanBright });
+
+    const blInfoX = blQrX + bQrSize + 14;
+    drawRoundedRect(backPage, { x: blInfoX, y: bSubY + bSubH - 30, width: 96, height: 16, radius: 8, color: cCyan });
+    backPage.drawText("CLOUD VAULT QR", { x: blInfoX + 10, y: bSubY + bSubH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
+    backPage.drawText("Free Study", { x: blInfoX, y: bSubY + bSubH - 50, size: 11.5, font: fontBold, color: cWhite });
+    backPage.drawText("Material Hub", { x: blInfoX, y: bSubY + bSubH - 65, size: 10, font: fontBold, color: cCyanBright });
+    backPage.drawText("Scan or Tap for", { x: blInfoX, y: bSubY + bSubH - 83, size: 8, font: fontRegular, color: cIceText });
+    backPage.drawText("Latest Notes PDFs", { x: blInfoX, y: bSubY + bSubH - 95, size: 8, font: fontRegular, color: cIceText });
+    drawRoundedRect(backPage, { x: blInfoX, y: bSubY + 14, width: 96, height: 20, radius: 6, color: cPrimary });
+    backPage.drawText("OPEN PORTAL >>", { x: blInfoX + 11, y: bSubY + 21, size: 7.8, font: fontBold, color: cWhite });
+    addLink(backPage, { x: bLeftX, y: bSubY, width: bSubW, height: bSubH }, siteUrl);
+
+    // Right Sub-Card: Official Telegram Community QR (https://t.me/AKTUNOTESGROUP)
+    drawRoundedRect(backPage, {
+      x: bRightX,
+      y: bSubY,
+      width: bSubW,
+      height: bSubH,
+      radius: 10,
+      color: cNavySub,
+      borderColor: cTelegram,
+      borderWidth: 0.9,
+      borderOpacity: 0.55,
+    });
+    const brQrX = bRightX + 14;
+    const brQrY = bSubY + (bSubH - bQrSize) / 2;
+    drawRoundedRect(backPage, { x: brQrX, y: brQrY, width: bQrSize, height: bQrSize, radius: 7, color: cWhite });
+    if (telegramQrImage) {
+      const itq = bQrSize - 10;
+      backPage.drawImage(telegramQrImage, { x: brQrX + 5, y: brQrY + 5, width: itq, height: itq });
+    }
+    drawScannerBrackets(backPage, { x: brQrX, y: brQrY, size: bQrSize, arm: 12, thickness: 1.9, gap: 4.5, color: cTelegram });
+
+    const brInfoX = brQrX + bQrSize + 14;
+    drawRoundedRect(backPage, { x: brInfoX, y: bSubY + bSubH - 30, width: 102, height: 16, radius: 8, color: cTelegram });
+    backPage.drawText("JOIN COMMUNITY", { x: brInfoX + 12, y: bSubY + bSubH - 24.5, size: 7.4, font: fontBold, color: cNavyHero });
+    backPage.drawText("AKTU Notes", { x: brInfoX, y: bSubY + bSubH - 50, size: 11.5, font: fontBold, color: cWhite });
+    backPage.drawText(fitSingleLine(telegramHandle, fontBold, 9.2, 108), { x: brInfoX, y: bSubY + bSubH - 65, size: 9.2, font: fontBold, color: cCyanBright });
+    backPage.drawText("Connect With Us", { x: brInfoX, y: bSubY + bSubH - 83, size: 8, font: fontRegular, color: cIceText });
+    backPage.drawText("on Telegram Free!", { x: brInfoX, y: bSubY + bSubH - 95, size: 8, font: fontRegular, color: cIceText });
+    drawRoundedRect(backPage, { x: brInfoX, y: bSubY + 14, width: 96, height: 20, radius: 6, color: cTelegram });
+    backPage.drawText("JOIN GROUP >>", { x: brInfoX + 13, y: bSubY + 21, size: 7.8, font: fontBold, color: cNavyHero });
+    addLink(backPage, { x: bRightX, y: bSubY, width: bSubW, height: bSubH }, telegramUrl);
+
+    // Also make Top-Left Back Cover Brand Lockup clickable to portal
+    addLink(backPage, { x: 38, y: A4_H - 92, width: 220, height: 56 }, siteUrl);
 
     // Subtle Tagline above Share Ribbon
     drawCenteredText(backPage, "Help a classmate prepare faster - forward this PDF freely!", {
-      y: 58,
+      y: 52,
       font: fontBold,
-      size: 9.8,
+      size: 9.5,
       color: cSlate,
     });
 
-    // --- BOTTOM VIBRANT SHARE RIBBON ---
+    // --- BOTTOM VIBRANT CLICKABLE SHARE & TELEGRAM RIBBON ---
     backPage.drawRectangle({ x: 0, y: 0, width: A4_W, height: 36, color: cIndigoDark });
-    // Sleek electric-cyan diagonal left accent corner on the bottom ribbon
     backPage.drawSvgPath("M 0 0 L 72 0 L 52 36 L 0 36 Z", {
       x: 0,
       y: 36,
       color: cCyan,
     });
-    drawCenteredText(backPage, "SHARE THIS PDF WITH FRIENDS & WHATSAPP STUDY GROUPS", {
+    drawCenteredText(backPage, `SHARE THIS PDF WITH FRIENDS   |   TAP TO JOIN ${telegramHandle}`, {
       y: 14,
       font: fontBold,
-      size: 9.2,
+      size: 9,
       color: cWhite,
     });
+    addLink(backPage, { x: 0, y: 0, width: A4_W, height: 36 }, telegramUrl);
 
     const stampedBytes = await pdfDoc.save({ useObjectStreams: true });
     return {

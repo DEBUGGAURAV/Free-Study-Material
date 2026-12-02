@@ -10,6 +10,7 @@ import { applyPdfBrandingCore } from "./pdfBrandingCore";
 import { readCachedTechFlags, broadcastTechFlagsUpdate } from "./techFlagsStore";
 
 const DEFAULT_PUBLIC_ORIGIN = "https://freestudymaterial.pages.dev";
+const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/AKTUNOTESGROUP";
 
 /**
  * Resolves live Admin PDF Branding settings (ON/OFF + custom site name/URL below QR).
@@ -131,7 +132,7 @@ async function generateQrPngBytes(targetUrl) {
   return null;
 }
 
-function runBrandingInWorker(pdfBuffer, qrPngBytes, meta) {
+function runBrandingInWorker(pdfBuffer, qrPngBytes, telegramQrPngBytes, meta) {
   return new Promise((resolve, reject) => {
     if (typeof Worker === "undefined") {
       return reject(new Error("Web Worker unavailable"));
@@ -181,8 +182,19 @@ function runBrandingInWorker(pdfBuffer, qrPngBytes, meta) {
     // Clone buffers before transferring so caller's original buffer stays completely intact for fallback!
     const pdfCopy = pdfBuffer.slice(0);
     const qrCopy = qrPngBytes ? qrPngBytes.buffer.slice(qrPngBytes.byteOffset, qrPngBytes.byteOffset + qrPngBytes.byteLength) : null;
-    const transferList = qrCopy ? [pdfCopy, qrCopy] : [pdfCopy];
-    worker.postMessage({ id: Date.now(), pdfBuffer: pdfCopy, qrPngBuffer: qrCopy, meta }, transferList);
+    const tgQrCopy = telegramQrPngBytes
+      ? telegramQrPngBytes.buffer.slice(
+          telegramQrPngBytes.byteOffset,
+          telegramQrPngBytes.byteOffset + telegramQrPngBytes.byteLength
+        )
+      : null;
+    const transferList = [pdfCopy];
+    if (qrCopy) transferList.push(qrCopy);
+    if (tgQrCopy) transferList.push(tgQrCopy);
+    worker.postMessage(
+      { id: Date.now(), pdfBuffer: pdfCopy, qrPngBuffer: qrCopy, telegramQrPngBuffer: tgQrCopy, meta },
+      transferList
+    );
   });
 }
 
@@ -207,7 +219,8 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
       return { buffer: arrayBuffer, branded: false, disabledByAdmin: true };
     }
 
-    const { siteDomain, noteUrl } = resolvePublicSiteInfo(note, brandingFlags.pdfBrandingSiteUrl);
+    const { origin, siteDomain, noteUrl } = resolvePublicSiteInfo(note, brandingFlags.pdfBrandingSiteUrl);
+    const telegramUrl = DEFAULT_TELEGRAM_GROUP_URL;
     const cleanTitle = (note?.title || options.fileName || "Academic Study Notes")
       .replace(/\.pdf$/i, "")
       .replace(/_/g, " ")
@@ -221,14 +234,19 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
       year: note?.year || note?.semester || "",
       siteName: SITE_NAME || "Free Study Material",
       siteDomain,
+      siteUrl: origin,
       noteUrl,
+      telegramUrl,
     };
 
-    const qrPngBytes = await generateQrPngBytes(noteUrl);
+    const [qrPngBytes, telegramQrPngBytes] = await Promise.all([
+      generateQrPngBytes(noteUrl),
+      generateQrPngBytes(telegramUrl),
+    ]);
 
     // Attempt 1: Off-main-thread Web Worker (zero UI jank!)
     try {
-      const workerRes = await runBrandingInWorker(arrayBuffer, qrPngBytes, meta);
+      const workerRes = await runBrandingInWorker(arrayBuffer, qrPngBytes, telegramQrPngBytes, meta);
       if (workerRes?.buffer && workerRes.buffer.byteLength > 200) {
         return workerRes;
       }
@@ -240,6 +258,7 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
     const inlineRes = await applyPdfBrandingCore({
       pdfBytes: new Uint8Array(arrayBuffer.slice(0)),
       qrPngBytes,
+      telegramQrPngBytes,
       meta,
     });
     if (inlineRes?.bytes && inlineRes.bytes.byteLength > 200) {
