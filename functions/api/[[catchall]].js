@@ -60,6 +60,15 @@ function isTrustedOrigin(origin) {
   return false;
 }
 
+function timingSafeStringEqual(a, b) {
+  if (!a || !b || typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 function isAuthorizedCatalogPurge(request, env) {
   const configuredSecret = (env?.CF_WORKER_SECRET || "").trim();
   const providedSecret = (
@@ -72,7 +81,7 @@ function isAuthorizedCatalogPurge(request, env) {
   const hasJwtBearer = /^Bearer\s+[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(auth);
   const hasSessionCookie = /(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=[^;\s]+/.test(cookie);
   if (configuredSecret) {
-    if (providedSecret && providedSecret === configuredSecret) return true;
+    if (providedSecret && timingSafeStringEqual(providedSecret, configuredSecret)) return true;
     return hasJwtBearer || hasSessionCookie;
   }
   return Boolean(hasJwtBearer || hasSessionCookie || request.headers.get("X-Cluster-Sync") === "1");
@@ -87,7 +96,7 @@ export async function onRequest(context) {
   if (request.method === "OPTIONS") {
     const corsHeaders = {
       "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, PATCH, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Cache-Control, X-Admin-Bypass, X-Cluster-Sync, X-Direct-Origin, Range",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Cache-Control, X-Admin-Bypass, X-Cluster-Sync, X-Direct-Origin, X-Step-Up-Token, Range",
       "Access-Control-Max-Age": "86400",
     };
     if (reqOrigin && isTrustedOrigin(reqOrigin)) {

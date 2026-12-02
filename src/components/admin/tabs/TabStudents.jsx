@@ -226,38 +226,46 @@ export default function TabStudents(props) {
         "Inactivity Threshold", "Days Remaining", "Scheduled Purge Date",
         "Registered At", "Last Login At"
       ];
+      // CWE-1236: Neutralize Excel CSV Formula Injection (=, +, -, @, tab, CR)
+      const safeCsvCell = (val) => {
+        let s = String(val ?? "").replace(/"/g, '""');
+        if (/^[=+@\-\t\r]/.test(s)) s = `'${s}`;
+        return `"${s}"`;
+      };
       const rows = filteredStudents.map((s) => [
-        `"${s.id || ""}"`,
-        `"${(s.name || "").replace(/"/g, '""')}"`,
-        `"${s.email || ""}"`,
-        `"${s.mobile || ""}"`,
-        `"${(s.college || "").replace(/"/g, '""')}"`,
-        `"${(s.branch || "").replace(/"/g, '""')}"`,
-        `"${(s.year || "").replace(/"/g, '""')}"`,
-        `"${(s.semester || "").replace(/"/g, '""')}"`,
-        `"${(s.rollNumber || "").replace(/"/g, '""')}"`,
-        `"${s.role || "student"}"`,
-        `"${s.isBlocked ? "Blocked" : "Active"}"`,
-        `"${s.neverPurge ? "Yes" : "No"}"`,
-        `"${((s.deviceSpecs?.deviceName || s.deviceSpecs?.os || s.deviceSpecs?.label || "") + "").replace(/"/g, '""')}"`,
-        `"${s.deviceSpecs?.cores ? `${s.deviceSpecs.cores} Threads, ${formatRamDisplay(s.deviceSpecs)}` : ""}"`,
-        `"${(s.deviceSpecs?.gpuRenderer || "").replace(/"/g, '""')}"`,
-        `"${s.deviceSpecs?.screen || ""}"`,
-        `"${getDisplayRom(s.deviceSpecs)}${s.deviceSpecs?.browserQuotaGB ? ` (${s.deviceSpecs.browserQuotaGB}GB Quota)` : ""}"`,
-        `"${[s.lastIp || s.deviceSpecs?.ip, s.lastLocation || s.deviceSpecs?.location].filter(Boolean).join(" • ").replace(/"/g, '""')}"`,
-        `"${s.effectiveThreshold || s.customInactivityDays || 90} days"`,
-        `"${s.daysRemaining != null ? s.daysRemaining : 90}"`,
-        `"${s.scheduledPurgeDate || ""}"`,
-        `"${s.createdAt || ""}"`,
-        `"${s.lastLoginAt || ""}"`
+        safeCsvCell(s.id || ""),
+        safeCsvCell(s.name || ""),
+        safeCsvCell(s.email || ""),
+        safeCsvCell(s.mobile || ""),
+        safeCsvCell(s.college || ""),
+        safeCsvCell(s.branch || ""),
+        safeCsvCell(s.year || ""),
+        safeCsvCell(s.semester || ""),
+        safeCsvCell(s.rollNumber || ""),
+        safeCsvCell(s.role || "student"),
+        safeCsvCell(s.isBlocked ? "Blocked" : "Active"),
+        safeCsvCell(s.neverPurge ? "Yes" : "No"),
+        safeCsvCell(s.deviceSpecs?.deviceName || s.deviceSpecs?.os || s.deviceSpecs?.label || ""),
+        safeCsvCell(s.deviceSpecs?.cores ? `${s.deviceSpecs.cores} Threads, ${formatRamDisplay(s.deviceSpecs)}` : ""),
+        safeCsvCell(s.deviceSpecs?.gpuRenderer || ""),
+        safeCsvCell(s.deviceSpecs?.screen || ""),
+        safeCsvCell(`${getDisplayRom(s.deviceSpecs)}${s.deviceSpecs?.browserQuotaGB ? ` (${s.deviceSpecs.browserQuotaGB}GB Quota)` : ""}`),
+        safeCsvCell([s.lastIp || s.deviceSpecs?.ip, s.lastLocation || s.deviceSpecs?.location].filter(Boolean).join(" • ")),
+        safeCsvCell(`${s.effectiveThreshold || s.customInactivityDays || 90} days`),
+        safeCsvCell(s.daysRemaining != null ? s.daysRemaining : 90),
+        safeCsvCell(s.scheduledPurgeDate || ""),
+        safeCsvCell(s.createdAt || ""),
+        safeCsvCell(s.lastLoginAt || "")
       ]);
-      const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-      const encodedUri = encodeURI(csvContent);
+      const csvString = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
+      const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
+      link.setAttribute("href", url);
       link.setAttribute("download", `student_registry_${new Date().toISOString().slice(0, 10)}.csv`);
       document.body.appendChild(link);
       link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       document.body.removeChild(link);
     } else {
       const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(filteredStudents, null, 2));

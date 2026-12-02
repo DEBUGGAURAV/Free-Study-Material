@@ -361,6 +361,36 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
     setMsg(null);
   }, [currentUser, isOpen]);
 
+  const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [activeSessions, setActiveSessions] = useState([]);
+  const [sessionsLoading, setSessionsLoading] = useState(false);
+  const [terminatingSessionId, setTerminatingSessionId] = useState(null);
+  const [terminatingAllOther, setTerminatingAllOther] = useState(false);
+  const [securityLogs, setSecurityLogs] = useState([]);
+  const [securityLogsLoading, setSecurityLogsLoading] = useState(false);
+  const [showSecurityHistory, setShowSecurityHistory] = useState(true);
+
+  const loadSessionsAndActivity = async () => {
+    setSessionsLoading(true);
+    setSecurityLogsLoading(true);
+    try {
+      const [sessRes, logsRes] = await Promise.all([
+        api.getActiveSessions().catch(() => ({ success: false, sessions: [] })),
+        api.getRecentSecurityActivity().catch(() => ({ success: false, logs: [] })),
+      ]);
+      if (sessRes?.sessions) setActiveSessions(sessRes.sessions);
+      if (logsRes?.logs) setSecurityLogs(logsRes.logs);
+    } catch (_) {}
+    setSessionsLoading(false);
+    setSecurityLogsLoading(false);
+  };
+
+  useEffect(() => {
+    if (isOpen && currentUser && tab === "password") {
+      loadSessionsAndActivity();
+    }
+  }, [isOpen, currentUser, tab]);
+
   if (!isOpen || !currentUser) return null;
 
   const isMobileChanged = mobile.trim() !== (initialMobile || "").trim();
@@ -464,36 +494,6 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
       setLoading(false);
     }
   };
-
-  const [loggingOutAll, setLoggingOutAll] = useState(false);
-  const [activeSessions, setActiveSessions] = useState([]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [terminatingSessionId, setTerminatingSessionId] = useState(null);
-  const [terminatingAllOther, setTerminatingAllOther] = useState(false);
-  const [securityLogs, setSecurityLogs] = useState([]);
-  const [securityLogsLoading, setSecurityLogsLoading] = useState(false);
-  const [showSecurityHistory, setShowSecurityHistory] = useState(true);
-
-  const loadSessionsAndActivity = async () => {
-    setSessionsLoading(true);
-    setSecurityLogsLoading(true);
-    try {
-      const [sessRes, logsRes] = await Promise.all([
-        api.getActiveSessions().catch(() => ({ success: false, sessions: [] })),
-        api.getRecentSecurityActivity().catch(() => ({ success: false, logs: [] })),
-      ]);
-      if (sessRes?.sessions) setActiveSessions(sessRes.sessions);
-      if (logsRes?.logs) setSecurityLogs(logsRes.logs);
-    } catch (_) {}
-    setSessionsLoading(false);
-    setSecurityLogsLoading(false);
-  };
-
-  useEffect(() => {
-    if (isOpen && tab === "password") {
-      loadSessionsAndActivity();
-    }
-  }, [isOpen, tab]);
 
   const handleTerminateSingle = async (sessionId, deviceName, isCurrent = false) => {
     const promptMsg = isCurrent

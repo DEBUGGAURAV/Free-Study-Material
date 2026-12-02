@@ -95,8 +95,6 @@ function NoteCard({
   downloadDisabledReason = "",
   onToggleNoteDownload,
 }) {
-  if (!note || !note.id) return null;
-
   const isAdmin =
     currentUser?.role === "admin" ||
     currentUser?.role === "half_admin" ||
@@ -387,7 +385,7 @@ function NoteCard({
   };
 
   const cleanDescription = useMemo(() => {
-    const raw = String(note.description || "").trim();
+    const raw = String(note?.description || "").trim();
     if (
       !raw ||
       raw.toLowerCase().includes("telegram") ||
@@ -398,7 +396,7 @@ function NoteCard({
       return "";
     }
     return raw;
-  }, [note.description]);
+  }, [note?.description]);
 
   const cleanSubject = useMemo(() => {
     let raw = String(note?.subject || "").trim();
@@ -410,6 +408,8 @@ function NoteCard({
     raw = raw.replace(/[\p{Emoji}\p{Extended_Pictographic}\s\-_|:]+$/gu, "").trim();
     return raw || "General Academic";
   }, [note?.subject]);
+
+  if (!note || !note.id) return null;
 
   const subjectTheme = getSubjectTheme(cleanSubject, note.branch);
 

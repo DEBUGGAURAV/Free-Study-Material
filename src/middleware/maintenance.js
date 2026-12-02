@@ -1,5 +1,13 @@
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("./auth");
+
+function safeSecretEqual(supplied, expected) {
+  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 // Shared live maintenance state (initialized from techSettings)
 let maintenanceConfig = {
@@ -79,6 +87,9 @@ function isUserAdmin(req) {
       if (
         decoded.role === "admin" ||
         decoded.role === "half_admin" ||
+        decoded.role === "sub_admin" ||
+        decoded.isMainAdmin ||
+        decoded.isMasterAdmin ||
         Boolean(adminEmail && decoded.email && decoded.email.toLowerCase().trim() === adminEmail)
       ) {
         return true;
@@ -86,12 +97,12 @@ function isUserAdmin(req) {
     }
   } catch {}
 
-  // Check URL query or header bypass key
+  // Check URL query or header bypass key (constant-time, requires explicitly configured env secret)
   const queryBypass = req.query?.admin_bypass || req.query?.bypass;
   const headerBypass = req.headers["x-admin-bypass"];
   if (
     maintenanceConfig.bypassKey &&
-    (queryBypass === maintenanceConfig.bypassKey || headerBypass === maintenanceConfig.bypassKey)
+    (safeSecretEqual(queryBypass, maintenanceConfig.bypassKey) || safeSecretEqual(headerBypass, maintenanceConfig.bypassKey))
   ) {
     return true;
   }

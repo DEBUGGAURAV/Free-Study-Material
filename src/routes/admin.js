@@ -3259,7 +3259,7 @@ router.get("/system/software", authenticateToken, checkAdminOrPermission("all"),
       title: techSettings.maintenanceTitle || "Scheduled System Upgrade in Progress",
       message: techSettings.maintenanceMessage || "We are currently performing scheduled platform upgrades. Free Study Material will be back online shortly!",
       estimatedEnd: techSettings.maintenanceEstimatedEnd || "",
-      bypassKey: techSettings.maintenanceBypassKey || "fsm_admin_override",
+      hasBypassKey: Boolean(techSettings.maintenanceBypassKey),
     };
 
     return res.json({
@@ -4525,7 +4525,7 @@ let techSettings = {
   maintenanceTitle: "Scheduled System Upgrade in Progress",
   maintenanceMessage: "We are currently performing scheduled platform upgrades to optimize performance, cloud CDN caching, and security. Free Study Material will be back online shortly!",
   maintenanceEstimatedEnd: "",
-  maintenanceBypassKey: process.env.MAINTENANCE_BYPASS_KEY || process.env.ADMIN_BYPASS_KEY || "fsm_admin_override",
+  maintenanceBypassKey: (process.env.MAINTENANCE_BYPASS_KEY || process.env.ADMIN_BYPASS_KEY || "").trim(),
 
   // 📥 Student Notes Download Master Switch (Manual 24/7 by default • Active Round the Clock)
   allowNotesDownload: true,
@@ -4568,7 +4568,7 @@ function applyTechSettings(data) {
       title: techSettings.maintenanceTitle,
       message: techSettings.maintenanceMessage,
       estimatedEnd: techSettings.maintenanceEstimatedEnd,
-      bypassKey: techSettings.maintenanceBypassKey || "fsm_admin_override",
+      bypassKey: (techSettings.maintenanceBypassKey || process.env.MAINTENANCE_BYPASS_KEY || process.env.ADMIN_BYPASS_KEY || "").trim(),
     });
   } catch (_) {}
 }

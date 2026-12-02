@@ -10,7 +10,6 @@ const cors = require("cors");
 const helmet = require("helmet");
 const compression = require("compression");
 const cookieParser = require("cookie-parser");
-const os = require("os");
 
 const { globalLimiter } = require("./middleware/rateLimit");
 const { getClient, startAutoSyncWorker } = require("./telegram/mtproto");
@@ -105,7 +104,6 @@ app.use(
           "https://accounts.google.com",
           "https://*.google.com",
           "https://apis.google.com",
-          "https://*.google.com",
           "https://ssl.gstatic.com",
           "https://*.gstatic.com",
           "https://www.gstatic.com",
@@ -148,7 +146,7 @@ app.use(
           "data:",
           "ws:",
           "wss:",
-        ],
+        ].filter(Boolean),
         workerSrc: ["'self'", "blob:", "https://cdn.jsdelivr.net"],
         frameSrc: [
           "'self'",
@@ -162,7 +160,6 @@ app.use(
           "https://accounts.google.com",
           "https://*.google.com",
           "https://drive.google.com",
-          "https://*.google.com",
         ].filter(Boolean),
         frameAncestors: ["'self'"],
         objectSrc: ["'self'", "blob:"],

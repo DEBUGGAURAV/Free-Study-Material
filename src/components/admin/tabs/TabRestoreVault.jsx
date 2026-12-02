@@ -1,6 +1,4 @@
-import "react";
 import { Eye, Search } from "lucide-react";
-import "../../../api";
 
 function getRecycleItemType(item) {
   if (!item) return "notes";

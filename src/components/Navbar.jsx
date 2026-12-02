@@ -13,8 +13,6 @@ import {
   HelpCircle,
   Users,
   Zap,
-  Sparkles,
-  BookOpen,
   LayoutGrid,
   X,
   Flame,

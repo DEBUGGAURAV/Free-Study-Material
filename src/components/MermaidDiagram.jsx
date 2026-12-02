@@ -45,6 +45,15 @@ export function sanitizeMermaidCode(raw) {
     .trim();
 }
 
+export function sanitizeSvgMarkup(rawSvg) {
+  if (!rawSvg || typeof rawSvg !== "string") return "";
+  return rawSvg
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+    .replace(/<(?:iframe|object|embed|link|meta|base)\b[\s\S]*?(?:<\/(?:iframe|object|embed)>|\/>|>)/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:href|xlink:href|src)\s*=\s*["']\s*(?:javascript|vbscript|data:text\/html):[^"']*["']/gi, 'href="#"');
+}
+
 export default function MermaidDiagram({ code = "" }) {
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const cleanCode = sanitizeMermaidCode(code);
@@ -65,7 +74,7 @@ export default function MermaidDiagram({ code = "" }) {
         const uniqueRenderId = `fsm_mmd_${reactId}_${Date.now().toString(36)}`;
         const { svg } = await mermaid.render(uniqueRenderId, cleanCode);
         if (!cancelled) {
-          setSvgMarkup(svg || "");
+          setSvgMarkup(sanitizeSvgMarkup(svg || ""));
         }
       } catch (err) {
         if (!cancelled) {

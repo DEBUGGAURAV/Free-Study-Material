@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Trash2, Search, Clock, HardDrive, Zap, Flame } from "lucide-react";
-import "../../../api";
 
 export default function TabPerformance(props) {
   const {

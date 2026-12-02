@@ -8,9 +8,17 @@
  * - Safe whitelisting for local loopback & master admin sessions
  */
 
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const net = require("node:net");
 const { getClientIp } = require("./rateLimit");
+
+function safeSecretEqual(supplied, expected) {
+  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 const jailedIps = new Map(); // ip -> unjailTimestamp
 const jailedIpsDetails = new Map(); // ip -> { ip, unjailTime, jailedAt, reason, requestCount, incidentId, durationLabel }
@@ -396,13 +404,13 @@ function isWhitelistedIp(req, ip) {
       }
     } catch (_) {}
 
-    // 3. Admin bypass overrides (Secured against unauthorized forgery - requires explicitly set key)
-    const bypassKey = process.env.ADMIN_BYPASS_KEY || process.env.MAINTENANCE_BYPASS_KEY;
+    // 3. Admin bypass overrides (Secured against timing/forgery - requires explicitly set key)
+    const bypassKey = (process.env.ADMIN_BYPASS_KEY || process.env.MAINTENANCE_BYPASS_KEY || "").trim();
     if (
       bypassKey &&
-      (req.query?.admin_bypass === bypassKey ||
-        req.query?.bypass === bypassKey ||
-        req.headers?.["x-admin-bypass"] === bypassKey)
+      (safeSecretEqual(req.query?.admin_bypass, bypassKey) ||
+        safeSecretEqual(req.query?.bypass, bypassKey) ||
+        safeSecretEqual(req.headers?.["x-admin-bypass"], bypassKey))
     ) {
       if (ip) registerAdminIp(ip);
       return true;
@@ -410,7 +418,7 @@ function isWhitelistedIp(req, ip) {
 
     // 4. Cloudflare Worker Edge request (Secured: requires configured edge secret)
     const edgeSecret = (process.env.CF_WORKER_SECRET || bypassKey || "").trim();
-    if (edgeSecret && req.headers?.["x-worker-origin"] === edgeSecret) {
+    if (edgeSecret && safeSecretEqual(req.headers?.["x-worker-origin"], edgeSecret)) {
       return true;
     }
   }

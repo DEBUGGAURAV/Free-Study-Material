@@ -1,7 +1,15 @@
+const crypto = require("crypto");
 const rateLimit = require("express-rate-limit");
 const jwt = require("jsonwebtoken");
 const net = require("node:net");
 const { JWT_SECRET } = require("./auth");
+
+function safeSecretEqual(supplied, expected) {
+  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 function cleanIpString(raw) {
   if (!raw || typeof raw !== "string") return "";
@@ -155,9 +163,9 @@ function isImmune(req) {
     const bypassKey = (process.env.ADMIN_BYPASS_KEY || process.env.MAINTENANCE_BYPASS_KEY || "").trim();
     if (
       bypassKey &&
-      (query.admin_bypass === bypassKey ||
-        query.bypass === bypassKey ||
-        headers["x-admin-bypass"] === bypassKey)
+      (safeSecretEqual(query.admin_bypass, bypassKey) ||
+        safeSecretEqual(query.bypass, bypassKey) ||
+        safeSecretEqual(headers["x-admin-bypass"], bypassKey))
     ) {
       if (ip === "127.0.0.1" || ip === "::1" || ip.startsWith("192.168.") || ip.startsWith("10.") || isUserAdmin(req)) {
         return true;
@@ -166,7 +174,7 @@ function isImmune(req) {
 
     // 🛡️ Edge worker verification: Only trust worker origin if configured edge secret matches
     const edgeSecret = (process.env.CF_WORKER_SECRET || bypassKey || "").trim();
-    if (edgeSecret && headers["x-worker-origin"] === edgeSecret) {
+    if (edgeSecret && safeSecretEqual(headers["x-worker-origin"], edgeSecret)) {
       return true;
     }
 

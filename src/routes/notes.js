@@ -2015,7 +2015,12 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
 
       const workerSecret = (process.env.CF_WORKER_SECRET || process.env.WORKER_SECRET || "").trim();
       const clientWorkerSig = (req.headers["x-worker-signature"] || req.headers["x-worker-secret"] || "").trim();
-      const hasValidWorkerSig = Boolean(workerSecret && clientWorkerSig && clientWorkerSig === workerSecret);
+      const hasValidWorkerSig = Boolean(
+        workerSecret &&
+        clientWorkerSig &&
+        Buffer.byteLength(clientWorkerSig) === Buffer.byteLength(workerSecret) &&
+        crypto.timingSafeEqual(Buffer.from(clientWorkerSig), Buffer.from(workerSecret))
+      );
       const isOriginWorkerDev = Boolean(
         (req.headers["x-forwarded-host"] && isTrustedHostUrl(req.headers["x-forwarded-host"], hostHeader)) ||
         (req.headers["referer"] && isTrustedHostUrl(req.headers["referer"], hostHeader)) ||

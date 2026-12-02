@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, lazy, Suspense } from "react";
 import {
   X, Shield, UserCheck, ChevronLeft, ChevronRight, Save, RefreshCw, Cpu, Globe,
-  Download, Upload, Zap, ShieldCheck, ShieldAlert, Power, Wifi, Sliders, Lock,
+  Download, Upload, Zap, ShieldCheck, ShieldAlert, Power, Sliders, Lock,
   LayoutGrid, Search, ChevronDown, BookOpen, Users, HelpCircle, Bell, Server,
   Rocket, Activity, Database, RotateCcw, MessageSquare, Bot, Sparkles,
   AlertTriangle
@@ -1003,8 +1003,7 @@ export default function AdminModal({
 
     const token = typeof getAuthToken === "function" ? getAuthToken() : (typeof localStorage !== "undefined" ? localStorage.getItem("vault_token") : null);
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const bypassParam = "&admin_bypass=fsm_admin_override";
-    const wsUrl = `${proto}//${window.location.host}/ws/chat?token=${encodeURIComponent(token || "")}${bypassParam}`;
+    const wsUrl = `${proto}//${window.location.host}/ws/chat?token=${encodeURIComponent(token || "")}`;
 
     let ws = null;
     try {

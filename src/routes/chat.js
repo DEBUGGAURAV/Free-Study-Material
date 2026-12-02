@@ -1,7 +1,15 @@
 const express = require("express");
 const router = express.Router();
+const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
+
+function safeSecretEqual(supplied, expected) {
+  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 const multer = require("multer");
 const { WebSocketServer, WebSocket } = require("ws");
 const jwt = require("jsonwebtoken");
@@ -1248,12 +1256,12 @@ function initChatWebSocket(server) {
         }
       }
 
-      // 3. Admin bypass overrides (Strictly verified and only enabled when ADMIN_BYPASS_KEY is explicitly configured)
-      const adminBypassKey = process.env.ADMIN_BYPASS_KEY || process.env.MAINTENANCE_BYPASS_KEY;
+      // 3. Admin bypass overrides (Strictly verified with constant-time compare when ADMIN_BYPASS_KEY is explicitly configured)
+      const adminBypassKey = (process.env.ADMIN_BYPASS_KEY || process.env.MAINTENANCE_BYPASS_KEY || "").trim();
       const hasBypassParam = Boolean(
         adminBypassKey &&
-        (urlObj.searchParams.get("admin_bypass") === adminBypassKey ||
-         req.headers?.["x-admin-bypass"] === adminBypassKey)
+        (safeSecretEqual(urlObj.searchParams.get("admin_bypass"), adminBypassKey) ||
+         safeSecretEqual(req.headers?.["x-admin-bypass"], adminBypassKey))
       );
 
       if (!user && hasBypassParam) {
@@ -2478,8 +2486,8 @@ router.post("/rooms/create", authenticateToken, requireAuth, async (req, res) =>
       return res.status(400).json({ success: false, message: "Please provide a room name." });
     }
 
-    const roomId = `pod_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const finalCode = (secretCode || Math.random().toString(36).slice(2, 8).toUpperCase()).trim();
+    const roomId = `pod_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+    const finalCode = (secretCode || crypto.randomBytes(4).toString("hex").toUpperCase()).trim();
 
     const newRoom = {
       id: roomId,
@@ -2683,7 +2691,7 @@ router.post("/rooms/reset-link", authenticateToken, requireAuth, async (req, res
     }
 
     const oldCode = room.secretCode;
-    const newCode = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const newCode = crypto.randomBytes(4).toString("hex").toUpperCase();
     room.secretCode = newCode;
     room.lastActivity = new Date().toISOString();
 

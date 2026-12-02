@@ -1,6 +1,4 @@
-import "react";
 import { Eye, CheckCircle, RefreshCw, Send } from "lucide-react";
-import "../../../api";
 import { formatMB } from "../../../utils/formatUtils";
 
 export default function TabPipeline(props) {

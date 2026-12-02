@@ -28,8 +28,6 @@ export default function CampusAirdropModal({
   onNoteReceived = null,
   initialMode = "qr",
 }) {
-  if (!isOpen) return null;
-
   const [selectedNote, setSelectedNote] = useState(currentNote || null);
   const [availableOfflineNotes, setAvailableOfflineNotes] = useState([]);
   const [activeTab, setActiveTab] = useState(currentNote ? "send" : "receive");
@@ -91,6 +89,7 @@ export default function CampusAirdropModal({
 
   // Initialize Sender when modal opens on "send" tab
   useEffect(() => {
+    if (!isOpen) return;
     let session = null;
     let isCancelled = false;
     let pollTimer = null;
@@ -243,10 +242,14 @@ export default function CampusAirdropModal({
         if (senderSessionRef.current === session) senderSessionRef.current = null;
       }
     };
-  }, [activeTab, selectedNote?.id, currentNote?.id]);
+  }, [isOpen, activeTab, selectedNote?.id, currentNote?.id]);
 
   // Auto-manage Camera scanner for Receiver
   useEffect(() => {
+    if (!isOpen) {
+      stopCamera();
+      return;
+    }
     isProcessingOfferRef.current = false;
     if (activeTab === "receive" && !receiverDone && !answerQrUrl && !receiverProgress) {
       startCamera();
@@ -256,7 +259,7 @@ export default function CampusAirdropModal({
     return () => {
       stopCamera();
     };
-  }, [activeTab, receiverDone, answerQrUrl, receiverProgress]);
+  }, [isOpen, activeTab, receiverDone, answerQrUrl, receiverProgress]);
 
   // Clean up Camera & active Peer Sessions on unmount
   useEffect(() => {
@@ -272,6 +275,8 @@ export default function CampusAirdropModal({
       }
     };
   }, []);
+
+  if (!isOpen) return null;
 
   const stopCamera = () => {
     if (scanIntervalRef.current) {
