@@ -8,8 +8,9 @@
   },
   "scripts": {
     "start": "node --expose-gc --max-old-space-size=360 src/server.js",
-    "build": "vite build",
-    "render-build": "npm install && npm run build",
+    "build": "node src/utils/smartBuild.cjs",
+    "build:vite": "vite build",
+    "render-build": "npm install --omit=dev",
     "dev": "nodemon --watch src src/server.js",
     "client": "vite"
   },

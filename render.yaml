@@ -4,7 +4,7 @@ services:
     runtime: node
     region: singapore
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm install --omit=dev
     startCommand: node --expose-gc --max-old-space-size=240 src/server.js
     envVars:
       - key: RAM_LIMIT_MB
@@ -20,9 +20,9 @@ services:
       - key: APP_URL
         value: https://freestudymaterial.pages.dev
       - key: BACKEND_CLUSTER_URLS
-        value: https://freestudymaterial1.onrender.com,https://freestudymaterial2.onrender.com,https://freestudymaterial.onrender.com
+        value: https://freestudymaterial.onrender.com,https://freestudymaterial1.onrender.com,https://freestudymaterial2.onrender.com
       - key: VITE_BACKEND_CLUSTER_URLS
-        value: https://freestudymaterial1.onrender.com,https://freestudymaterial2.onrender.com,https://freestudymaterial.onrender.com
+        value: https://freestudymaterial.onrender.com,https://freestudymaterial1.onrender.com,https://freestudymaterial2.onrender.com
       - key: CLUSTER_SYNC_SECRET
         sync: false
       - key: GROQ_MODEL
