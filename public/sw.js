@@ -4,7 +4,7 @@
  * Zero-Blank-Screen Offline Guarantee (Supports Vite Dev & Production Bundles)
  */
 
-const CACHE_NAME = 'fsm-cache-v36';
+const CACHE_NAME = 'fsm-cache-v37';
 
 // Pre-cached core assets guaranteed to exist in all environments
 const PRECACHE_CORE = [
@@ -12,7 +12,9 @@ const PRECACHE_CORE = [
   '/index.html',
   '/app/',
   '/manifest.json',
+  '/favicon.svg',
   '/favicon.ico',
+  '/icon-192.png',
 ];
 
 // Fallback bundle list if sw-precache-manifest.json is unavailable (dev mode)
