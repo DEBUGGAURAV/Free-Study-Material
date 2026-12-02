@@ -33,6 +33,59 @@ const { globalSanitizer } = require("./middleware/sanitize");
 const { getPublicNoteMeta, buildOgMetaTagsHtml, escapeXmlAndHtml } = require("./utils/ogPreviewHelper");
 const { initTursoTables } = require("./services/tursoService");
 
+// 🚀 Immediate Express + HTTP Server Creation & Early Port Binding (Guarantees Render detects open port in <1s even if a route takes time to initialize)
+const app = express();
+const server = http.createServer(app);
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 300000;
+if (server.maxRequestsPerSocket !== undefined) {
+  server.maxRequestsPerSocket = 1000;
+}
+
+const isRenderEnv = Boolean(
+  String(process.env.RENDER || "").toLowerCase() === "true" ||
+  process.env.RENDER_SERVICE_ID ||
+  process.env.RENDER_EXTERNAL_URL
+);
+const cleanedEnvPort = String(process.env.PORT || "").replace(/["'\s]/g, "");
+const parsedEnvPort = Number(cleanedEnvPort);
+const PORT = Number.isInteger(parsedEnvPort) && parsedEnvPort > 0 && parsedEnvPort < 65536
+  ? parsedEnvPort
+  : (isRenderEnv ? 10000 : 5000);
+// 🛡️ Render Port-Scanner Shield: On Render, ALWAYS bind 0.0.0.0 so a stray HOST env var can NEVER block Render's port scanner!
+const HOST = isRenderEnv ? "0.0.0.0" : (process.env.HOST || "0.0.0.0");
+const bootErrors = [];
+let activeBoundPort = PORT;
+let serverListening = false;
+
+function bindPortNow(portToTry, attempt = 1, hostToTry = HOST) {
+  server.once("error", (err) => {
+    if ((err.code === "EADDRNOTAVAIL" || err.code === "ENOTFOUND" || err.code === "EINVAL") && hostToTry !== "0.0.0.0") {
+      console.warn(`[SERVER] Host "${hostToTry}" unavailable (${err.code}). Falling back immediately to 0.0.0.0:${portToTry}...`);
+      bindPortNow(portToTry, attempt, "0.0.0.0");
+    } else if ((err.code === "EADDRINUSE" || err.code === "EACCES") && attempt < 5) {
+      const nextPort = err.code === "EACCES" && portToTry < 1024 ? 10000 : portToTry + 1;
+      console.warn(`[SERVER] Port ${portToTry} unavailable (${err.code}). Auto-switching to ${nextPort}...`);
+      bindPortNow(nextPort, attempt + 1, hostToTry);
+    } else {
+      bootErrors.push(`listen(${hostToTry}:${portToTry}): ${err.message}`);
+      console.error(`[SERVER] Fatal listen error on ${hostToTry}:${portToTry}:`, err.message);
+    }
+  });
+
+  server.listen(portToTry, hostToTry, 2048, () => {
+    const bound = server.address();
+    const boundHost = bound && typeof bound === "object" ? bound.address : hostToTry;
+    activeBoundPort = bound && typeof bound === "object" ? bound.port : portToTry;
+    serverListening = true;
+    console.log(`[SERVER] ⚡ Early TCP socket bound cleanly on ${boundHost}:${activeBoundPort} (RENDER=${isRenderEnv}, env.PORT=${process.env.PORT || "unset"})`);
+  });
+}
+
+// Initiate TCP bind immediately before heavy route/DB imports so Render port-scanner ALWAYS succeeds!
+bindPortNow(PORT);
+
 // 🚀 Pillar 1: Autonomous Self-Healing, Idle Cleaner, 1-Hour Temp Pruner & Disk Pruner
 initProcessImmortalityShield();
 startEventLoopLagDetector();
@@ -51,32 +104,36 @@ initTursoUsersCacheTables().then(() => syncAllUsersToTursoCache()).catch((err) =
 const { initTursoCircleSearchTables } = require("./services/tursoCircleSearchService");
 initTursoCircleSearchTables().catch((err) => console.warn("[TURSO-CIRCLE-SEARCH] Boot init warning:", err.message));
 
-const authRoutes = require("./routes/auth");
-const passkeyRoutes = require("./routes/passkey");
-const uploadRoutes = require("./routes/upload");
-const notesRoutes = require("./routes/notes");
-const adminRoutes = require("./routes/admin");
-const noticesRoutes = require("./routes/notices");
-const p2pRoutes = require("./routes/p2p");
-const chatRoutes = require("./routes/chat");
-const helpRoutes = require("./routes/help");
-const securityRoutes = require("./routes/security");
-const examRoutes = require("./routes/exam");
-const pushRoutes = require("./routes/push");
-const aiRoutes = require("./routes/ai");
+function safeRequireRoute(label, modPath) {
+  try {
+    return require(modPath);
+  } catch (err) {
+    const msg = `${label} (${modPath}): ${err?.message || err}`;
+    bootErrors.push(msg);
+    console.error(`[BOOT-ROUTE-ERROR] Failed to load ${msg}`);
+    if (err?.stack) console.error(err.stack);
+    const fallbackRouter = express.Router();
+    fallbackRouter.use((_req, res) => res.status(503).json({ success: false, message: `${label} temporarily unavailable` }));
+    return fallbackRouter;
+  }
+}
+
+const authRoutes = safeRequireRoute("auth", "./routes/auth");
+const passkeyRoutes = safeRequireRoute("passkey", "./routes/passkey");
+const uploadRoutes = safeRequireRoute("upload", "./routes/upload");
+const notesRoutes = safeRequireRoute("notes", "./routes/notes");
+const adminRoutes = safeRequireRoute("admin", "./routes/admin");
+const noticesRoutes = safeRequireRoute("notices", "./routes/notices");
+const p2pRoutes = safeRequireRoute("p2p", "./routes/p2p");
+const chatRoutes = safeRequireRoute("chat", "./routes/chat");
+const helpRoutes = safeRequireRoute("help", "./routes/help");
+const securityRoutes = safeRequireRoute("security", "./routes/security");
+const examRoutes = safeRequireRoute("exam", "./routes/exam");
+const pushRoutes = safeRequireRoute("push", "./routes/push");
+const aiRoutes = safeRequireRoute("ai", "./routes/ai");
 const { getSiteUrl, getVaultName, DEFAULT_DOMAIN } = require("./config/siteConfig");
 const { startAntiSleepService, getAntiSleepTelemetry } = require("./services/antiSleepService");
 const { requestTelemetryMiddleware } = require("./services/clusterTelemetryService");
-
-const app = express();
-const isRenderEnv = String(process.env.RENDER || "").toLowerCase() === "true";
-const parsedEnvPort = Number(process.env.PORT);
-const PORT = Number.isInteger(parsedEnvPort) && parsedEnvPort > 0 && parsedEnvPort < 65536
-  ? parsedEnvPort
-  : (isRenderEnv ? 10000 : 5000);
-// 🛡️ Render Port-Scanner Shield: On Render (RENDER=true), ALWAYS bind 0.0.0.0 so a stray HOST env var
-// (like localhost / 127.0.0.1 / hostname) can NEVER cause "No open ports detected" deploy timeouts.
-const HOST = isRenderEnv ? "0.0.0.0" : (process.env.HOST || "0.0.0.0");
 
 // Trust reverse proxy (Cloudflare / Render - full chain resolution)
 app.set("trust proxy", true);
@@ -308,6 +365,9 @@ app.all(["/health", "/api/health", "/api/anti-sleep-relay", "/api/keepalive", "/
   res.json({
     status: "online",
     service: "freestudymaterial",
+    port: activeBoundPort,
+    bootErrorsCount: bootErrors.length,
+    ...(bootErrors.length > 0 ? { bootErrors } : {}),
     epoch,
     wipeRequired,
     antiSleep: getAntiSleepTelemetry(),
@@ -619,43 +679,28 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start Server with Real-Time WebSocket Support
-const server = http.createServer(app);
-// 🛡️ Traffic Spike & Reverse Proxy Keep-Alive Hardening (Prevents 502 Bad Gateway under sudden bursts)
-server.keepAliveTimeout = 65000;
-server.headersTimeout = 66000;
-server.requestTimeout = 300000; // 300s (5 minutes) prevents cutting off slow mobile uploads and long PDF streams
-if (server.maxRequestsPerSocket !== undefined) {
-  server.maxRequestsPerSocket = 1000;
-}
+// Attach Real-Time WebSocket Support & Start Background Services once Early Bound TCP Socket is Listening
 try {
-  chatRoutes.initChatWebSocket(server);
+  if (chatRoutes && typeof chatRoutes.initChatWebSocket === "function") {
+    chatRoutes.initChatWebSocket(server);
+  }
 } catch (wsInitErr) {
+  bootErrors.push(`initChatWebSocket: ${wsInitErr.message}`);
   console.warn("[CHAT-WS] Non-fatal WebSocket attach warning:", wsInitErr.message);
 }
 
-const initialPort = Number(PORT);
-
-function startServer(portToTry, attempt = 1, hostToTry = HOST) {
-  server.once("error", (err) => {
-    if ((err.code === "EADDRNOTAVAIL" || err.code === "ENOTFOUND" || err.code === "EINVAL") && hostToTry !== "0.0.0.0") {
-      console.warn(`[SERVER] Host "${hostToTry}" unavailable (${err.code}). Falling back immediately to 0.0.0.0:${portToTry}...`);
-      startServer(portToTry, attempt, "0.0.0.0");
-    } else if ((err.code === "EADDRINUSE" || err.code === "EACCES") && attempt < 5) {
-      console.warn(`[SERVER] Port ${portToTry} unavailable (${err.code}). Auto-switching to ${portToTry + 1}...`);
-      startServer(portToTry + 1, attempt + 1, hostToTry);
-    } else {
-      console.error(`[SERVER] Fatal listen error on ${hostToTry}:${portToTry}:`, err.message);
-    }
-  });
-
-  // 🛡️ High-Concurrency TCP Backlog (2,048 Queue Depth): Prevents ECONNREFUSED under massive traffic surges
-  server.listen(portToTry, hostToTry, 2048, async () => {
-    const bound = server.address();
-    const boundHost = bound && typeof bound === "object" ? bound.address : hostToTry;
-    const boundPort = bound && typeof bound === "object" ? bound.port : portToTry;
-    console.log(`=======================================================`);
-    console.log(`⚡ ${getVaultName().toUpperCase()} RUNNING ON ${boundHost}:${boundPort}`);
+let backgroundServicesStarted = false;
+async function onServerListeningReady() {
+  if (backgroundServicesStarted) return;
+  backgroundServicesStarted = true;
+  const bound = server.address();
+  const boundHost = bound && typeof bound === "object" ? bound.address : HOST;
+  const boundPort = bound && typeof bound === "object" ? bound.port : activeBoundPort;
+  console.log(`=======================================================`);
+  console.log(`⚡ ${getVaultName().toUpperCase()} RUNNING ON ${boundHost}:${boundPort}`);
+  if (bootErrors.length > 0) {
+    console.warn(`[BOOT-SUMMARY] ⚠️ ${bootErrors.length} isolated route/init warning(s):`, bootErrors);
+  }
     console.log(`🌐 Domain: ${getSiteUrl()}`);
     console.log(`🧬 SHA-256 Deduplication: ENABLED`);
     console.log(`🗜️ PDF Compressor (pdf-lib): ENABLED`);
@@ -666,7 +711,7 @@ function startServer(portToTry, attempt = 1, hostToTry = HOST) {
 
     // 🛡️ 1. 24/7 Anti-Sleep Immortality Engine (STARTS IMMEDIATELY to guarantee Render stays 100% awake)
     try {
-      startAntiSleepService(portToTry);
+      startAntiSleepService(boundPort);
     } catch (antiSleepErr) {
       console.warn("[ANTI-SLEEP] Init warning:", antiSleepErr.message);
     }
@@ -773,9 +818,12 @@ function startServer(portToTry, attempt = 1, hostToTry = HOST) {
     } catch (warmerErr) {
       console.warn("[CACHE-WARMER] Init warning:", warmerErr.message);
     }
-  });
 }
 
-startServer(initialPort);
+if (serverListening || server.listening) {
+  onServerListeningReady();
+} else {
+  server.once("listening", onServerListeningReady);
+}
 
 module.exports = app;
