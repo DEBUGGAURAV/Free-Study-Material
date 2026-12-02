@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Trash2, Clock, Save, RefreshCw, Download, ShieldAlert, Database, Zap, HardDrive } from "lucide-react";
+import { Trash2, Clock, Save, RefreshCw, Download, ShieldAlert, Database, Zap, HardDrive, RotateCcw, Eye, Lock } from "lucide-react";
 import { api } from "../../../api";
 
 export default function TabDatabase(props) {
@@ -46,11 +46,26 @@ export default function TabDatabase(props) {
   const [googleBackupLoading, setGoogleBackupLoading] = useState(false);
   const [googleBackupStatus, setGoogleBackupStatus] = useState(null);
   const [googleBackupMsg, setGoogleBackupMsg] = useState(null);
+  const [googleSnapshots, setGoogleSnapshots] = useState([]);
+  const [recoverySource, setRecoverySource] = useState("snapshot");
+  const [selectedSnapshotId, setSelectedSnapshotId] = useState("latest");
+  const [recoveryMode, setRecoveryMode] = useState("merge");
+  const [recoveryPreview, setRecoveryPreview] = useState(null);
+  const [recoveryPreviewLoading, setRecoveryPreviewLoading] = useState(false);
+  const [recoveryRunning, setRecoveryRunning] = useState(false);
+  const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [showRecoveryPanel, setShowRecoveryPanel] = useState(false);
 
   const loadGoogleBackupStatus = async () => {
     try {
-      const res = await api.getGoogleDisasterStatus();
-      if (res?.success) setGoogleBackupStatus(res);
+      const [statusRes, snapsRes] = await Promise.all([
+        api.getGoogleDisasterStatus().catch(() => null),
+        api.getGoogleDisasterSnapshots().catch(() => null),
+      ]);
+      if (statusRes?.success) setGoogleBackupStatus(statusRes);
+      if (snapsRes?.success && Array.isArray(snapsRes.snapshots)) {
+        setGoogleSnapshots(snapsRes.snapshots);
+      }
     } catch (_) {}
   };
 
@@ -73,19 +88,84 @@ export default function TabDatabase(props) {
       if (res?.success) {
         setGoogleBackupMsg({
           type: "success",
-          text: `✅ Google Cloud Backup Completed! Snapshot: ${res.snapshotId} (${res.notesCount} notes, ${res.usersCount} users mirrored to Firestore).`,
+          text: `✅ Lossless Google Cloud Snapshot Saved! ID: ${res.snapshotId} (${res.notesCount} notes, ${res.usersCount} users, ${res.noticesCount || 0} notices, ${res.settingsCount || 0} settings • ${res.compressedKb || 0} KB gzip).`,
         });
         loadGoogleBackupStatus();
       } else {
         setGoogleBackupMsg({
           type: "error",
-          text: `❌ Google Backup failed: ${res?.error || "Unknown error"}`,
+          text: `❌ Google Backup failed: ${res?.error || res?.message || "Unknown error"}`,
         });
       }
     } catch (err) {
       setGoogleBackupMsg({ type: "error", text: err.message || "Backup failed" });
     } finally {
       setGoogleBackupLoading(false);
+    }
+  };
+
+  const handlePreviewFirebaseRecovery = async () => {
+    setRecoveryPreviewLoading(true);
+    setGoogleBackupMsg(null);
+    setRecoveryPreview(null);
+    try {
+      const res = await api.previewGoogleDisasterRecovery({
+        source: recoverySource,
+        snapshotId: recoverySource === "snapshot" ? selectedSnapshotId : "legacy_firestore_root",
+      });
+      if (res?.success) {
+        setRecoveryPreview(res);
+      } else {
+        setGoogleBackupMsg({
+          type: "error",
+          text: `❌ Dry-Run Preview failed: ${res?.message || res?.error || "Unable to read Firebase backup"}`,
+        });
+      }
+    } catch (err) {
+      setGoogleBackupMsg({ type: "error", text: err.message || "Preview failed" });
+    } finally {
+      setRecoveryPreviewLoading(false);
+    }
+  };
+
+  const handleExecuteFirebaseRecovery = async () => {
+    if (!recoveryPassword.trim()) {
+      setGoogleBackupMsg({
+        type: "error",
+        text: "🔒 Enter Master Admin password to authorize Cluster Recovery from Firebase.",
+      });
+      return;
+    }
+    setRecoveryRunning(true);
+    setGoogleBackupMsg(null);
+    try {
+      const res = await api.restoreFromGoogleDisasterBackup({
+        source: recoverySource,
+        snapshotId: recoverySource === "snapshot" ? selectedSnapshotId : "legacy_firestore_root",
+        mode: recoveryMode,
+        password: recoveryPassword,
+      });
+      if (res?.success) {
+        const syncedNodes = Array.isArray(res.clusterNodesSync)
+          ? res.clusterNodesSync.map((n) => `${n.origin.replace(/^https?:\/\//, "")}: ${n.status}`).join(", ")
+          : "Cluster synced";
+        setGoogleBackupMsg({
+          type: "success",
+          text: `✅ Cluster Recovery Complete (${res.totalRestored || 0} records restored via ${res.nodeId || "Primary"} in ${res.durationMs || 0}ms). Turso & Nodes synced: ${syncedNodes}`,
+        });
+        setRecoveryPassword("");
+        setRecoveryPreview(null);
+        loadGoogleBackupStatus();
+      } else {
+        setGoogleBackupMsg({
+          type: "error",
+          text: `❌ Recovery failed: ${res?.message || res?.error || "Unknown error"}`,
+        });
+      }
+    } catch (err) {
+      setGoogleBackupMsg({ type: "error", text: err.message || "Recovery failed" });
+    } finally {
+      setRecoveryRunning(false);
     }
   };
 
@@ -270,6 +350,24 @@ export default function TabDatabase(props) {
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                     <button
                       type="button"
+                      onClick={() => setShowRecoveryPanel((prev) => !prev)}
+                      className="btn-secondary"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                        fontSize: "0.8rem",
+                        padding: "7px 14px",
+                        borderColor: showRecoveryPanel ? "rgba(56, 189, 248, 0.7)" : "rgba(148, 163, 184, 0.35)",
+                        color: showRecoveryPanel ? "#38bdf8" : "#e2e8f0",
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      <span>{showRecoveryPanel ? "Hide Cluster Recovery" : "♻️ Recover from Firebase"}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={handleTriggerGoogleBackup}
                       disabled={googleBackupLoading}
                       className="btn-primary"
@@ -309,11 +407,11 @@ export default function TabDatabase(props) {
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", fontSize: "0.76rem", background: "rgba(0,0,0,0.25)", padding: "10px 12px", borderRadius: "8px" }}>
                   <div>
                     <span style={{ color: "var(--text-dim)" }}>Cloud Region &amp; Engine: </span>
-                    <strong style={{ color: "#fff" }}>Google Cloud (asia-south1 Mumbai)</strong>
+                    <strong style={{ color: "#fff" }}>Google Cloud (V2 Lossless Gzip)</strong>
                   </div>
                   <div>
-                    <span style={{ color: "var(--text-dim)" }}>Automated Schedule: </span>
-                    <strong style={{ color: "#38bdf8" }}>Daily 03:30 AM IST (1 write/day)</strong>
+                    <span style={{ color: "var(--text-dim)" }}>Cluster Schedule: </span>
+                    <strong style={{ color: "#38bdf8" }}>Daily 03:30 AM IST (1 Node Locked)</strong>
                   </div>
                   <div>
                     <span style={{ color: "var(--text-dim)" }}>Last Mirror Snapshot: </span>
@@ -321,7 +419,174 @@ export default function TabDatabase(props) {
                       {googleBackupStatus?.lastBackup?.timestamp ? new Date(googleBackupStatus.lastBackup.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Ready for Initial Sync"}
                     </strong>
                   </div>
+                  <div>
+                    <span style={{ color: "var(--text-dim)" }}>Last Cluster Recovery: </span>
+                    <strong style={{ color: googleBackupStatus?.lastRestore?.timestamp ? "#38bdf8" : "#94a3b8" }}>
+                      {googleBackupStatus?.lastRestore?.timestamp
+                        ? `${new Date(googleBackupStatus.lastRestore.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} (${googleBackupStatus.lastRestore.totalRestored || 0} docs)`
+                        : "None Executed"}
+                    </strong>
+                  </div>
                 </div>
+
+                {showRecoveryPanel && (
+                  <div
+                    style={{
+                      marginTop: "12px",
+                      padding: "14px",
+                      borderRadius: "10px",
+                      background: "rgba(2, 6, 23, 0.72)",
+                      border: "1px solid rgba(56, 189, 248, 0.35)",
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                      <div>
+                        <div style={{ fontWeight: 800, color: "#38bdf8", fontSize: "0.86rem" }}>
+                          ♻️ Cluster-Safe Firebase Recovery Console (MongoDB Atlas + 3-Node Auto Cache Sync)
+                        </div>
+                        <div style={{ fontSize: "0.72rem", color: "#94a3b8", marginTop: "2px" }}>
+                          Executes atomically on 1 cluster node, restores into shared MongoDB Atlas, and auto-refreshes Turso + all 3 Render nodes.
+                        </div>
+                      </div>
+                      <span style={{ fontSize: "0.7rem", padding: "2px 8px", borderRadius: "999px", background: "rgba(56, 189, 248, 0.14)", color: "#7dd3fc", fontWeight: 700 }}>
+                        {googleSnapshots.length} Snapshot{googleSnapshots.length === 1 ? "" : "s"} Available
+                      </span>
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px", marginBottom: "10px" }}>
+                      <div>
+                        <label style={{ display: "block", fontSize: "0.72rem", color: "#cbd5e1", fontWeight: 700, marginBottom: "4px" }}>
+                          1. Recovery Source
+                        </label>
+                        <select
+                          className="form-input"
+                          value={recoverySource}
+                          onChange={(e) => {
+                            setRecoverySource(e.target.value);
+                            setRecoveryPreview(null);
+                          }}
+                          style={{ width: "100%", fontSize: "0.78rem", padding: "7px 10px" }}
+                        >
+                          <option value="snapshot">Firebase Disaster Snapshot (Point-in-Time)</option>
+                          <option value="legacy_root">Legacy Firestore Root Collections (notes/users/notices)</option>
+                        </select>
+                      </div>
+
+                      {recoverySource === "snapshot" && (
+                        <div>
+                          <label style={{ display: "block", fontSize: "0.72rem", color: "#cbd5e1", fontWeight: 700, marginBottom: "4px" }}>
+                            2. Select Snapshot
+                          </label>
+                          <select
+                            className="form-input"
+                            value={selectedSnapshotId}
+                            onChange={(e) => {
+                              setSelectedSnapshotId(e.target.value);
+                              setRecoveryPreview(null);
+                            }}
+                            style={{ width: "100%", fontSize: "0.78rem", padding: "7px 10px" }}
+                          >
+                            <option value="latest">Latest Snapshot (Auto-Select)</option>
+                            {googleSnapshots.map((snap) => (
+                              <option key={snap.id} value={snap.id}>
+                                {snap.createdAt ? new Date(snap.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : snap.id} • {snap.notesCount}N/{snap.usersCount}U ({snap.formatVersion === "v2_gzip_lossless" ? `V2 ${snap.compressedKb || 0}KB` : "V1"})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div>
+                        <label style={{ display: "block", fontSize: "0.72rem", color: "#cbd5e1", fontWeight: 700, marginBottom: "4px" }}>
+                          3. Restore Mode
+                        </label>
+                        <select
+                          className="form-input"
+                          value={recoveryMode}
+                          onChange={(e) => setRecoveryMode(e.target.value)}
+                          style={{ width: "100%", fontSize: "0.78rem", padding: "7px 10px" }}
+                        >
+                          <option value="merge">Safe Merge (Recommended — Keeps Newer Data)</option>
+                          <option value="replace">Full Rollback (Replace Matching Docs)</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    {recoveryPreview && (
+                      <div
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "8px",
+                          marginBottom: "10px",
+                          background: "rgba(16, 185, 129, 0.1)",
+                          border: "1px solid rgba(16, 185, 129, 0.3)",
+                          fontSize: "0.76rem",
+                          color: "#e2e8f0",
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, color: "#34d399", marginBottom: "6px" }}>
+                          🔍 Dry-Run Preview Ready: {recoveryPreview.totalDocs} Total Records ({recoveryPreview.formatVersion})
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                          {Object.entries(recoveryPreview.counts || {}).map(([col, cnt]) => (
+                            <span key={col} style={{ background: "rgba(15, 23, 42, 0.8)", border: "1px solid rgba(52, 211, 153, 0.25)", padding: "3px 8px", borderRadius: "6px" }}>
+                              <strong>{col}:</strong> {cnt}
+                            </span>
+                          ))}
+                        </div>
+                        {recoveryPreview.warning && (
+                          <div style={{ marginTop: "6px", color: "#fbbf24", fontWeight: 600 }}>
+                            ⚠️ {recoveryPreview.warning}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        onClick={handlePreviewFirebaseRecovery}
+                        disabled={recoveryPreviewLoading || recoveryRunning}
+                        className="btn-secondary"
+                        style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.78rem", padding: "7px 12px" }}
+                      >
+                        <Eye size={14} />
+                        <span>{recoveryPreviewLoading ? "Scanning Firebase..." : "Dry-Run Preview"}</span>
+                      </button>
+
+                      <div style={{ position: "relative", flex: 1, minWidth: "200px" }}>
+                        <Lock size={13} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }} />
+                        <input
+                          type="password"
+                          className="form-input"
+                          placeholder="Master Admin Password to Authorize Restore"
+                          value={recoveryPassword}
+                          onChange={(e) => setRecoveryPassword(e.target.value)}
+                          style={{ width: "100%", padding: "7px 10px 7px 30px", fontSize: "0.78rem" }}
+                        />
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleExecuteFirebaseRecovery}
+                        disabled={recoveryRunning || !recoveryPassword.trim()}
+                        className="btn-primary"
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "0.78rem",
+                          padding: "7px 14px",
+                          background: "linear-gradient(135deg, #0284c7, #2563eb)",
+                          borderColor: "rgba(56, 189, 248, 0.5)",
+                        }}
+                      >
+                        <RotateCcw size={14} className={recoveryRunning ? "spinner" : ""} />
+                        <span>{recoveryRunning ? "Restoring Cluster..." : "Restore Cluster Now"}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* DATABASE RETENTION & INACTIVITY AUTO-DELETE MANAGER */}

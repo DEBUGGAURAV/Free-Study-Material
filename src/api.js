@@ -2109,10 +2109,25 @@ export const api = {
     return `/api/admin/database/export${token ? `?token=${encodeURIComponent(token)}` : ""}`;
   },
 
-  // 🛡️ Google Cloud Firestore Disaster Recovery Mirror
+  // 🛡️ Google Cloud Firestore Disaster Recovery Mirror & Cluster Restore
   triggerGoogleDisasterBackup: () => request("/admin/database/google-backup", { method: "POST" }),
   getGoogleDisasterStatus: () => request("/admin/database/google-backup/status"),
   getGoogleDisasterSnapshots: () => request("/admin/database/google-backup/snapshots"),
+  previewGoogleDisasterRecovery: (payload) =>
+    request("/admin/database/google-backup/preview", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+  restoreFromGoogleDisasterBackup: (payload) =>
+    request("/admin/database/google-backup/restore", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+  refreshClusterDatabaseCaches: (refreshTurso = true) =>
+    request("/admin/database/cluster-cache-refresh", {
+      method: "POST",
+      body: JSON.stringify({ refreshTurso }),
+    }),
 
   // Security Bot Controls
   getSecurityBotSettings: () => request("/admin/security-bot/settings"),
@@ -2424,11 +2439,11 @@ export const api = {
 
   // ðŸ”‘ Passkey / WebAuthn Biometrics (Face ID, Fingerprint, Windows Hello)
   getPasskeyRegisterOptions: () => request("/auth/passkey/register-options"),
-  verifyPasskeyRegister: async (credential, deviceName, context = "") => {
+  verifyPasskeyRegister: async (credential, deviceName, context = "", challengeToken = "") => {
     const specs = await getClientDeviceSpecsAsync();
     return request("/auth/passkey/register-verify", {
       method: "POST",
-      body: JSON.stringify({ credential, deviceName, context, deviceSpecs: specs }),
+      body: JSON.stringify({ credential, deviceName, context, challengeToken, deviceSpecs: specs }),
     });
   },
   getPasskeyLoginOptions: (email = "") =>
@@ -2436,11 +2451,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email: email || "" }),
     }),
-  verifyPasskeyLogin: async (credential, challenge) => {
+  verifyPasskeyLogin: async (credential, challenge, challengeToken = "") => {
     const specs = await getClientDeviceSpecsAsync();
     const data = await request("/auth/passkey/login-verify", {
       method: "POST",
-      body: JSON.stringify({ credential, challenge, deviceSpecs: specs }),
+      body: JSON.stringify({ credential, challenge, challengeToken, deviceSpecs: specs }),
     });
     if (data.user) {
       setCurrentUser(data.user);

@@ -3669,6 +3669,55 @@ router.get("/database/google-backup/snapshots", authenticateToken, checkAdminOrP
   }
 });
 
+router.post("/database/google-backup/preview", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
+  try {
+    const { source = "snapshot", snapshotId = "latest", collections = null } = req.body || {};
+    const { previewFirebaseRecovery } = require("../services/googleCloudDisasterRecoveryService");
+    const preview = await previewFirebaseRecovery({ source, snapshotId, collections });
+    return res.json(preview);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/database/google-backup/restore", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
+  try {
+    const { source = "snapshot", snapshotId = "latest", mode = "merge", collections = null, password = "" } = req.body || {};
+
+    if (!password || typeof password !== "string") {
+      return res.status(400).json({ success: false, message: "Master Admin password is required to execute Cluster Recovery." });
+    }
+    const isValid = await verifyAdminPassword(req.user, password);
+    if (!isValid) {
+      return res.status(403).json({ success: false, message: "Invalid Master Admin password. Recovery aborted." });
+    }
+
+    const { executeFirebaseClusterRecovery } = require("../services/googleCloudDisasterRecoveryService");
+    const result = await executeFirebaseClusterRecovery({
+      source,
+      snapshotId,
+      mode: mode === "replace" ? "replace" : "merge",
+      collections: Array.isArray(collections) && collections.length > 0 ? collections : null,
+      triggeredBy: `Master Admin (${req.user?.email || "Admin"})`,
+      authHeader: req.headers.authorization || "",
+    });
+    return res.status(result.success ? 200 : 409).json(result);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/database/cluster-cache-refresh", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
+  try {
+    const { refreshTurso = false } = req.body || {};
+    const { refreshLocalAndTursoCaches } = require("../services/googleCloudDisasterRecoveryService");
+    const syncRes = await refreshLocalAndTursoCaches({ refreshTurso: Boolean(refreshTurso) });
+    return res.json({ success: true, ...syncRes });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.get("/database/export", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
   try {
     if (!checkDb(res, "DB unavailable")) return;
