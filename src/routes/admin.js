@@ -3239,7 +3239,7 @@ router.get("/system/software", authenticateToken, checkAdminOrPermission("all"),
       mongoTelemetry = {
         configured: Boolean(process.env.MONGODB_URI),
         status: process.env.MONGODB_URI ? "Connected (Cluster Active - MaxPool: 20)" : "Standby Mode",
-        maskedUri: "mongodb+srv://jnplotus_db_user:****@fsm-cluster",
+        maskedUri: "mongodb+srv://<cluster-user>:****@fsm-cluster",
         hotBufferCount: 0,
         poolSize: 20,
         maxAllowedConnections: 500,

@@ -1191,7 +1191,7 @@ export default function TabSoftware(props) {
                     <div style={{ display: "flex", justifyContent: "space-between" }}>
                       <span style={{ color: "var(--text-dim)" }}>Cluster URI:</span>
                       <span style={{ color: "var(--text-muted)", fontFamily: "monospace", fontSize: "0.72rem" }}>
-                        {softwareInfo?.mongoDatabase?.maskedUri || "mongodb+srv://jnplotus_db_user:****@fsm-cluster"}
+                        {softwareInfo?.mongoDatabase?.maskedUri || "mongodb+srv://<cluster-user>:****@fsm-cluster"}
                       </span>
                     </div>
 

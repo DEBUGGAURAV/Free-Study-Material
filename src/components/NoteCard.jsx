@@ -239,7 +239,7 @@ function NoteCard({
     playSuccess();
     recordCampusShare(note);
 
-    const noteUrl = `${window.location.origin}/?note=${note.id}`;
+    const noteUrl = `${window.location.origin}/note/${encodeURIComponent(note.id)}`;
 
     // Directly open device's native share option with PNG poster + clean text & single link
     try {
