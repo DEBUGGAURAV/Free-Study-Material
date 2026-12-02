@@ -132,7 +132,7 @@ async function generateQrPngBytes(targetUrl) {
   return null;
 }
 
-function runBrandingInWorker(pdfBuffer, qrPngBytes, telegramQrPngBytes, meta) {
+function runBrandingInWorker(pdfBuffer, qrPngBytes, siteQrPngBytes, telegramQrPngBytes, meta) {
   return new Promise((resolve, reject) => {
     if (typeof Worker === "undefined") {
       return reject(new Error("Web Worker unavailable"));
@@ -182,6 +182,12 @@ function runBrandingInWorker(pdfBuffer, qrPngBytes, telegramQrPngBytes, meta) {
     // Clone buffers before transferring so caller's original buffer stays completely intact for fallback!
     const pdfCopy = pdfBuffer.slice(0);
     const qrCopy = qrPngBytes ? qrPngBytes.buffer.slice(qrPngBytes.byteOffset, qrPngBytes.byteOffset + qrPngBytes.byteLength) : null;
+    const siteQrCopy = siteQrPngBytes
+      ? siteQrPngBytes.buffer.slice(
+          siteQrPngBytes.byteOffset,
+          siteQrPngBytes.byteOffset + siteQrPngBytes.byteLength
+        )
+      : null;
     const tgQrCopy = telegramQrPngBytes
       ? telegramQrPngBytes.buffer.slice(
           telegramQrPngBytes.byteOffset,
@@ -190,9 +196,17 @@ function runBrandingInWorker(pdfBuffer, qrPngBytes, telegramQrPngBytes, meta) {
       : null;
     const transferList = [pdfCopy];
     if (qrCopy) transferList.push(qrCopy);
+    if (siteQrCopy) transferList.push(siteQrCopy);
     if (tgQrCopy) transferList.push(tgQrCopy);
     worker.postMessage(
-      { id: Date.now(), pdfBuffer: pdfCopy, qrPngBuffer: qrCopy, telegramQrPngBuffer: tgQrCopy, meta },
+      {
+        id: Date.now(),
+        pdfBuffer: pdfCopy,
+        qrPngBuffer: qrCopy,
+        siteQrPngBuffer: siteQrCopy,
+        telegramQrPngBuffer: tgQrCopy,
+        meta,
+      },
       transferList
     );
   });
@@ -239,14 +253,15 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
       telegramUrl,
     };
 
-    const [qrPngBytes, telegramQrPngBytes] = await Promise.all([
+    const [qrPngBytes, siteQrPngBytes, telegramQrPngBytes] = await Promise.all([
       generateQrPngBytes(noteUrl),
+      generateQrPngBytes(origin),
       generateQrPngBytes(telegramUrl),
     ]);
 
     // Attempt 1: Off-main-thread Web Worker (zero UI jank!)
     try {
-      const workerRes = await runBrandingInWorker(arrayBuffer, qrPngBytes, telegramQrPngBytes, meta);
+      const workerRes = await runBrandingInWorker(arrayBuffer, qrPngBytes, siteQrPngBytes, telegramQrPngBytes, meta);
       if (workerRes?.buffer && workerRes.buffer.byteLength > 200) {
         return workerRes;
       }
@@ -258,6 +273,7 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
     const inlineRes = await applyPdfBrandingCore({
       pdfBytes: new Uint8Array(arrayBuffer.slice(0)),
       qrPngBytes,
+      siteQrPngBytes,
       telegramQrPngBytes,
       meta,
     });

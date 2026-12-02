@@ -5,12 +5,13 @@
 import { applyPdfBrandingCore } from "./pdfBrandingCore";
 
 self.onmessage = async (event) => {
-  const { id, pdfBuffer, qrPngBuffer, telegramQrPngBuffer, meta } = event.data || {};
+  const { id, pdfBuffer, qrPngBuffer, siteQrPngBuffer, telegramQrPngBuffer, meta } = event.data || {};
   try {
     const pdfBytes = new Uint8Array(pdfBuffer);
     const qrPngBytes = qrPngBuffer ? new Uint8Array(qrPngBuffer) : null;
+    const siteQrPngBytes = siteQrPngBuffer ? new Uint8Array(siteQrPngBuffer) : null;
     const telegramQrPngBytes = telegramQrPngBuffer ? new Uint8Array(telegramQrPngBuffer) : null;
-    const result = await applyPdfBrandingCore({ pdfBytes, qrPngBytes, telegramQrPngBytes, meta });
+    const result = await applyPdfBrandingCore({ pdfBytes, qrPngBytes, siteQrPngBytes, telegramQrPngBytes, meta });
     const outBuffer = result.bytes.buffer.slice(
       result.bytes.byteOffset,
       result.bytes.byteOffset + result.bytes.byteLength

@@ -515,6 +515,7 @@ function addPdfLinkAnnotation(pdfDoc, page, { x, y, width, height, url, PDFName,
 export async function applyPdfBrandingCore({
   pdfBytes,
   qrPngBytes = null,
+  siteQrPngBytes = null,
   telegramQrPngBytes = null,
   meta = {},
 }) {
@@ -548,6 +549,17 @@ export async function applyPdfBrandingCore({
         qrImage = null;
       }
     }
+
+    // Embed the Main Website Portal QR PNG ONCE (used on Front & Back Cover portal cards so users open the homepage!)
+    let siteQrImage = null;
+    if (siteQrPngBytes && siteQrPngBytes.byteLength > 50) {
+      try {
+        siteQrImage = await pdfDoc.embedPng(siteQrPngBytes);
+      } catch (_) {
+        siteQrImage = null;
+      }
+    }
+    const coverPortalQrImage = siteQrImage || qrImage;
 
     // Embed the Telegram Community QR PNG ONCE (shared across Front & Back Cover)
     let telegramQrImage = null;
@@ -995,7 +1007,7 @@ export async function applyPdfBrandingCore({
     const rightCardX = leftCardX + subCardW + subGap;
     const dualQrBox = 94;
 
-    // --- LEFT CARD: LIVE NOTE / CLOUD VAULT QR ---
+    // --- LEFT CARD: MAIN WEBSITE PORTAL QR (Opens main homepage directly!) ---
     drawRoundedRect(coverPage, {
       x: leftCardX,
       y: subCardY,
@@ -1011,22 +1023,22 @@ export async function applyPdfBrandingCore({
     const lQrX = leftCardX + 13;
     const lQrY = subCardY + (subCardH - dualQrBox) / 2;
     drawRoundedRect(coverPage, { x: lQrX, y: lQrY, width: dualQrBox, height: dualQrBox, radius: 7, color: cWhite });
-    if (qrImage) {
+    if (coverPortalQrImage) {
       const innerQ = dualQrBox - 10;
-      coverPage.drawImage(qrImage, { x: lQrX + 5, y: lQrY + 5, width: innerQ, height: innerQ });
+      coverPage.drawImage(coverPortalQrImage, { x: lQrX + 5, y: lQrY + 5, width: innerQ, height: innerQ });
     }
     drawScannerBrackets(coverPage, { x: lQrX, y: lQrY, size: dualQrBox, arm: 13, thickness: 2, gap: 4.5, color: cCyanBright });
 
     const lInfoX = lQrX + dualQrBox + 14;
-    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + subCardH - 30, width: 92, height: 17, radius: 8.5, color: cCyan });
-    coverPage.drawText("LIVE NOTE PASS", { x: lInfoX + 11, y: subCardY + subCardH - 24, size: 7.4, font: fontBold, color: cNavyHero });
+    drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + subCardH - 30, width: 98, height: 17, radius: 8.5, color: cCyan });
+    coverPage.drawText("WEB PORTAL PASS", { x: lInfoX + 10, y: subCardY + subCardH - 24, size: 7.3, font: fontBold, color: cNavyHero });
     coverPage.drawText("Scan & Revise", { x: lInfoX, y: subCardY + subCardH - 52, size: 11.8, font: fontBold, color: cWhite });
     coverPage.drawText("Smart Cloud Vault", { x: lInfoX, y: subCardY + subCardH - 68, size: 9.4, font: fontBold, color: cCyanBright });
     coverPage.drawText("PYQs, Flashcards", { x: lInfoX, y: subCardY + subCardH - 87, size: 8.2, font: fontRegular, color: cIceText });
     coverPage.drawText("& AI Revision Pod", { x: lInfoX, y: subCardY + subCardH - 99, size: 8.2, font: fontRegular, color: cIceText });
     drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + 14, width: 100, height: 24, radius: 7, color: cPrimary });
-    coverPage.drawText("OPEN NOTE >>", { x: lInfoX + 16, y: subCardY + 23, size: 8.4, font: fontBold, color: cWhite });
-    addLink(coverPage, { x: leftCardX, y: subCardY, width: subCardW, height: subCardH }, noteUrl);
+    coverPage.drawText("OPEN PORTAL >>", { x: lInfoX + 11, y: subCardY + 23, size: 8.2, font: fontBold, color: cWhite });
+    addLink(coverPage, { x: leftCardX, y: subCardY, width: subCardW, height: subCardH }, siteUrl);
 
     // --- RIGHT CARD: TELEGRAM COMMUNITY QR (https://t.me/AKTUNOTESGROUP) ---
     drawRoundedRect(coverPage, {
@@ -1506,9 +1518,9 @@ export async function applyPdfBrandingCore({
     const blQrX = bLeftX + 13;
     const blQrY = bSubY + (bSubH - bQrSize) / 2;
     drawRoundedRect(backPage, { x: blQrX, y: blQrY, width: bQrSize, height: bQrSize, radius: 7, color: cWhite });
-    if (qrImage) {
+    if (coverPortalQrImage) {
       const iq = bQrSize - 10;
-      backPage.drawImage(qrImage, { x: blQrX + 5, y: blQrY + 5, width: iq, height: iq });
+      backPage.drawImage(coverPortalQrImage, { x: blQrX + 5, y: blQrY + 5, width: iq, height: iq });
     }
     drawScannerBrackets(backPage, { x: blQrX, y: blQrY, size: bQrSize, arm: 13, thickness: 2, gap: 4.5, color: cCyanBright });
 
