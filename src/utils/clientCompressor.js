@@ -137,12 +137,14 @@ export async function compressPdfClient(file, onProgress = () => {}, options = {
     return { file, originalSize, compressedSize: originalSize, savingsPercent: 0, isCompressed: false };
   }
 
-  // 🛡️ Safe Memory Guard: Bypass client WASM if file is >120MB or on low-memory devices (<=2GB RAM)
-  const isLowMemoryPhone = typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 2;
-  const maxSafeSize = isLowMemoryPhone ? 70 * 1024 * 1024 : 120 * 1024 * 1024;
+  // ⚡ High-Speed Mobile Guard:
+  // pdf-lib object-stream packing only trims metadata/xrefs (never re-encodes scanned JPEG images).
+  // Bypass >12MB PDFs (>8MB on <=4GB RAM phones) so 25MB-2GB notes stream IMMEDIATELY with 0s delay & 0MB RAM spike!
+  const isLowMemoryPhone = typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 4;
+  const maxSafeSize = isLowMemoryPhone ? 8 * 1024 * 1024 : 12 * 1024 * 1024;
 
   if (originalSize > maxSafeSize) {
-    onProgress(100, `Large document (${(originalSize / (1024 * 1024)).toFixed(0)}MB): Direct high-speed async stream.`);
+    onProgress(100, `⚡ Direct High-Speed Stream (${(originalSize / (1024 * 1024)).toFixed(1)} MB) — zero client delay`);
     return { file, originalSize, compressedSize: originalSize, savingsPercent: 0, isCompressed: false };
   }
 
@@ -178,8 +180,11 @@ export async function compressPdfClient(file, onProgress = () => {}, options = {
     const compressedSize = compressedBytes.length;
     onProgress(90, 'Verifying compression efficiency...');
 
-    if (compressedSize < originalSize) {
-      const savingsPercent = Math.round(((originalSize - compressedSize) / originalSize) * 100);
+    const savedBytes = originalSize - compressedSize;
+    const savingsPercent = originalSize > 0 ? Math.round((savedBytes / originalSize) * 100) : 0;
+
+    // Only keep compressed copy if it saves meaningful bandwidth (>=5% AND >=100KB)
+    if (savingsPercent >= 5 && savedBytes >= 100 * 1024) {
       const optimizedBlob = new Blob([compressedBytes], { type: 'application/pdf' });
       const optimizedFile = new File([optimizedBlob], file.name, {
         type: 'application/pdf',
@@ -198,8 +203,8 @@ export async function compressPdfClient(file, onProgress = () => {}, options = {
       };
     }
 
-    // Already optimal
-    onProgress(100, 'File already maximally compressed.');
+    // Already optimal -> send original File directly (zero duplicate Blob allocation)
+    onProgress(100, '⚡ Ready for Direct High-Speed Transfer');
     return {
       file,
       originalSize,

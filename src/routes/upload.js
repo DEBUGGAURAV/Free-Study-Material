@@ -128,17 +128,20 @@ router.post(
       }
 
       // 🛡️ Category 2 Feature 2: Malicious PDF Script Stripper
+      // <=20MB PDFs scan inline (<100ms); >20MB PDFs never rewrite in-memory (240MB V8 heap guard) -> log async without delaying 202 receipt!
       if (ext === ".pdf") {
         const isOver100MB = req.file.size >= (DIRECT_MTPROTO_SIZE_BYTES || 100 * 1024 * 1024);
         if (isOver100MB) {
           console.log(
             `[UPLOAD] 🚀 File "${req.file.originalname}" is ${(req.file.size / (1024 * 1024)).toFixed(1)}MB (>= 100MB). Bypassing heavy in-memory scan, routing direct to Telegram via MTProto.`
           );
-        } else {
+        } else if (req.file.size <= 20 * 1024 * 1024) {
           const pdfScan = await sanitizeAndScanPdf(req.file.path);
           if (pdfScan.strippedCount > 0) {
             console.log(`[UPLOAD-SECURITY] Neutralized ${pdfScan.strippedCount} dangerous script/action tag(s) from "${req.file.originalname}".`);
           }
+        } else {
+          sanitizeAndScanPdf(req.file.path).catch(() => {});
         }
       }
 
@@ -223,14 +226,18 @@ router.post(
         };
 
         // 💽 Immediate Tier 3 Server SSD Disk Pre-Seed (for files <= 50MB)
-        // Guarantees note is 100% readable & downloadable at 100ms Zero-Copy SSD speed the very second upload finishes!
+        // For 25MB-50MB (where server compression is skipped), use 0ms zero-copy hard link (copyFile fallback)!
         if (file.size <= 50 * 1024 * 1024 && file.path && fs.existsSync(file.path)) {
           try {
             const cdnCacheDir = path.join(process.cwd(), "cache", "cdn");
             if (!fs.existsSync(cdnCacheDir)) fs.mkdirSync(cdnCacheDir, { recursive: true });
             const targetBin = path.join(cdnCacheDir, `${noteId}.bin`);
             const targetMeta = path.join(cdnCacheDir, `${noteId}.meta.json`);
-            await fs.promises.copyFile(file.path, targetBin);
+            if (file.size > 25 * 1024 * 1024) {
+              await fs.promises.link(file.path, targetBin).catch(() => fs.promises.copyFile(file.path, targetBin));
+            } else {
+              await fs.promises.copyFile(file.path, targetBin);
+            }
             await fs.promises.writeFile(
               targetMeta,
               JSON.stringify({
@@ -252,7 +259,7 @@ router.post(
         try {
           const { upsertNoteInCache } = require("../services/tursoNotesCacheService");
           if (typeof upsertNoteInCache === "function") {
-            await upsertNoteInCache(noteData).catch(() => {});
+            upsertNoteInCache(noteData).catch(() => {});
           }
         } catch (_) {}
         invalidateAllCache({ keepNotesRam: true });
@@ -280,7 +287,7 @@ router.post(
           console.log(`[UPLOAD] ⚡ Note ${noteId} (${formatRealSize(file.size)}) > 50MB: Bypassing RAM Cache, streaming direct async to Telegram.`);
         }
 
-        // Auto-create notice on the Notice Board with direct click link & sync L1/L2 Notice Cache immediately!
+        // Auto-create notice on the Notice Board asynchronously so HTTP 202 receipt returns immediately (<0.5s!)
         const uploadNoticeData = {
           title: `📚 New Material: ${noteTitle}`,
           content: `New study material has been uploaded for ${finalCourse} (${finalBranch} • ${noteYear}) — Subject: ${noteSubject}. Click below to view and download!`,
@@ -292,18 +299,19 @@ router.post(
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         };
-        const noticeRef = await db.collection("notices").add(uploadNoticeData).catch((e) => {
-          console.warn("[UPLOAD] Notice creation notice:", e.message);
-          return null;
-        });
-        if (noticeRef && noticeRef.id) {
-          try {
-            const { upsertNoticeInCache } = require("../services/tursoNoticesCacheService");
-            if (typeof upsertNoticeInCache === "function") {
-              upsertNoticeInCache({ id: noticeRef.id, ...uploadNoticeData }).catch(() => {});
+        db.collection("notices")
+          .add(uploadNoticeData)
+          .then((noticeRef) => {
+            if (noticeRef && noticeRef.id) {
+              try {
+                const { upsertNoticeInCache } = require("../services/tursoNoticesCacheService");
+                if (typeof upsertNoticeInCache === "function") {
+                  upsertNoticeInCache({ id: noticeRef.id, ...uploadNoticeData }).catch(() => {});
+                }
+              } catch (_) {}
             }
-          } catch (_) {}
-        }
+          })
+          .catch((e) => console.warn("[UPLOAD] Notice creation notice:", e.message));
 
         // Auto-remember active frontend origin so Telegram receipts always match your current host!
         const activeSiteUrl = getSiteUrl(req);

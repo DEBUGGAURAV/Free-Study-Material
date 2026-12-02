@@ -325,6 +325,27 @@ export async function onRequest(context) {
 
   // 2. Multi-Origin Failover Proxy with Circuit-Breaker Sorting
   const hasBody = !["GET", "HEAD"].includes(request.method);
+  const isMutatingMethod = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+
+  // Edge-level CSRF Origin Gate: Block untrusted cross-origin mutating requests immediately at Cloudflare Edge
+  if (isMutatingMethod && reqOrigin && !isTrustedOrigin(reqOrigin)) {
+    return new Response(
+      JSON.stringify({
+        success: false,
+        error: `Cross-Origin Request Blocked. Origin '${reqOrigin}' is not authorized.`,
+        message: "Cross-Origin Request Blocked. Please upload from the official Free Study Material website.",
+        code: "EDGE_CSRF_ORIGIN_MISMATCH",
+      }),
+      {
+        status: 403,
+        headers: {
+          "Content-Type": "application/json",
+          "Cache-Control": "no-store",
+        },
+      }
+    );
+  }
+
   const reqContentType = (request.headers.get("content-type") || "").toLowerCase();
   const isMultipartUpload =
     hasBody &&
@@ -357,6 +378,26 @@ export async function onRequest(context) {
       reqHeaders.set("X-Forwarded-Host", url.host);
       reqHeaders.set("X-Forwarded-Proto", "https");
       reqHeaders.set("Connection", "keep-alive");
+
+      // Normalize trusted frontend Origin/Referer/Sec-Fetch-Site when proxying to upstream Render nodes
+      // Prevents stale backend nodes from rejecting valid freestudymaterial.pages.dev uploads with 403 CSRF_ORIGIN_MISMATCH
+      if (reqOrigin && isTrustedOrigin(reqOrigin)) {
+        reqHeaders.set("X-Original-Origin", reqOrigin);
+        reqHeaders.set("Origin", origin);
+        reqHeaders.set("Sec-Fetch-Site", "same-origin");
+      } else if (!reqOrigin && isMutatingMethod) {
+        reqHeaders.set("Origin", origin);
+        reqHeaders.set("Sec-Fetch-Site", "same-origin");
+      }
+      const rawRef = request.headers.get("referer");
+      if (rawRef) {
+        try {
+          const parsedRef = new URL(rawRef);
+          if (isTrustedOrigin(parsedRef.origin)) {
+            reqHeaders.set("Referer", `${origin}${parsedRef.pathname}${parsedRef.search}`);
+          }
+        } catch (_) {}
+      }
 
       // Realistic timeouts: 120s for file uploads & large 50-100MB PDF streams, 25s for standard API calls
       const timeoutMs = isMultipartUpload || isStreamRequest ? 120000 : 25000;

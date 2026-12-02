@@ -112,7 +112,9 @@ function sameOriginGuard(req, res, next) {
   if (origin === "null") {
     console.warn(`[CSRF-GUARD] 🚨 Blocked null-origin mutating request: ${req.method} ${req.originalUrl}`);
     return res.status(403).json({
+      success: false,
       error: "Cross-Site Request Blocked. Null-origin mutating requests are not permitted.",
+      message: "Cross-Site Request Blocked. Please refresh the page and try again.",
       code: "CSRF_NULL_ORIGIN_FORBIDDEN",
     });
   }
@@ -125,7 +127,9 @@ function sameOriginGuard(req, res, next) {
     if (!isAllowedHost(checkHost)) {
       console.warn(`[CSRF-GUARD] 🚨 Blocked cross-site request: ${req.method} ${req.originalUrl} from unauthorized host: ${checkHost || "missing"}`);
       return res.status(403).json({
+        success: false,
         error: "Cross-Site Request Blocked. Mutating actions must originate from the verified study platform.",
+        message: "Cross-Site Request Blocked. Mutating actions must originate from the verified study platform.",
         code: "CSRF_CROSS_SITE_FORBIDDEN",
       });
     }
@@ -134,7 +138,9 @@ function sameOriginGuard(req, res, next) {
   if (checkHost && !isAllowedHost(checkHost)) {
     console.warn(`[CSRF-GUARD] 🚨 Blocked unauthorized origin: ${checkHost} on ${req.method} ${req.originalUrl}`);
     return res.status(403).json({
+      success: false,
       error: `Cross-Origin Request Blocked. Origin '${checkHost}' is not authorized.`,
+      message: `Cross-Origin Request Blocked. Origin '${checkHost}' is not authorized.`,
       code: "CSRF_ORIGIN_MISMATCH",
     });
   }

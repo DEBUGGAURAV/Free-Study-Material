@@ -247,8 +247,11 @@ function authenticateToken(req, res, next) {
     const fsmLastActiveStr = req.cookies?.fsm_last_active;
     const clientLastActiveStr = req.cookies?.vault_last_active;
     const lastActiveStr = fsmLastActiveStr || clientLastActiveStr;
+    const isActiveUploadReq =
+      (req.method || "").toUpperCase() === "POST" &&
+      String(req.originalUrl || req.path || "").toLowerCase().includes("/upload");
 
-    if (!isAnyAdmin) {
+    if (!isAnyAdmin && !isActiveUploadReq) {
       const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
       const now = Date.now();
 

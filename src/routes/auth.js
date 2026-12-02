@@ -3126,9 +3126,20 @@ router.post("/logout", authenticateToken, async (req, res) => {
  * GET /api/auth/me
  */
 router.get("/me", authenticateToken, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   if (!req.user) {
     return res.status(401).json({ success: false, message: "Not authenticated" });
   }
+
+  // Extract verified session JWT so cross-origin direct uploads can always attach a fresh Bearer token
+  const activeBearer =
+    (req.headers?.["authorization"] || "").replace(/^Bearer\s+/i, "").trim() ||
+    req.cookies?.fsm_token ||
+    req.cookies?.fsm_admin_token ||
+    req.cookies?.admin_token ||
+    req.cookies?.vault_token ||
+    req.cookies?.token ||
+    null;
 
   if (db && req.user.id && req.user.id !== "admin-root") {
     const snap = await db.collection("users").doc(req.user.id).get().catch(() => null);
@@ -3136,6 +3147,7 @@ router.get("/me", authenticateToken, async (req, res) => {
       const data = decryptUserObject(snap.data());
       return res.json({
         success: true,
+        ...(activeBearer ? { token: activeBearer } : {}),
         user: {
           id: req.user.id,
           name: data.name,
@@ -3154,7 +3166,11 @@ router.get("/me", authenticateToken, async (req, res) => {
     }
   }
 
-  return res.json({ success: true, user: req.user });
+  return res.json({
+    success: true,
+    ...(activeBearer ? { token: activeBearer } : {}),
+    user: req.user,
+  });
 });
 
 

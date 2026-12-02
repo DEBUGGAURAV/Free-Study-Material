@@ -95,14 +95,17 @@ export default function UploadModal({ isOpen, onClose, onUploadQueued, existingB
   const handleFileSelect = (selected) => {
     if (selected) {
       setFile(selected);
+      setHardwareHash(null);
       setClientCompressMsg("");
       if (!title) {
         setTitle(sanitizeNoteTitle(selected.name));
       }
-      // ⚡ Hardware-Accelerated SHA-256 (Web Crypto API) in 2ms
-      calculateHardwareHash(selected).then((hash) => {
-        setHardwareHash(hash);
-      }).catch(() => {});
+      // ⚡ Hardware-Accelerated SHA-256 ONLY for <=35MB files (larger 50MB-2GB files stream-hash on server with 0MB phone RAM)
+      if (selected.size <= 35 * 1024 * 1024) {
+        calculateHardwareHash(selected).then((hash) => {
+          setHardwareHash(hash);
+        }).catch(() => {});
+      }
     }
   };
 
@@ -132,10 +135,11 @@ export default function UploadModal({ isOpen, onClose, onUploadQueued, existingB
     setLoading(true);
     setError(null);
 
-    // 🗜️ Instant Client Compress via WebAssembly & pdf-lib (Auto-Network Adaptive)
+    // 🗜️ Instant Client Compress ONLY for small/medium PDFs (<=12MB) — >12MB PDFs stream IMMEDIATELY at full bandwidth!
     let uploadFile = file;
     let isClientCompressed = false;
-    if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
+    const isPdfFile = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+    if (isPdfFile && file.size <= 12 * 1024 * 1024) {
       setClientCompressMsg("🗜️ Optimizing PDF document streams...");
       try {
         const savedQuality = typeof localStorage !== "undefined" ? localStorage.getItem("vault_compression_quality") || "auto" : "auto";
@@ -147,6 +151,8 @@ export default function UploadModal({ isOpen, onClose, onUploadQueued, existingB
       } catch (cErr) {
         console.warn("[UPLOAD] Client compression skipped:", cErr.message);
       }
+    } else if (isPdfFile) {
+      setClientCompressMsg(`⚡ Direct High-Speed Stream (${formatFileSize(file.size)}) — zero client delay`);
     }
 
     setUploadProgress({

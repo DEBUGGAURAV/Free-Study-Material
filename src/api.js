@@ -1344,8 +1344,96 @@ export const api = {
 
   /**
    * Upload Note with LIVE Speed (MB/s), Transferred Size, Time Remaining & Percentage
+   * - Auto-recovers fresh Bearer JWT via /api/auth/me if localStorage token is missing/stale (Zero 401!)
+   * - Routes >4MB files DIRECTLY to the fastest warm Render backend node (bypasses Cloudflare Pages proxy throttling & 100MB cap!)
+   * - 25-second Stall Watchdog aborts frozen 1% transfers and fails over automatically
+   * - Auto-fails over past stale-node 403 CSRF_ORIGIN_MISMATCH / CSRF_CROSS_SITE_FORBIDDEN rejections
    */
   uploadNoteWithProgress: (formData, onProgress) => {
+    const STALE_NODE_TTL_MS = 5 * 60 * 1000;
+    const staleUploadNodes =
+      typeof window !== "undefined"
+        ? (window.__FSM_STALE_UPLOAD_NODES__ = window.__FSM_STALE_UPLOAD_NODES__ || new Map())
+        : new Map();
+
+    const isStaleCsrfError = (err) => {
+      if (!err || err.status !== 403) return false;
+      const code = String(err.code || "").toUpperCase();
+      const msg = String(err.message || "").toLowerCase();
+      return (
+        code.startsWith("CSRF_") ||
+        msg.includes("cross-origin") ||
+        msg.includes("cross-site") ||
+        msg.includes("not authorized") ||
+        msg.includes("upload failed with status 403")
+      );
+    };
+
+    const resolveFreshUploadToken = async (forceRefresh = false) => {
+      let tok = forceRefresh ? null : getAuthToken();
+      if (!tok && !forceRefresh) {
+        try {
+          const restored = await loadAuthSession();
+          if (restored?.token) {
+            tok = restored.token;
+            setAuthToken(tok);
+          }
+        } catch (_) {}
+      }
+      if (!tok) {
+        try {
+          const meRes = await fetch(`${API_BASE}/auth/me`, {
+            method: "GET",
+            credentials: "include",
+            cache: "no-store",
+            headers: { Accept: "application/json" },
+          });
+          if (meRes.ok) {
+            const meData = await meRes.json().catch(() => null);
+            if (meData?.token) {
+              tok = meData.token;
+              setAuthToken(tok);
+            }
+          }
+        } catch (_) {}
+      }
+      return tok || null;
+    };
+
+    const pickFastestDirectNodes = async () => {
+      const clusterNodes = Array.isArray(BACKEND_CLUSTER_URLS) ? BACKEND_CLUSTER_URLS : [];
+      const now = Date.now();
+      const freshNodes = clusterNodes.filter((n) => (staleUploadNodes.get(n) || 0) <= now);
+      const cooledNodes = clusterNodes.filter((n) => (staleUploadNodes.get(n) || 0) > now);
+      if (freshNodes.length <= 1) return [...freshNodes, ...cooledNodes];
+
+      const probed = await Promise.all(
+        freshNodes.map(async (nodeOrigin, idx) => {
+          const t0 = performance.now();
+          try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 2500);
+            const r = await fetch(`${nodeOrigin}/api/health`, {
+              method: "GET",
+              cache: "no-store",
+              signal: ctrl.signal,
+            });
+            clearTimeout(tid);
+            if (r.ok) {
+              return { nodeOrigin, ok: true, latency: performance.now() - t0, idx };
+            }
+          } catch (_) {}
+          return { nodeOrigin, ok: false, latency: 99999 + idx, idx };
+        })
+      );
+
+      probed.sort((a, b) => {
+        if (a.ok !== b.ok) return a.ok ? -1 : 1;
+        return a.latency - b.latency;
+      });
+      return [...probed.map((p) => p.nodeOrigin), ...cooledNodes];
+    };
+
     const attemptXhrUpload = (targetUrl, resolvedToken) =>
       new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
@@ -1354,26 +1442,69 @@ export const api = {
         const startTime = performance.now();
         let prevLoaded = 0;
         let prevTime = startTime;
+        let lastProgressAt = Date.now();
+        let lastLoadedBytes = 0;
+        let uploadDone = false;
+        let settled = false;
+        let stalledAbort = false;
+
+        const finishReject = (err) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(stallTimer);
+          reject(err);
+        };
+        const finishResolve = (val) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(stallTimer);
+          resolve(val);
+        };
+
+        // 25s Stall Watchdog: Never freeze at 1% for 5 minutes — immediately switch to next fast node!
+        const stallTimer = setInterval(() => {
+          if (settled) return;
+          const idleMs = Date.now() - lastProgressAt;
+          const maxIdleMs = uploadDone ? 45000 : 25000;
+          if (idleMs >= maxIdleMs) {
+            stalledAbort = true;
+            try {
+              xhr.abort();
+            } catch (_) {}
+            const err = new Error("Connection stalled while transferring file. Switching to faster node...");
+            err.status = 504;
+            err.stalled = true;
+            finishReject(err);
+          }
+        }, 3000);
 
         xhr.upload.addEventListener("progress", (e) => {
           if (e.lengthComputable) {
+            if (e.loaded > lastLoadedBytes) {
+              lastLoadedBytes = e.loaded;
+              lastProgressAt = Date.now();
+            }
+            if (e.total > 0 && e.loaded >= e.total) {
+              uploadDone = true;
+              lastProgressAt = Date.now();
+            }
+
             const now = performance.now();
             const timeDiff = (now - prevTime) / 1000;
             const loadedDiff = e.loaded - prevLoaded;
 
-            // Speed in bytes per second
-            let speedBytes = timeDiff > 0.08 ? loadedDiff / timeDiff : 0;
+            // Smooth moving-average speed in bytes per second
+            let speedBytes = timeDiff > 0.15 ? loadedDiff / timeDiff : 0;
             if (speedBytes <= 0) {
               const totalElapsed = (now - startTime) / 1000;
               speedBytes = totalElapsed > 0 ? e.loaded / totalElapsed : 0;
+            } else {
+              prevLoaded = e.loaded;
+              prevTime = now;
             }
 
-            prevLoaded = e.loaded;
-            prevTime = now;
-
             const percent = e.total > 0 ? Math.min(100, Math.round((e.loaded / e.total) * 100)) : 0;
-
-            const remainingBytes = e.total - e.loaded;
+            const remainingBytes = Math.max(0, e.total - e.loaded);
             const speedFormatted =
               speedBytes >= 1024 * 1024
                 ? `${(speedBytes / (1024 * 1024)).toFixed(1)} MB/s`
@@ -1389,7 +1520,9 @@ export const api = {
                 loadedMB: (e.loaded / (1024 * 1024)).toFixed(2),
                 totalMB: (e.total / (1024 * 1024)).toFixed(2),
                 timeRemaining:
-                  secondsRemaining === null
+                  percent >= 100
+                    ? "Finalizing in Vault..."
+                    : secondsRemaining === null
                     ? "Calculating..."
                     : secondsRemaining > 0.1
                     ? `~${secondsRemaining.toFixed(1)}s remaining`
@@ -1404,37 +1537,43 @@ export const api = {
             const res = JSON.parse(xhr.responseText);
             if (xhr.status >= 200 && xhr.status < 300) {
               invalidateClientNotesCache();
-              resolve(res);
+              finishResolve(res);
             } else {
-              const err = new Error(res.message || "Upload failed with status " + xhr.status);
+              const err = new Error(res.message || res.error || "Upload failed with status " + xhr.status);
               err.status = xhr.status;
-              reject(err);
+              err.code = res.code || "";
+              finishReject(err);
             }
           } catch {
-            const err = new Error("Invalid response received from server.");
+            const err = new Error(
+              xhr.status === 413
+                ? "File exceeds proxy limit — retrying directly to storage server..."
+                : `Server returned status ${xhr.status || 502}. Retrying on healthy node...`
+            );
             err.status = xhr.status || 502;
-            reject(err);
+            finishReject(err);
           }
         });
 
         xhr.addEventListener("error", () => {
           const err = new Error("Network transfer failed.");
           err.status = 0;
-          reject(err);
+          finishReject(err);
         });
         xhr.addEventListener("timeout", () => {
           const err = new Error("Upload timed out while connecting to server.");
           err.status = 504;
-          reject(err);
+          finishReject(err);
         });
         xhr.addEventListener("abort", () => {
+          if (stalledAbort) return;
           const err = new Error("Upload cancelled.");
           err.aborted = true;
-          reject(err);
+          finishReject(err);
         });
 
         xhr.open("POST", targetUrl);
-        xhr.timeout = 180000; // 3-minute generous upload timeout
+        xhr.timeout = 10 * 60 * 1000; // 10-min ceiling for huge 2GB files (stuck connections caught by 25s stall watchdog!)
         xhr.withCredentials = isRelative || !token;
         if (token) {
           xhr.setRequestHeader("Authorization", `Bearer ${token}`);
@@ -1443,35 +1582,79 @@ export const api = {
       });
 
     return (async () => {
-      let activeToken = getAuthToken();
-      if (!activeToken) {
+      let activeToken = await resolveFreshUploadToken(false);
+
+      // Estimate file size from FormData so >4MB files stream DIRECTLY to fastest healthy Render node
+      // (Bypasses Cloudflare Pages streaming proxy throttling & 100MB limit!)
+      let uploadFileSize = 0;
+      try {
+        const f = formData && typeof formData.get === "function" ? formData.get("file") : null;
+        if (f && typeof f.size === "number") uploadFileSize = f.size;
+      } catch (_) {}
+
+      const isLargeDirectPreferred = uploadFileSize > 4 * 1024 * 1024 && Boolean(activeToken);
+      const rankedDirectNodes = await pickFastestDirectNodes();
+      const uploadTargets = isLargeDirectPreferred
+        ? [...rankedDirectNodes.map((n) => ({ url: `${n}/api/upload`, node: n })), { url: `${API_BASE}/upload`, node: null }]
+        : [{ url: `${API_BASE}/upload`, node: null }, ...rankedDirectNodes.map((n) => ({ url: `${n}/api/upload`, node: n }))];
+
+      let lastError = null;
+      let triedAuthRefresh = false;
+
+      for (let i = 0; i < uploadTargets.length; i++) {
+        const target = uploadTargets[i];
         try {
-          const restored = await loadAuthSession();
-          if (restored?.token) {
-            activeToken = restored.token;
-            setAuthToken(activeToken);
+          if (i > 0 && onProgress) {
+            onProgress({
+              percent: 0,
+              speed: "Switching node...",
+              loadedMB: "0",
+              totalMB: uploadFileSize > 0 ? (uploadFileSize / (1024 * 1024)).toFixed(2) : "0",
+              timeRemaining: "Connecting to faster server...",
+            });
           }
-        } catch (_) {}
+          return await attemptXhrUpload(target.url, activeToken);
+        } catch (err) {
+          lastError = err;
+          if (err.aborted) throw err;
+
+          // If 401 Unauthorized, try refreshing the live session token ONCE from same-origin /api/auth/me
+          if (err.status === 401 && !triedAuthRefresh) {
+            triedAuthRefresh = true;
+            const refreshed = await resolveFreshUploadToken(true);
+            if (refreshed && refreshed !== activeToken) {
+              activeToken = refreshed;
+              i -= 1; // Retry current target with fresh Bearer token
+              continue;
+            }
+            // Also try same-origin /api/upload once if we failed on a direct cross-origin node (uses httpOnly cookie!)
+            if (target.node !== null) {
+              continue;
+            }
+            throw err;
+          }
+
+          // If a node returned stale CSRF 403 (e.g., Render node behind latest main), mark it stale & immediately failover!
+          if (isStaleCsrfError(err)) {
+            if (target.node) {
+              staleUploadNodes.set(target.node, Date.now() + STALE_NODE_TTL_MS);
+            }
+            continue;
+          }
+
+          // Genuine client validation errors (400 bad file, 429 rate limit, etc.) should surface immediately
+          if (err.status >= 400 && err.status < 500 && err.status !== 404 && err.status !== 405 && err.status !== 408 && err.status !== 413) {
+            throw err;
+          }
+
+          // Network error / 5xx / stall / 413 -> mark node temporarily slow and failover to next target
+          if (target.node) {
+            staleUploadNodes.set(target.node, Date.now() + 60 * 1000);
+          }
+        }
       }
 
-      try {
-        return await attemptXhrUpload(`${API_BASE}/upload`, activeToken);
-      } catch (primaryErr) {
-        if (primaryErr.aborted || (primaryErr.status >= 400 && primaryErr.status < 500 && primaryErr.status !== 405 && primaryErr.status !== 404)) {
-          throw primaryErr;
-        }
-        const clusterNodes = Array.isArray(BACKEND_CLUSTER_URLS) ? BACKEND_CLUSTER_URLS : [];
-        for (const nodeOrigin of clusterNodes) {
-          try {
-            return await attemptXhrUpload(`${nodeOrigin}/api/upload`, activeToken);
-          } catch (nodeErr) {
-            if (nodeErr.aborted || (nodeErr.status >= 400 && nodeErr.status < 500 && nodeErr.status !== 405 && nodeErr.status !== 404)) {
-              throw nodeErr;
-            }
-          }
-        }
-        throw primaryErr;
-      }
+      throw lastError || new Error("Failed to upload note. Please check your connection and try again.");
     })();
   },
 

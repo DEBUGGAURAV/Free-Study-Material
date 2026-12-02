@@ -22,11 +22,11 @@ async function runCompression() {
     });
 
     const compressedSize = compressedBytes.length;
+    const savingsPercent = originalSize > 0 ? Math.round(((originalSize - compressedSize) / originalSize) * 100) : 0;
 
-    // Only overwrite if it actually saved space
-    if (compressedSize < originalSize) {
+    // Only overwrite if it actually saves meaningful space (>=5%)
+    if (savingsPercent >= 5) {
       await fs.promises.writeFile(inputFilePath, compressedBytes);
-      const savingsPercent = Math.round(((originalSize - compressedSize) / originalSize) * 100);
       parentPort.postMessage({
         success: true,
         compressedPath: inputFilePath,
