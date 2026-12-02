@@ -1945,16 +1945,19 @@ export default function VirtualPdfReader({
         if (!isCancelled && loadGenerationRef.current === currentGeneration) {
           console.error("[PDF.js Reader] Stream error:", err);
           let errMsg = err.message || "Failed to load document";
-          const activeUser = getActiveReaderUser();
-          const activeToken = getActiveReaderToken();
-          const isAuthenticated = Boolean(
-            activeUser ||
-            activeToken ||
-            currentUser ||
-            (typeof window !== "undefined" && (window.__FSM_AUTH_TOKEN__ || window.__FSM_CURRENT_USER__))
+          const isAuthDeniedError = Boolean(
+            err?.status === 401 ||
+            err?.authExpired ||
+            errMsg.includes("401") ||
+            errMsg.includes("Restricted") ||
+            errMsg.includes("exclusively for registered")
           );
 
-          if (!isAuthenticated && (errMsg.includes("401") || errMsg.includes("Restricted") || errMsg.includes("exclusively for registered"))) {
+          // Always present the clean Sign In / Sign Up gate when server rejects auth (even if stale local user was cached)
+          if (isAuthDeniedError) {
+            if (typeof window !== "undefined") {
+              window.dispatchEvent(new CustomEvent("fsm:session-expired"));
+            }
             setIsAuthGated(true);
             setLoading(false);
             setNativeLoading(false);
@@ -2186,6 +2189,7 @@ export default function VirtualPdfReader({
           mode: "download",
           fileName,
           note,
+          token: getActiveReaderToken(),
           signal: controller.signal,
           onProgress: (metrics) => {
             setDownloadProgress(metrics);
@@ -2204,12 +2208,37 @@ export default function VirtualPdfReader({
         return;
       }
       console.warn("[DOWNLOAD] Error downloading from reader:", err.message);
-      if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
+      if (
+        err?.status === 401 ||
+        err?.authExpired ||
+        /401|Restricted|exclusively for registered/i.test(String(err?.message || ""))
+      ) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("fsm:session-expired"));
+        }
+        if (onOpenAuth) {
+          onOpenAuth("signin");
+        } else {
+          alert(err.message || "Session expired. Please sign in to download notes.");
+        }
+        return;
+      }
+      if (err?.status === 403 || err?.status === 404) {
         alert(err.message || "Download is currently unavailable for this note.");
         return;
       }
       if (noteId) {
-        window.open(api.getDownloadUrl(noteId, fileName), "_blank");
+        const fallbackUrl = api.getDownloadUrl(noteId, fileName, true);
+        const a = document.createElement("a");
+        a.href = fallbackUrl;
+        a.download = fileName;
+        a.rel = "noopener";
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => {
+          try { if (a.parentNode) document.body.removeChild(a); } catch (_) {}
+        }, 2000);
       } else if (onDownload) {
         onDownload();
       } else {

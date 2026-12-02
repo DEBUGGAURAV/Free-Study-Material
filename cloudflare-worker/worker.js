@@ -597,12 +597,22 @@ export default {
           const cType = (res.headers.get('content-type') || '').toLowerCase();
           const routingHeader = res.headers.get('x-render-routing') || '';
 
-          // 🛡️ Intentional 4xx responses (401 Unauth, 403 Download Locked/Paused, 404 Not Found):
-          // NEVER mark a healthy Render node down and NEVER waste failover retries across all 3 nodes!
-          if (res.status === 401 || res.status === 403 || res.status === 404) {
+          // 🛡️ Intentional 4xx responses (403 Download Locked/Paused, 404 Not Found):
+          // NEVER mark a healthy Render node down. On 401, still check remaining updated nodes before denying
+          // in case a lagging node rejected a token accepted by newer cluster nodes!
+          if (res.status === 403 || res.status === 404) {
             markOriginUp(curOrigin);
             originRes = res;
             activeOriginUsed = curOrigin;
+            break;
+          }
+          if (res.status === 401) {
+            markOriginUp(curOrigin);
+            originRes = res;
+            activeOriginUsed = curOrigin;
+            if (i < streamOrigins.length - 1) {
+              continue;
+            }
             break;
           }
 

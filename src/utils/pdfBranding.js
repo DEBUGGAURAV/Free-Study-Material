@@ -143,7 +143,7 @@ function runBrandingInWorker(pdfBuffer, qrPngBytes, meta) {
       settled = true;
       try { worker?.terminate(); } catch (_) {}
       reject(new Error("PDF branding worker timeout"));
-    }, 18000);
+    }, 8000);
 
     try {
       worker = new Worker(new URL("./pdfBrandingWorker.js", import.meta.url), { type: "module" });

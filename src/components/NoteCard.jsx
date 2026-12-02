@@ -14,7 +14,7 @@ import {
   ArrowUpRight,
   Sparkles,
 } from "lucide-react";
-import { api, getAuthToken } from "../api";
+import { api, getAuthToken, clearLocalAuthSession } from "../api";
 import { acquireNoteDocument } from "../utils/cdnFailover";
 import { getCachedNoteIdsSet, invalidateCachedNoteIdsSet } from "../utils/p2pMesh";
 import { formatFileSize, formatMB, getNotePdfFileName } from "../utils/formatUtils";
@@ -353,23 +353,40 @@ function NoteCard({
       );
       if (
         err.status === 401 ||
+        err.authExpired ||
         err.message.includes("401") ||
         err.message.includes("Restricted") ||
         err.message.includes("exclusively for registered")
       ) {
+        // Clear stale local auth state before opening Sign In so AuthModal never auto-closes on stale currentUser
+        clearLocalAuthSession();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("fsm:session-expired"));
+        }
         if (onRequireAuth) {
-          onRequireAuth("signin");
+          onRequireAuth("signin", true);
         } else {
-          alert(err.message || "Please sign in to download notes.");
+          alert(err.message || "Your session expired. Please sign in to download notes.");
         }
         return;
       }
       if (!isAuthed) {
-        if (onRequireAuth) onRequireAuth("signin");
+        if (onRequireAuth) onRequireAuth("signin", true);
         return;
       }
-      // Resilient fallback to direct url ONLY for genuine network/streaming failures
-      window.open(api.getDownloadUrl(note.id, fileName, true), "_blank");
+      // Resilient fallback to direct download anchor ONLY for genuine network/streaming failures
+      // (Avoids mobile/desktop popup blockers that silently drop window.open after async awaits)
+      const fallbackUrl = api.getDownloadUrl(note.id, fileName, true);
+      const a = document.createElement("a");
+      a.href = fallbackUrl;
+      a.download = fileName;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { if (a.parentNode) document.body.removeChild(a); } catch (_) {}
+      }, 2000);
     } finally {
       setTimeout(() => {
         setDownloading(false);

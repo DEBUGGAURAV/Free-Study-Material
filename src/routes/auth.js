@@ -3194,15 +3194,24 @@ router.get("/me", authenticateToken, async (req, res) => {
     return res.status(401).json({ success: false, message: "Not authenticated" });
   }
 
-  // Extract verified session JWT so cross-origin direct uploads can always attach a fresh Bearer token
+  // Prefer the exact JWT verified by authenticateToken so an expired Authorization header
+  // never shadows a valid httpOnly cookie session when syncing tokens back to the client
   const activeBearer =
-    (req.headers?.["authorization"] || "").replace(/^Bearer\s+/i, "").trim() ||
+    req.verifiedToken ||
     req.cookies?.fsm_token ||
     req.cookies?.fsm_admin_token ||
     req.cookies?.admin_token ||
     req.cookies?.vault_token ||
     req.cookies?.token ||
+    (req.headers?.["authorization"] || "").replace(/^Bearer\s+/i, "").trim() ||
     null;
+
+  // Keep httpOnly cookie aligned when authenticated via a fresher Bearer token
+  if (activeBearer && req.cookies?.fsm_token !== activeBearer) {
+    try {
+      setAuthCookie(res, req, activeBearer);
+    } catch (_) {}
+  }
 
   if (db && req.user.id && req.user.id !== "admin-root") {
     const snap = await db.collection("users").doc(req.user.id).get().catch(() => null);

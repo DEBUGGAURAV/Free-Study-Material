@@ -105,17 +105,23 @@ function authenticateToken(req, res, next) {
   }
 
   let verifiedUser = null;
+  let verifiedToken = null;
   for (const cand of candidateTokens) {
     try {
       verifiedUser = jwt.verify(cand, JWT_SECRET, { algorithms: ["HS256"] });
-      if (verifiedUser) break;
+      if (verifiedUser) {
+        verifiedToken = cand;
+        break;
+      }
     } catch (_) {}
   }
 
   if (!verifiedUser) {
     req.user = null;
+    req.verifiedToken = null;
     return next();
   }
+  req.verifiedToken = verifiedToken;
 
   (async (user) => {
 

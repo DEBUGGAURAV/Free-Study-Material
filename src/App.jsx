@@ -6,7 +6,7 @@ import CategoryFilter from "./components/CategoryFilter";
 import NoteCard from "./components/NoteCard";
 import "./components/GlobalErrorBoundary";
 import QueueStatusPill from "./components/QueueStatusPill";
-import { api, getCurrentUser, getAuthToken, restoreAuthSessionFromStorage } from "./api";
+import { api, getCurrentUser, getAuthToken, restoreAuthSessionFromStorage, clearLocalAuthSession } from "./api";
 import { BookOpen, ChevronDown, ChevronUp, Bell, Lock, ShieldCheck, Zap, Share2, Sparkles, FileText, CheckCircle, ArrowRight, Cpu, Database, X, Clock, MessageSquare, HelpCircle, Fingerprint, UploadCloud } from "lucide-react";
 import { playPop } from "./utils/soundEffects";
 import { startP2PBackgroundSeeder, getCachedNoteIdsSet } from "./utils/p2pMesh";
@@ -400,9 +400,36 @@ export default function App() {
 
   const pendingNoteActionRef = useRef(null);
 
-  const openAuth = useCallback((tab = "signin") => {
+  const openAuth = useCallback((tab = "signin", forceReauth = false) => {
+    if (forceReauth) {
+      clearLocalAuthSession();
+      setCurrentUser(null);
+      currentUserRef.current = null;
+    }
     setAuthInitialTab(tab);
     setIsAuthOpen(true);
+  }, []);
+
+  // 🔄 Sync global session refresh / expiry events emitted by 4-Tier Document Waterfall
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      clearLocalAuthSession();
+      setCurrentUser(null);
+      currentUserRef.current = null;
+    };
+    const handleTokenRefreshed = (ev) => {
+      const refreshedUser = ev?.detail?.user;
+      if (refreshedUser) {
+        setCurrentUser(refreshedUser);
+        currentUserRef.current = refreshedUser;
+      }
+    };
+    window.addEventListener("fsm:session-expired", handleSessionExpired);
+    window.addEventListener("fsm:auth-token-refreshed", handleTokenRefreshed);
+    return () => {
+      window.removeEventListener("fsm:session-expired", handleSessionExpired);
+      window.removeEventListener("fsm:auth-token-refreshed", handleTokenRefreshed);
+    };
   }, []);
 
   // 🛡️ STRICT LOGIN GATE ("notes sabhi ko dikhein, use wahi kar paaye jo login ho") + Auto-Open After Login
@@ -1381,11 +1408,21 @@ export default function App() {
         safeStorage.setItem("vault_last_active", String(lastActivityRef.current));
       }
     }).catch((err) => {
-      if (err.message && (err.message.includes("401") || err.message.includes("Not authenticated") || err.message.includes("Authentication required") || err.message.includes("inactivity") || err.message.includes("INACTIVITY"))) {
+      const errMsg = String(err?.message || "");
+      if (
+        err?.status === 401 ||
+        errMsg.includes("401") ||
+        errMsg.includes("Not authenticated") ||
+        errMsg.includes("Authentication required") ||
+        errMsg.includes("inactivity") ||
+        errMsg.includes("INACTIVITY")
+      ) {
         const wasLoggedIn = Boolean(safeStorage.getItem("vault_last_active"));
+        clearLocalAuthSession();
         setCurrentUser(null);
+        currentUserRef.current = null;
         safeStorage.removeItem("vault_last_active");
-        if (wasLoggedIn && (err.message.includes("inactivity") || err.message.includes("INACTIVITY"))) {
+        if (wasLoggedIn && (errMsg.includes("inactivity") || errMsg.includes("INACTIVITY"))) {
           setAutoLogoutNotice({
             time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             userEmail: "",
@@ -1915,8 +1952,33 @@ export default function App() {
         note
       );
     } catch (err) {
+      if (err?.name === "AbortError" || err?.message?.includes("aborted")) {
+        return;
+      }
+      if (err?.status === 403 || err?.status === 404) {
+        alert(err.message || "Download is currently unavailable for this note.");
+        return;
+      }
+      if (
+        err?.status === 401 ||
+        err?.authExpired ||
+        /401|Restricted|exclusively for registered/i.test(String(err?.message || ""))
+      ) {
+        openAuth("signin", true);
+        return;
+      }
       console.warn("Table download error, fallback to direct url:", err.message);
-      window.open(api.getDownloadUrl(note.id, fileName), "_blank");
+      const fallbackUrl = api.getDownloadUrl(note.id, fileName, true);
+      const a = document.createElement("a");
+      a.href = fallbackUrl;
+      a.download = fileName;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { if (a.parentNode) document.body.removeChild(a); } catch (_) {}
+      }, 2000);
     } finally {
       setTableDownloads((prev) => {
         const copy = { ...prev };
@@ -3308,7 +3370,7 @@ export default function App() {
               onOpenAuth={(mode) => {
                 setPreviewNote(null);
                 setPreviewInitialPage(1);
-                openAuth(mode || "signin");
+                openAuth(mode || "signin", true);
               }}
               onOpenChat={() => {
                 if (!currentUser) {

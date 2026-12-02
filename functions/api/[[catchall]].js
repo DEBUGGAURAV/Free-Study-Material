@@ -162,17 +162,28 @@ export async function onRequest(context) {
           accessHeaders.set("Authorization", `Bearer ${qTok}`);
         }
         let accessVerified = false;
+        let lastAuthDenyRes = null;
         const nowCheck = Date.now();
         const accessOrigins = [...BACKEND_ORIGINS].sort((a, b) => {
-          const aDead = (unhealthyOrigins.get(a) || 0) > nowCheck;
-          const bDead = (unhealthyOrigins.get(b) || 0) > nowCheck;
-          if (aDead === bDead) return 0;
-          return aDead ? 1 : -1;
+          const aScore =
+            (unhealthyOrigins.get(a) || 0) > nowCheck
+              ? 2
+              : isRouteStale(a, "GET", `/api/notes/${noteId}/access`, nowCheck)
+                ? 1
+                : 0;
+          const bScore =
+            (unhealthyOrigins.get(b) || 0) > nowCheck
+              ? 2
+              : isRouteStale(b, "GET", `/api/notes/${noteId}/access`, nowCheck)
+                ? 1
+                : 0;
+          return aScore - bScore;
         });
         const isDirectTabNav =
           request.headers.get("sec-fetch-dest") === "document" ||
           request.headers.get("sec-fetch-mode") === "navigate";
-        for (const accOrigin of accessOrigins) {
+        for (let aIdx = 0; aIdx < accessOrigins.length; aIdx++) {
+          const accOrigin = accessOrigins[aIdx];
           const accessUrl = new URL(`/api/notes/${encodeURIComponent(noteId)}/access`, accOrigin);
           for (const pName of ["ticket", "download", "attachment"]) {
             const val = url.searchParams.get(pName);
@@ -193,7 +204,29 @@ export async function onRequest(context) {
             clearTimeout(tId);
             if (accessRes.ok) {
               accessVerified = true;
+              lastAuthDenyRes = null;
               break;
+            }
+            const accCt = (accessRes.headers.get("content-type") || "").toLowerCase();
+            // Fail over past lagging Render nodes that do not expose /access yet
+            if (accessRes.status === 404 && aIdx < accessOrigins.length - 1) {
+              let isMissingAccessRoute = accCt.includes("text/html");
+              if (!isMissingAccessRoute && accCt.includes("application/json")) {
+                try {
+                  const j404 = await accessRes.clone().json();
+                  if (j404?.message === "Resource not found") isMissingAccessRoute = true;
+                } catch (_) {}
+              }
+              if (isMissingAccessRoute) {
+                markRouteStale(accOrigin, "GET", `/api/notes/${noteId}/access`);
+                continue;
+              }
+            }
+            // If a lagging node rejects a valid credential with 401 (e.g. old cookie-overrides-bearer bug),
+            // check remaining updated nodes before rejecting the student!
+            if (accessRes.status === 401 && hasAuthCredential && aIdx < accessOrigins.length - 1) {
+              lastAuthDenyRes = accessRes;
+              continue;
             }
             if (accessRes.status >= 400 && accessRes.status < 500) {
               const denyHeaders = new Headers(accessRes.headers);
@@ -210,6 +243,17 @@ export async function onRequest(context) {
           } catch (_) {
             unhealthyOrigins.set(accOrigin, Date.now() + UNHEALTHY_COOLDOWN_MS);
           }
+        }
+        if (!accessVerified && lastAuthDenyRes) {
+          const denyHeaders = new Headers(lastAuthDenyRes.headers);
+          denyHeaders.set("Cache-Control", "no-store");
+          if (reqOrigin && isTrustedOrigin(reqOrigin)) {
+            denyHeaders.set("Access-Control-Allow-Origin", reqOrigin);
+            denyHeaders.set("Access-Control-Allow-Credentials", "true");
+          } else {
+            denyHeaders.set("Access-Control-Allow-Origin", "*");
+          }
+          return new Response(lastAuthDenyRes.body, { status: lastAuthDenyRes.status, headers: denyHeaders });
         }
         if (!accessVerified) {
           // Do NOT bypass auth/access verification on backend timeout — fall through to full proxy failover
@@ -490,11 +534,19 @@ export async function onRequest(context) {
         (contentType.includes("text/html") && url.pathname.startsWith("/api/") && (response.status >= 500 || response.status === 200));
 
       // Detect lagging Render nodes missing newer routes/fields (e.g., 404/405 HTML, Express catch-all 404 JSON,
-      // stale CSRF 403, or outdated tech-flags/tech-controls schema) and failover cleanly WITHOUT poisoning the origin
+      // stale CSRF 403, lagging-node 401 on authenticated stream/access/me, or outdated tech-flags/tech-controls schema)
+      // and failover cleanly WITHOUT poisoning the origin
+      const isAuthFailoverEligibleRoute =
+        isStreamRequest ||
+        url.pathname === "/api/auth/me" ||
+        /^\/api\/notes\/[^/]+\/access$/i.test(url.pathname);
       let isStaleNodeResponse = false;
       if (!isServerDown && i < attempts.length - 1 && url.pathname.startsWith("/api/")) {
         if ((response.status === 404 || response.status === 405) && contentType.includes("text/html")) {
           isStaleNodeResponse = true;
+        } else if (response.status === 401 && hasAuthCredential && isAuthFailoverEligibleRoute) {
+          // Lagging primary node may have older cookie-vs-bearer auth logic; try updated cluster nodes before returning 401
+          continue;
         } else if (response.status === 404 && contentType.includes("application/json")) {
           try {
             const j = await response.clone().json();

@@ -109,6 +109,36 @@ export function setCurrentUser(user) {
 }
 
 /**
+ * Atomically clears all local client auth state (memory, window globals, localStorage, sessionStorage & IndexedDB)
+ * when the backend confirms a session is expired or revoked.
+ */
+export function clearLocalAuthSession() {
+  setAuthToken(null);
+  setCurrentUser(null);
+}
+
+// Keep in-memory token/user state synchronized when cdnFailover refreshes or expires a session
+if (typeof window !== "undefined") {
+  window.addEventListener("fsm:auth-token-refreshed", (ev) => {
+    const det = ev?.detail || {};
+    if (det.token) {
+      inMemoryToken = det.token;
+      window.__FSM_AUTH_TOKEN__ = det.token;
+    }
+    if (det.user) {
+      inMemoryUser = det.user;
+      window.__FSM_CURRENT_USER__ = det.user;
+    }
+  });
+  window.addEventListener("fsm:session-expired", () => {
+    inMemoryToken = null;
+    inMemoryUser = null;
+    window.__FSM_AUTH_TOKEN__ = null;
+    window.__FSM_CURRENT_USER__ = null;
+  });
+}
+
+/**
  * Asynchronously restores authentication session from IndexedDB if localStorage was cleared
  * or uninitialized. Guarantees 0 false login prompts for students.
  */
@@ -1242,7 +1272,17 @@ export const api = {
     } catch {}
   },
 
-  getMe: () => request("/auth/me"),
+  getMe: async () => {
+    const data = await request("/auth/me");
+    if (data?.user) {
+      setCurrentUser(data.user);
+    }
+    if (data?.token) {
+      setAuthToken(data.token);
+      saveAuthToken(data.token).catch?.(() => {});
+    }
+    return data;
+  },
 
   updateProfile: async (profileData) => {
     const data = await request("/auth/profile", {

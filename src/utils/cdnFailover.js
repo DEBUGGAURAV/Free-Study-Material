@@ -10,7 +10,7 @@
 
 import { getAnyCachedNoteBuffer, saveNoteOffline } from "./offlineQueue";
 import { cacheNoteBuffer } from "./p2pMesh";
-import { loadAuthSession } from "./authIndexedDb";
+import { loadAuthSession, saveAuthSession, clearAuthSession } from "./authIndexedDb";
 import { BACKEND_CLUSTER_URLS } from "../config/clientConfig";
 
 // Determine valid Cloudflare Worker URL (Tier 2 Edge CDN Worker)
@@ -207,7 +207,10 @@ async function brandDownloadBufferSafe(rawBuffer, noteObj, cleanName, onProgress
       });
     }
     const { brandNotePdfBuffer } = await import("./pdfBranding");
-    const res = await brandNotePdfBuffer(rawBuffer, noteObj, { fileName: cleanName });
+    const res = await Promise.race([
+      brandNotePdfBuffer(rawBuffer, noteObj, { fileName: cleanName }),
+      new Promise((resolve) => setTimeout(() => resolve({ buffer: rawBuffer, branded: false, timedOut: true }), 10000)),
+    ]);
     if (res?.buffer && isValidPdfArrayBuffer(res.buffer)) {
       return res.buffer;
     }
@@ -238,6 +241,8 @@ export async function triggerBrowserDownload(arrayBuffer, fileName, fileHandle =
   const a = document.createElement("a");
   a.href = downloadUrl;
   a.download = fileName || "Free_Study_Material.pdf";
+  a.rel = "noopener";
+  a.style.display = "none";
   document.body.appendChild(a);
   a.click();
   setTimeout(() => {
@@ -394,6 +399,104 @@ function resolveClientAuthToken(explicitToken) {
   }
 }
 
+function syncRefreshedClientAuth(token, user = null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) {
+      window.__FSM_AUTH_TOKEN__ = token;
+      try { localStorage.setItem("vault_token", token); } catch (_) {}
+      try { sessionStorage.setItem("vault_token", token); } catch (_) {}
+    }
+    if (user) {
+      window.__FSM_CURRENT_USER__ = user;
+      try { localStorage.setItem("vault_user", JSON.stringify(user)); } catch (_) {}
+    }
+    if (token || user) {
+      saveAuthSession(token || window.__FSM_AUTH_TOKEN__ || null, user || window.__FSM_CURRENT_USER__ || null).catch(() => {});
+      window.dispatchEvent(new CustomEvent("fsm:auth-token-refreshed", { detail: { token: token || "", user: user || null } }));
+    }
+  } catch (_) {}
+}
+
+function wipeExpiredClientAuth() {
+  if (typeof window === "undefined") return;
+  try {
+    window.__FSM_AUTH_TOKEN__ = null;
+    window.__FSM_CURRENT_USER__ = null;
+    try {
+      localStorage.removeItem("vault_token");
+      localStorage.removeItem("token");
+      localStorage.removeItem("fsm_token");
+      localStorage.removeItem("vault_user");
+    } catch (_) {}
+    try {
+      sessionStorage.removeItem("vault_token");
+      sessionStorage.removeItem("fsm_token");
+    } catch (_) {}
+    clearAuthSession().catch(() => {});
+    window.dispatchEvent(new CustomEvent("fsm:session-expired"));
+  } catch (_) {}
+}
+
+/**
+ * Recovers a fresh verified Bearer JWT from the same-origin HttpOnly cookie session (/api/auth/me).
+ * Prevents cross-origin Edge CDN 401s caused by missing/stale localStorage tokens while the user IS signed in.
+ */
+async function refreshSessionAuthToken(ignoreCurrentBearer = true) {
+  if (typeof fetch !== "function") {
+    return { ok: false, expired: false, token: "" };
+  }
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const currentTok = ignoreCurrentBearer ? "" : resolveClientAuthToken(null);
+    const res = await fetch("/api/auth/me", {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        ...(currentTok ? { Authorization: `Bearer ${currentTok}` } : {}),
+      },
+      signal: ctrl.signal,
+    });
+    clearTimeout(tid);
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.user || data?.token) {
+        syncRefreshedClientAuth(data.token || "", data.user || null);
+        return {
+          ok: true,
+          expired: false,
+          hasCookieSession: true,
+          token: data.token || "",
+          user: data.user || null,
+        };
+      }
+    }
+    if (res.status === 401) {
+      wipeExpiredClientAuth();
+      return { ok: false, expired: true, token: "" };
+    }
+  } catch (_) {
+    clearTimeout(tid);
+  }
+  return { ok: false, expired: false, token: "" };
+}
+
+function isConfirmedNotFoundPayload(jsonPayload, contentType = "") {
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.includes("text/html")) return false;
+  const msg = String(jsonPayload?.message || "").toLowerCase();
+  if (!msg || msg === "resource not found") return false;
+  return (
+    msg.includes("note not found") ||
+    msg.includes("restore vault") ||
+    msg.includes("archived") ||
+    msg.includes("deleted")
+  );
+}
+
 export async function acquireNoteDocument(noteId, {
   mode = "download", // "download" | "read"
   fileName = "",
@@ -414,6 +517,7 @@ export async function acquireNoteDocument(noteId, {
       }
     } catch {}
   }
+  let sessionRefreshAttempted = false;
 
   const candidateRaw = (note?.originalName || note?.fileName || fileName || note?.title || `Document_${cleanId}`);
   let cleanName = String(candidateRaw)
@@ -460,25 +564,53 @@ export async function acquireNoteDocument(noteId, {
         const isOnline = typeof navigator === "undefined" ? true : navigator.onLine !== false;
         if (isOnline) {
           try {
-            const accessCtrl = new AbortController();
-            const accessTimer = setTimeout(() => accessCtrl.abort(), 2500);
-            const accessUrl = `/api/notes/${cleanId}/access?download=1${authToken ? `&token=${encodeURIComponent(authToken)}` : ""}`;
-            const accessRes = await fetch(accessUrl, {
-              method: "GET",
-              headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
-              credentials: "include",
-              signal: accessCtrl.signal,
-            });
-            clearTimeout(accessTimer);
-            if (!accessRes.ok && (accessRes.status === 401 || accessRes.status === 403 || accessRes.status === 404)) {
-              let msg = `Download blocked (${accessRes.status})`;
+            const runAccessCheck = async (tok) => {
+              const accessCtrl = new AbortController();
+              const accessTimer = setTimeout(() => accessCtrl.abort(), 3000);
+              const accessUrl = `/api/notes/${cleanId}/access?download=1${tok ? `&token=${encodeURIComponent(tok)}` : ""}`;
               try {
-                const j = await accessRes.json();
-                if (j?.message) msg = j.message;
+                return await fetch(accessUrl, {
+                  method: "GET",
+                  headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+                  credentials: "include",
+                  signal: accessCtrl.signal,
+                });
+              } finally {
+                clearTimeout(accessTimer);
+              }
+            };
+
+            let accessRes = await runAccessCheck(authToken);
+            // If stale Bearer token caused 401 on /access, silently recover from same-origin HttpOnly cookie and retry once!
+            if (accessRes && accessRes.status === 401 && !sessionRefreshAttempted) {
+              sessionRefreshAttempted = true;
+              const refreshed = await refreshSessionAuthToken(true);
+              if (refreshed.ok) {
+                authToken = refreshed.token || "";
+                accessRes = await runAccessCheck(authToken);
+              }
+            }
+
+            if (accessRes && !accessRes.ok && (accessRes.status === 401 || accessRes.status === 403 || accessRes.status === 404)) {
+              const accCt = accessRes.headers?.get("content-type") || "";
+              let j = null;
+              try {
+                j = await accessRes.json();
               } catch (_) {}
-              const denyErr = new Error(msg);
-              denyErr.status = accessRes.status;
-              throw denyErr;
+              // Ignore stale-node 404 ("Resource not found" / HTML) when note is already verified locally
+              const shouldEnforce =
+                accessRes.status === 403 ||
+                accessRes.status === 401 ||
+                (accessRes.status === 404 && isConfirmedNotFoundPayload(j, accCt));
+              if (shouldEnforce) {
+                if (accessRes.status === 401) {
+                  wipeExpiredClientAuth();
+                }
+                const denyErr = new Error(j?.message || `Download blocked (${accessRes.status})`);
+                denyErr.status = accessRes.status;
+                if (accessRes.status === 401) denyErr.authExpired = true;
+                throw denyErr;
+              }
             }
           } catch (accessErr) {
             if (accessErr && (accessErr.status === 401 || accessErr.status === 403 || accessErr.status === 404)) {
@@ -633,16 +765,54 @@ export async function acquireNoteDocument(noteId, {
           }
           return { buffer, blob, source: resolvedSource, tier: resolvedTier };
         }
-      } else if (workerRes && (workerRes.status === 401 || workerRes.status === 403 || workerRes.status === 404)) {
-        // Explicit Auth / Download Lock / Not Found denial — stop waterfall immediately, never spam Tier 3 or pop up a broken tab!
+      } else if (workerRes && workerRes.status === 401) {
+        // 🛡️ Cross-origin CF_WORKER cannot send same-origin HttpOnly cookies and may hit a lagging node.
+        // NEVER kill the waterfall immediately! Recover session via same-origin /api/auth/me and fall through to Tier 3!
+        let denyMsg = "Restricted Access: Please sign in or register to read or download notes.";
+        try {
+          const j = await workerRes.json();
+          if (j?.message) denyMsg = j.message;
+        } catch (_) {}
+
+        if (!sessionRefreshAttempted) {
+          sessionRefreshAttempted = true;
+          const refreshed = await refreshSessionAuthToken(true);
+          if (refreshed.ok) {
+            // Session is genuinely active! Update authToken and let Tier 3 same-origin (with HttpOnly cookie) serve it!
+            authToken = refreshed.token || "";
+            console.debug("[WATERFALL] Recovered active session after Tier 2 401; continuing to Tier 3 same-origin.");
+          } else if (refreshed.expired) {
+            const denyErr = new Error(denyMsg);
+            denyErr.status = 401;
+            denyErr.authExpired = true;
+            throw denyErr;
+          } else {
+            // Transient /api/auth/me hiccup — fall through to same-origin Tier 3 with HttpOnly cookie
+            authToken = "";
+          }
+        }
+      } else if (workerRes && workerRes.status === 403) {
+        // Explicit Admin Download Lock denial — enforce immediately
         let denyMsg = `Document unavailable (${workerRes.status})`;
         try {
           const j = await workerRes.json();
           if (j?.message) denyMsg = j.message;
         } catch (_) {}
         const denyErr = new Error(denyMsg);
-        denyErr.status = workerRes.status;
+        denyErr.status = 403;
         throw denyErr;
+      } else if (workerRes && workerRes.status === 404) {
+        const wCt = workerRes.headers?.get("content-type") || "";
+        let j = null;
+        try {
+          j = await workerRes.json();
+        } catch (_) {}
+        if (isConfirmedNotFoundPayload(j, wCt)) {
+          const denyErr = new Error(j?.message || "Note not found in cloud vault.");
+          denyErr.status = 404;
+          throw denyErr;
+        }
+        // Otherwise fall through to Tier 3 in case worker hit a lagging node
       } else if (workerRes && workerRes.status >= 500) {
         workerCooldownUntil = Date.now() + 15000;
       }
@@ -672,15 +842,19 @@ export async function acquireNoteDocument(noteId, {
     icon: "💽",
   });
 
-  const streamEndpointPath = `/api/notes/${cleanId}/stream.pdf?${
-    mode === "download" ? "download=1" : "preview=1"
-  }&direct=1${authToken ? `&token=${encodeURIComponent(authToken)}` : ""}&filename=${encodeURIComponent(cleanName)}`;
+  const buildStreamEndpointPath = (tok) =>
+    `/api/notes/${cleanId}/stream.pdf?${
+      mode === "download" ? "download=1" : "preview=1"
+    }&direct=1${tok ? `&token=${encodeURIComponent(tok)}` : ""}&filename=${encodeURIComponent(cleanName)}`;
 
-  const fetchHeaders = {
-    ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+  const buildFetchHeaders = (tok) => ({
+    ...(tok ? { Authorization: `Bearer ${tok}` } : {}),
     "X-Direct-Origin": "1",
     "X-Requested-With": "XMLHttpRequest",
-  };
+  });
+
+  let streamEndpointPath = buildStreamEndpointPath(authToken);
+  let fetchHeaders = buildFetchHeaders(authToken);
 
   let serverRes = null;
   try {
@@ -693,8 +867,34 @@ export async function acquireNoteDocument(noteId, {
     console.warn("[WATERFALL] Tier 3 fetch network notice:", netErr.message);
   }
 
-  // 🛡️ Multi-Node Cluster Failover if local origin is offline, 502/503/504, or returned static HTML fallback
-  if (!isValidPdfStreamResponse(serverRes) && (!serverRes || serverRes.status >= 500 || (serverRes.headers?.get("content-type") || "").includes("text/html"))) {
+  // 🛡️ Self-Healing Auth Retry on Tier 3 401:
+  // If localStorage Bearer token was stale while HttpOnly cookie is valid, recover fresh JWT from /api/auth/me and retry same-origin!
+  if (serverRes && serverRes.status === 401 && !sessionRefreshAttempted && !(signal && signal.aborted)) {
+    sessionRefreshAttempted = true;
+    const refreshed = await refreshSessionAuthToken(true);
+    if (refreshed.ok) {
+      authToken = refreshed.token || "";
+      streamEndpointPath = buildStreamEndpointPath(authToken);
+      fetchHeaders = buildFetchHeaders(authToken);
+      try {
+        serverRes = await fetch(streamEndpointPath, {
+          headers: fetchHeaders,
+          signal,
+          credentials: "include",
+        });
+      } catch (_) {}
+    }
+  }
+
+  // 🛡️ Multi-Node Cluster Failover if local origin is offline, 502/503/504, returned static HTML fallback,
+  // OR returned a lagging-node 401 while we hold an active Bearer token
+  const shouldTryClusterNodes =
+    !isValidPdfStreamResponse(serverRes) &&
+    (!serverRes ||
+      serverRes.status >= 500 ||
+      (serverRes.status === 401 && Boolean(authToken)) ||
+      (serverRes.headers?.get("content-type") || "").includes("text/html"));
+  if (shouldTryClusterNodes) {
     const clusterNodes = Array.isArray(BACKEND_CLUSTER_URLS) ? BACKEND_CLUSTER_URLS : [];
     for (const clusterOrigin of clusterNodes) {
       if (signal && signal.aborted) break;
@@ -704,7 +904,12 @@ export async function acquireNoteDocument(noteId, {
           signal,
           credentials: authToken ? "omit" : "include",
         });
-        if (isValidPdfStreamResponse(candidateRes) || (candidateRes && candidateRes.status < 500)) {
+        if (isValidPdfStreamResponse(candidateRes)) {
+          serverRes = candidateRes;
+          break;
+        }
+        // Only short-circuit cluster loop on explicit 403/404; on 401 keep checking remaining updated nodes
+        if (candidateRes && (candidateRes.status === 403 || candidateRes.status === 404)) {
           serverRes = candidateRes;
           break;
         }
@@ -758,8 +963,12 @@ export async function acquireNoteDocument(noteId, {
       const errJson = await serverRes.json();
       if (errJson?.message) errMsg = errJson.message;
     } catch (_) {}
+    if (serverRes?.status === 401) {
+      wipeExpiredClientAuth();
+    }
     const statusErr = new Error(errMsg);
     statusErr.status = serverRes?.status || 0;
+    if (serverRes?.status === 401) statusErr.authExpired = true;
     throw statusErr;
   }
 
@@ -877,11 +1086,13 @@ export async function fetchWithCdnFailover(noteId, fetchOptions = {}) {
  */
 export function getSmartStreamUrl(noteId, ticket = null, fileName = null, isPreview = false, isCdnCached = false) {
   const localOrigin = typeof window !== "undefined" && window.location.origin ? window.location.origin : "";
+  const token = resolveClientAuthToken(null);
   let base = localOrigin;
-  if (CF_WORKER && isCdnCached) {
+  // Only route direct URL to cross-origin CF_WORKER when a Bearer token is available;
+  // cookie-only sessions must stay same-origin so HttpOnly cookies are attached automatically!
+  if (CF_WORKER && isCdnCached && token) {
     base = CF_WORKER;
   }
-  const token = resolveClientAuthToken(null);
   let cleanName = (fileName || "").replace(/[/\\?%*:|"<>]/g, "_").trim();
   if (cleanName && !cleanName.toLowerCase().endsWith(".pdf")) cleanName += ".pdf";
   // Always use canonical stream.pdf path so Cloudflare Edge Cache key is 100% shared across Reader & Downloader

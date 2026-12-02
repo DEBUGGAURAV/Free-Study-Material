@@ -111,11 +111,36 @@ export default function PreviewModal({
     try {
       await api.downloadNoteWithProgress(note.id, finalFileName, undefined, null, null, note);
     } catch (err) {
-      if (err?.status === 401 || err?.status === 403 || err?.status === 404) {
+      if (
+        err?.status === 401 ||
+        err?.authExpired ||
+        /401|Restricted|exclusively for registered/i.test(String(err?.message || ""))
+      ) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("fsm:session-expired"));
+        }
+        if (onOpenAuth) {
+          onOpenAuth("signin");
+        } else {
+          alert(err.message || "Session expired. Please sign in to download notes.");
+        }
+        return;
+      }
+      if (err?.status === 403 || err?.status === 404) {
         alert(err.message || "Download is currently unavailable.");
         return;
       }
-      window.open(api.getDownloadUrl(note.id, finalFileName, true), "_blank");
+      const fallbackUrl = api.getDownloadUrl(note.id, finalFileName, true);
+      const a = document.createElement("a");
+      a.href = fallbackUrl;
+      a.download = finalFileName;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try { if (a.parentNode) document.body.removeChild(a); } catch (_) {}
+      }, 2000);
     }
   };
 
