@@ -62,7 +62,10 @@ export function setAuthToken(token) {
       sessionStorage.removeItem("vault_token");
       sessionStorage.removeItem("fsm_token");
       sessionStorage.removeItem("fsm_student_study_session_v1");
+      sessionStorage.removeItem("fsm_admin_step_up_v1");
     }
+    cachedAdminStepUpToken = null;
+    cachedAdminStepUpExpiry = 0;
     clearAuthSession().catch(() => {});
   }
 }
@@ -159,6 +162,56 @@ export function invalidateClientNotesCache() {
   } catch (_) {}
 }
 
+// 🛡️ Admin Step-Up Token Cache (9-min TTL so destructive admin actions stay authorized smoothly)
+let cachedAdminStepUpToken = null;
+let cachedAdminStepUpExpiry = 0;
+
+function getCachedAdminStepUpToken() {
+  const now = Date.now();
+  if (cachedAdminStepUpToken && now < cachedAdminStepUpExpiry) {
+    return cachedAdminStepUpToken;
+  }
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      const raw = sessionStorage.getItem("fsm_admin_step_up_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.token && parsed?.expiresAt && now < parsed.expiresAt) {
+          cachedAdminStepUpToken = parsed.token;
+          cachedAdminStepUpExpiry = parsed.expiresAt;
+          return parsed.token;
+        }
+        sessionStorage.removeItem("fsm_admin_step_up_v1");
+      }
+    } catch (_) {}
+  }
+  cachedAdminStepUpToken = null;
+  cachedAdminStepUpExpiry = 0;
+  return null;
+}
+
+function setCachedAdminStepUpToken(token, expiresInSec = 600) {
+  if (!token) {
+    cachedAdminStepUpToken = null;
+    cachedAdminStepUpExpiry = 0;
+    if (typeof sessionStorage !== "undefined") {
+      try { sessionStorage.removeItem("fsm_admin_step_up_v1"); } catch (_) {}
+    }
+    return;
+  }
+  const ttlMs = Math.max(60, Number(expiresInSec || 600) - 30) * 1000;
+  cachedAdminStepUpToken = token;
+  cachedAdminStepUpExpiry = Date.now() + ttlMs;
+  if (typeof sessionStorage !== "undefined") {
+    try {
+      sessionStorage.setItem(
+        "fsm_admin_step_up_v1",
+        JSON.stringify({ token, expiresAt: cachedAdminStepUpExpiry })
+      );
+    } catch (_) {}
+  }
+}
+
 async function request(endpoint, options = {}) {
   const token = getAuthToken();
   const headers = {
@@ -167,6 +220,14 @@ async function request(endpoint, options = {}) {
 
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  // Auto-attach valid Step-Up token on sensitive admin actions if already authorized in last 9 mins
+  if (String(endpoint || "").startsWith("/admin/") && !headers["x-step-up-token"]) {
+    const stepUpTok = getCachedAdminStepUpToken();
+    if (stepUpTok) {
+      headers["x-step-up-token"] = stepUpTok;
+    }
   }
 
   // Emergency Admin Bypass Support (allows admin to access platform during maintenance or IP restrictions)
@@ -198,9 +259,27 @@ async function request(endpoint, options = {}) {
   }
 
   // 🛡️ Multi-Backend Intelligent Failover:
-  // If local/origin backend is offline (connection refused, 502, 503, 504),
-  // automatically failover to live cluster nodes (Backend 2 & Backend 3)
-  const isUnreachable = !res || [502, 503, 504].includes(res.status);
+  // If local/origin backend is offline (502/503/504) OR returned a stale-node 404/405 HTML/catch-all
+  // response for a newer route, automatically failover to live cluster nodes (Backend 2 & Backend 3)
+  let isStaleNodeError = false;
+  if (res && [404, 405, 403].includes(res.status)) {
+    const ct = (res.headers?.get?.("content-type") || "").toLowerCase();
+    if ((res.status === 404 || res.status === 405) && ct.includes("text/html")) {
+      isStaleNodeError = true;
+    } else if (ct.includes("application/json")) {
+      try {
+        const probe = await res.clone().json();
+        const codeStr = `${probe?.code || ""} ${probe?.error || ""}`.toUpperCase();
+        if (
+          (res.status === 404 && probe?.message === "Resource not found") ||
+          (res.status === 403 && codeStr.includes("CSRF"))
+        ) {
+          isStaleNodeError = true;
+        }
+      } catch (_) {}
+    }
+  }
+  const isUnreachable = !res || [502, 503, 504].includes(res.status) || isStaleNodeError;
   if (isUnreachable && typeof window !== "undefined") {
     const clusterBackends = Array.isArray(BACKEND_CLUSTER_URLS) && BACKEND_CLUSTER_URLS.length > 0
       ? BACKEND_CLUSTER_URLS
@@ -218,7 +297,9 @@ async function request(endpoint, options = {}) {
           headers,
           signal: AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined,
         });
-        if (fallbackRes && (fallbackRes.ok || (fallbackRes.status < 500 && fallbackRes.status !== 402))) {
+        const fCt = (fallbackRes?.headers?.get?.("content-type") || "").toLowerCase();
+        const fallbackIsStaleHtml404 = (fallbackRes?.status === 404 || fallbackRes?.status === 405) && fCt.includes("text/html");
+        if (fallbackRes && !fallbackIsStaleHtml404 && (fallbackRes.ok || (fallbackRes.status < 500 && fallbackRes.status !== 402))) {
           res = fallbackRes;
           lastFetchErr = null;
           break;
@@ -256,6 +337,44 @@ async function request(endpoint, options = {}) {
   }
 
   if (!res.ok) {
+    // 🛡️ Automatic Admin Step-Up Re-Authentication (HTTP 428 STEP_UP_REQUIRED)
+    // Seamlessly prompts for admin password confirmation, obtains a 10-min step-up token, and replays the action
+    if (
+      res.status === 428 &&
+      (data?.code === "STEP_UP_REQUIRED" || data?.requiresStepUp) &&
+      !options._stepUpRetried &&
+      endpoint !== "/admin/step-up-verify" &&
+      typeof window !== "undefined" &&
+      typeof window.prompt === "function"
+    ) {
+      setCachedAdminStepUpToken(null);
+      const pwd = window.prompt(
+        "🔐 Admin Step-Up Security Confirmation Required\n\nYour admin session is older than 10 minutes. Enter your Administrator password to authorize this sensitive operation:"
+      );
+      if (!pwd || !pwd.trim()) {
+        const cancelErr = new Error("Operation cancelled: Admin Step-Up password confirmation is required.");
+        cancelErr.status = 428;
+        cancelErr.data = data;
+        throw cancelErr;
+      }
+      const verifyRes = await request("/admin/step-up-verify", {
+        method: "POST",
+        body: JSON.stringify({ password: pwd }),
+        _stepUpRetried: true,
+      });
+      if (verifyRes && verifyRes.stepUpToken) {
+        setCachedAdminStepUpToken(verifyRes.stepUpToken, verifyRes.expiresIn || 600);
+        return request(endpoint, {
+          ...options,
+          headers: {
+            ...(options.headers || {}),
+            "x-step-up-token": verifyRes.stepUpToken,
+          },
+          _stepUpRetried: true,
+        });
+      }
+    }
+
     // 🔄 Automatic single-retry for idempotent GET requests when server cluster is waking up from sleep
     const isGet = !options.method || options.method.toUpperCase() === "GET";
     const isWakingUp = res.status === 503 || res.status === 502 || data?.error === "CLUSTER_WAKING_UP";
@@ -1947,7 +2066,7 @@ export const api = {
 
   getDatabaseExportUrl: () => {
     const token = getAuthToken();
-    return `/api/admin/database/export?token=${token || ""}`;
+    return `/api/admin/database/export${token ? `?token=${encodeURIComponent(token)}` : ""}`;
   },
 
   // 🛡️ Google Cloud Firestore Disaster Recovery Mirror
@@ -1968,6 +2087,17 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ event }),
     }),
+  verifyAdminStepUp: async (password) => {
+    const res = await request("/admin/step-up-verify", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+      _stepUpRetried: true,
+    });
+    if (res?.stepUpToken) {
+      setCachedAdminStepUpToken(res.stepUpToken, res.expiresIn || 600);
+    }
+    return res;
+  },
   runInactivityPurge: () => request("/admin/run-inactivity-purge", { method: "POST" }),
   adjustUserInactivity: (userId, payload) =>
     request(`/admin/users/${userId}/inactivity-days`, {
@@ -2496,15 +2626,15 @@ export const api = {
     return request(`/ai/admin/students${sp ? `?${sp}` : ""}`);
   },
   getAiReportDownloadUrl: (format = "csv", search = "") => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") || "" : "";
-    return `/api/ai/admin/export-report?format=${format}&search=${encodeURIComponent(search)}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+    const token = getAuthToken() || "";
+    return `/api/ai/admin/export-report?format=${encodeURIComponent(format)}&search=${encodeURIComponent(search)}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
   },
   getPurgeHistory: (params = {}) => {
     const sp = new URLSearchParams(params).toString();
     return request(`/ai/admin/purge-history${sp ? `?${sp}` : ""}`);
   },
   getPurgeReportDownloadUrl: (format = "excel", search = "") => {
-    const token = typeof window !== "undefined" ? localStorage.getItem("token") || "" : "";
-    return `/api/ai/admin/purge-history/export?format=${format}&search=${encodeURIComponent(search)}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
+    const token = getAuthToken() || "";
+    return `/api/ai/admin/purge-history/export?format=${encodeURIComponent(format)}&search=${encodeURIComponent(search)}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
   },
 };

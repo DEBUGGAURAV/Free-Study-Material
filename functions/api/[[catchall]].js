@@ -14,6 +14,23 @@ const BACKEND_ORIGINS = [
 const unhealthyOrigins = new Map();
 const UNHEALTHY_COOLDOWN_MS = 60000;
 
+// Route-Scoped Stale-Node Cache: Remember routes returning 404/outdated-schema on a lagging node
+// for 2 minutes so newer admin endpoints failover in 0ms without poisoning that node for other routes
+const staleRouteOrigins = new Map();
+const STALE_ROUTE_COOLDOWN_MS = 120000;
+
+function markRouteStale(origin, method, pathname) {
+  if (staleRouteOrigins.size > 500) {
+    staleRouteOrigins.clear();
+  }
+  staleRouteOrigins.set(`${origin}|${method}|${pathname}`, Date.now() + STALE_ROUTE_COOLDOWN_MS);
+}
+
+function isRouteStale(origin, method, pathname, now) {
+  const exp = staleRouteOrigins.get(`${origin}|${method}|${pathname}`) || 0;
+  return exp > now;
+}
+
 const TRUSTED_ORIGINS = new Set([
   "https://freestudymaterial.pages.dev",
   "https://freestudymaterial.onrender.com",
@@ -293,32 +310,47 @@ export async function onRequest(context) {
     try {
       const cachedCatalog = await edgeCache.match(catalogCacheKey);
       if (cachedCatalog) {
-        const corsExtra = reqOrigin && isTrustedOrigin(reqOrigin)
-          ? { "Access-Control-Allow-Origin": reqOrigin, "Access-Control-Allow-Credentials": "true" }
-          : { "Access-Control-Allow-Origin": "*" };
-        const clientEtag = request.headers.get("if-none-match");
-        const cachedEtag = cachedCatalog.headers.get("etag");
-        if (clientEtag && cachedEtag && clientEtag === cachedEtag) {
-          return new Response(null, {
-            status: 304,
-            headers: {
-              "ETag": cachedEtag,
-              "Cache-Control": cachedCatalog.headers.get("cache-control") || "public, max-age=60, s-maxage=600",
-              "X-Edge-Catalog-Cache": "HIT-304",
-              ...corsExtra,
-            },
-          });
+        // Bypass stale edge cache for /api/admin/tech-flags if it lacks newer PDF branding flags
+        let cachedValid = true;
+        if (url.pathname === "/api/admin/tech-flags") {
+          try {
+            const probeJson = await cachedCatalog.clone().json();
+            if (!probeJson?.flags || !("enablePdfBranding" in probeJson.flags)) {
+              cachedValid = false;
+              await edgeCache.delete(catalogCacheKey).catch(() => false);
+            }
+          } catch (_) {
+            cachedValid = false;
+          }
         }
-        const hitHeaders = new Headers(cachedCatalog.headers);
-        hitHeaders.set("X-Edge-Catalog-Cache", "HIT");
-        hitHeaders.set("CF-Cache-Status", "HIT");
-        if (reqOrigin && isTrustedOrigin(reqOrigin)) {
-          hitHeaders.set("Access-Control-Allow-Origin", reqOrigin);
-          hitHeaders.set("Access-Control-Allow-Credentials", "true");
-        } else {
-          hitHeaders.set("Access-Control-Allow-Origin", "*");
+        if (cachedValid) {
+          const corsExtra = reqOrigin && isTrustedOrigin(reqOrigin)
+            ? { "Access-Control-Allow-Origin": reqOrigin, "Access-Control-Allow-Credentials": "true" }
+            : { "Access-Control-Allow-Origin": "*" };
+          const clientEtag = request.headers.get("if-none-match");
+          const cachedEtag = cachedCatalog.headers.get("etag");
+          if (clientEtag && cachedEtag && clientEtag === cachedEtag) {
+            return new Response(null, {
+              status: 304,
+              headers: {
+                "ETag": cachedEtag,
+                "Cache-Control": cachedCatalog.headers.get("cache-control") || "public, max-age=60, s-maxage=600",
+                "X-Edge-Catalog-Cache": "HIT-304",
+                ...corsExtra,
+              },
+            });
+          }
+          const hitHeaders = new Headers(cachedCatalog.headers);
+          hitHeaders.set("X-Edge-Catalog-Cache", "HIT");
+          hitHeaders.set("CF-Cache-Status", "HIT");
+          if (reqOrigin && isTrustedOrigin(reqOrigin)) {
+            hitHeaders.set("Access-Control-Allow-Origin", reqOrigin);
+            hitHeaders.set("Access-Control-Allow-Credentials", "true");
+          } else {
+            hitHeaders.set("Access-Control-Allow-Origin", "*");
+          }
+          return new Response(cachedCatalog.body, { status: 200, headers: hitHeaders });
         }
-        return new Response(cachedCatalog.body, { status: 200, headers: hitHeaders });
       }
     } catch (_) {}
   }
@@ -358,12 +390,11 @@ export async function onRequest(context) {
   const bodyBytes = hasBody && !isMultipartUpload ? await request.arrayBuffer() : null;
 
   const now = Date.now();
-  // Sort origins: Healthy origins first, recently failed or disabled origins last
+  // Sort origins: Healthy & fresh-for-route origins first, stale-for-route second, unhealthy origins last
   const sortedOrigins = [...BACKEND_ORIGINS].sort((a, b) => {
-    const aDead = (unhealthyOrigins.get(a) || 0) > now;
-    const bDead = (unhealthyOrigins.get(b) || 0) > now;
-    if (aDead === bDead) return 0;
-    return aDead ? 1 : -1;
+    const aScore = (unhealthyOrigins.get(a) || 0) > now ? 2 : isRouteStale(a, request.method, url.pathname, now) ? 1 : 0;
+    const bScore = (unhealthyOrigins.get(b) || 0) > now ? 2 : isRouteStale(b, request.method, url.pathname, now) ? 1 : 0;
+    return aScore - bScore;
   });
 
   // For streaming multipart uploads, body stream can only be consumed once -> route straight to top healthy node
@@ -448,6 +479,47 @@ export async function onRequest(context) {
         response.status === 402 ||
         response.headers.get("x-node-disabled") === "true" ||
         (contentType.includes("text/html") && url.pathname.startsWith("/api/") && (response.status >= 500 || response.status === 200));
+
+      // Detect lagging Render nodes missing newer routes/fields (e.g., 404/405 HTML, Express catch-all 404 JSON,
+      // stale CSRF 403, or outdated tech-flags/tech-controls schema) and failover cleanly WITHOUT poisoning the origin
+      let isStaleNodeResponse = false;
+      if (!isServerDown && i < attempts.length - 1 && url.pathname.startsWith("/api/")) {
+        if ((response.status === 404 || response.status === 405) && contentType.includes("text/html")) {
+          isStaleNodeResponse = true;
+        } else if (response.status === 404 && contentType.includes("application/json")) {
+          try {
+            const j = await response.clone().json();
+            if (j && j.message === "Resource not found") {
+              isStaleNodeResponse = true;
+            }
+          } catch (_) {}
+        } else if (response.status === 403 && contentType.includes("application/json")) {
+          try {
+            const j = await response.clone().json();
+            const codeStr = `${j?.code || ""} ${j?.error || ""}`.toUpperCase();
+            if (codeStr.includes("CSRF")) {
+              isStaleNodeResponse = true;
+            }
+          } catch (_) {}
+        } else if (
+          response.status === 200 &&
+          contentType.includes("application/json") &&
+          (url.pathname === "/api/admin/tech-flags" || url.pathname === "/api/admin/tech-controls")
+        ) {
+          try {
+            const j = await response.clone().json();
+            const bag = j?.flags || j?.settings || null;
+            if (bag && typeof bag === "object" && !("enablePdfBranding" in bag)) {
+              isStaleNodeResponse = true;
+            }
+          } catch (_) {}
+        }
+      }
+
+      if (isStaleNodeResponse) {
+        markRouteStale(origin, request.method, url.pathname);
+        continue; // Seamlessly failover to an updated cluster node
+      }
 
       if (isServerDown) {
         // Only cooldown origin on true infra/gateway outage (502/504/520-526/402/disabled/HTML), NOT transient 503 PDF storage warmups

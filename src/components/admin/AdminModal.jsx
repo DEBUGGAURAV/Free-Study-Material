@@ -108,9 +108,10 @@ export default function AdminModal({
   onTabChange = null,
 }) {
   const [activeTab, setActiveTab] = useState(initialTab || "notes");
+  const [moduleRefreshNonce, setModuleRefreshNonce] = useState(0);
   const [showKpis, setShowKpis] = useState(() => typeof window !== "undefined" && window.innerWidth > 768);
   const [deletedNoteIds, setDeletedNoteIds] = useState(new Set());
-  const isHalfAdmin = currentUser?.role === "half_admin";
+  const isHalfAdmin = currentUser?.role === "half_admin" || currentUser?.role === "sub_admin";
 
   // 📥 1-Click Offline Catalog Backup (100% Client-Side, 0 Server Load)
   const handleExportJsonBackup = () => {
@@ -183,6 +184,22 @@ export default function AdminModal({
   const [maintenanceEstimatedEnd, setMaintenanceEstimatedEnd] = useState(maintenanceState?.estimatedEnd || "15 minutes");
   const [maintenanceLoading, setMaintenanceLoading] = useState(false);
   const [maintenanceFeedback, setMaintenanceFeedback] = useState("");
+
+  // Sync async maintenanceState updates from parent (e.g., standalone /admin/* initial boot)
+  useEffect(() => {
+    if (!maintenanceState) return;
+    setMaintenanceMode(Boolean(maintenanceState.active));
+    if (maintenanceState.title) setMaintenanceTitle(maintenanceState.title);
+    if (maintenanceState.message) setMaintenanceMessage(maintenanceState.message);
+    if (maintenanceState.estimatedEnd !== undefined) {
+      setMaintenanceEstimatedEnd(maintenanceState.estimatedEnd || "15 minutes");
+    }
+  }, [
+    maintenanceState?.active,
+    maintenanceState?.title,
+    maintenanceState?.message,
+    maintenanceState?.estimatedEnd,
+  ]);
 
   // Dashboard Modules Catalog (Clean, Unnumbered & Grouped by Function with Dedicated Lucide Vector Icons)
   const DASHBOARD_TABS = [
@@ -1044,10 +1061,6 @@ export default function AdminModal({
   const handleAdminSendMessage = async (customText = null) => {
     const textToSend = customText !== null ? customText : chatInputText;
     if ((!textToSend || !textToSend.trim()) && !chatAttachment) return;
-    if (!chatWsRef.current || chatWsRef.current.readyState !== WebSocket.OPEN) {
-      alert("Chat connection is offline or reconnecting.");
-      return;
-    }
 
     setChatSending(true);
     try {
@@ -1059,16 +1072,36 @@ export default function AdminModal({
         }
       }
 
-      chatWsRef.current.send(
-        JSON.stringify({
-          type: "send_message",
-          text: (textToSend || "").trim(),
-          fileUrl: fileData?.fileUrl || null,
-          fileName: fileData?.fileName || null,
-          fileSize: fileData?.fileSize || null,
-          fileType: fileData?.fileType || null,
-        })
-      );
+      const payload = {
+        roomId: selectedChatRoomId || "public",
+        text: (textToSend || "").trim(),
+        fileUrl: fileData?.fileUrl || null,
+        fileName: fileData?.fileName || null,
+        fileSize: fileData?.fileSize || null,
+        fileType: fileData?.fileType || null,
+      };
+
+      if (chatWsRef.current && chatWsRef.current.readyState === WebSocket.OPEN) {
+        chatWsRef.current.send(
+          JSON.stringify({
+            type: "send_message",
+            ...payload,
+          })
+        );
+      } else {
+        // Seamless HTTP REST fallback when WebSocket is reconnecting or unavailable
+        const res = await api.sendChatMessage(payload);
+        if (res && res.message && typeof res.message === "object") {
+          setChatMessages((prev) => [...prev, res.message]);
+        } else {
+          await loadAdminChat(selectedChatRoomId);
+        }
+        setTimeout(() => {
+          if (chatScrollRef.current) {
+            chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+          }
+        }, 80);
+      }
 
       setChatInputText("");
       setChatAttachment(null);
@@ -1080,7 +1113,7 @@ export default function AdminModal({
     }
   };
 
-  const handleAdminDeleteMessage = (messageId) => {
+  const handleAdminDeleteMessage = async (messageId) => {
     if (!window.confirm("Are you sure you want to delete this message? It will be removed for all students.")) return;
     if (chatWsRef.current && chatWsRef.current.readyState === WebSocket.OPEN) {
       chatWsRef.current.send(
@@ -1089,6 +1122,20 @@ export default function AdminModal({
           messageId,
         })
       );
+      return;
+    }
+    // Seamless HTTP REST fallback when WebSocket is disconnected
+    try {
+      await api.deleteChatMessage(selectedChatRoomId || "public", messageId);
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? { ...m, isDeleted: true, text: "This message was removed by an administrator.", fileUrl: null }
+            : m
+        )
+      );
+    } catch (err) {
+      alert("Failed to delete message: " + err.message);
     }
   };
 
@@ -1852,9 +1899,10 @@ export default function AdminModal({
   };
 
   const loadStudentActivities = async (student) => {
+    if (!student?.id) return;
     try {
       setSelectedStudentForActivity(student);
-      setActiveTab("activities");
+      selectAdminTab("activities");
       setActivitiesLoading(true);
       const res = await api.getUserActivities(student.id);
       setActivities(res.activities || []);
@@ -2403,21 +2451,42 @@ export default function AdminModal({
     if (selectedRecycleIds.length === 0) return;
     if (!window.confirm(`Restore ${selectedRecycleIds.length} selected items back to live database?`)) return;
     try {
+      setRecycleBinLoading(true);
       let successCount = 0;
+      const restoredIds = [];
+      const failedErrors = [];
       for (const id of selectedRecycleIds) {
         try {
           await api.restoreItem(id);
           successCount++;
-        } catch (_) {}
+          restoredIds.push(id);
+        } catch (itemErr) {
+          failedErrors.push(itemErr?.message || id);
+        }
       }
-      alert(`✅ Successfully restored ${successCount} of ${selectedRecycleIds.length} items!`);
+      if (restoredIds.length > 0) {
+        setDeletedNoteIds((prev) => {
+          const next = new Set(prev);
+          for (const id of restoredIds) {
+            const origId = String(id).replace(/^(notes_|users_|notices_)/, "");
+            next.delete(id);
+            next.delete(origId);
+          }
+          return next;
+        });
+      }
+      const failSuffix = failedErrors.length > 0 ? `\n⚠️ Failed (${failedErrors.length}): ${failedErrors[0]}` : "";
+      alert(`✅ Restored ${successCount} of ${selectedRecycleIds.length} items!${failSuffix}`);
       setSelectedRecycleIds([]);
       loadRecycleBinItems();
       if (onRefreshNotes) onRefreshNotes();
+      window.dispatchEvent(new CustomEvent("fsm:notes-updated"));
       loadStudents();
       loadDatabaseOverview();
     } catch (err) {
       alert("Batch restore error: " + err.message);
+    } finally {
+      setRecycleBinLoading(false);
     }
   };
 
@@ -2425,17 +2494,113 @@ export default function AdminModal({
     if (selectedRecycleIds.length === 0) return;
     if (!window.confirm(`⚠️ Permanently purge ${selectedRecycleIds.length} selected items?\n\nThis CANNOT be undone!`)) return;
     try {
+      setRecycleBinLoading(true);
+      let successCount = 0;
+      const failedErrors = [];
       for (const id of selectedRecycleIds) {
-        await api.deletePermanentItem(id).catch(() => {});
+        try {
+          await api.deletePermanentItem(id);
+          successCount++;
+        } catch (itemErr) {
+          failedErrors.push(itemErr?.message || id);
+        }
       }
-      alert(`🗑️ Permanently purged ${selectedRecycleIds.length} items!`);
+      const failSuffix = failedErrors.length > 0 ? `\n⚠️ Failed (${failedErrors.length}): ${failedErrors[0]}` : "";
+      alert(`🗑️ Permanently purged ${successCount} of ${selectedRecycleIds.length} items!${failSuffix}`);
       setSelectedRecycleIds([]);
       loadRecycleBinItems();
       loadDatabaseOverview();
     } catch (err) {
       alert("Batch purge error: " + err.message);
+    } finally {
+      setRecycleBinLoading(false);
     }
   };
+
+  /**
+   * Switches active admin module and triggers its telemetry refresh loaders.
+   * Declared ABOVE early return so all hooks (useRef/useEffect) stay unconditional (Rules of Hooks).
+   */
+  const loadTabTelemetry = (tabId) => {
+    if (tabId === "students") {
+      setSelectedStudentForActivity(null);
+      loadStudents(studentPage, studentSearch);
+    } else if (tabId === "hardware") {
+      loadHardwareInfo();
+    } else if (tabId === "software") {
+      loadSoftwareInfo();
+    } else if (tabId === "pipeline") {
+      loadUploadPipelines();
+    } else if (tabId === "performance") {
+      loadCdnStats();
+      loadCdnFiles();
+      loadSystemMemory();
+    } else if (tabId === "database") {
+      loadDatabaseOverview();
+    } else if (tabId === "recycle_bin") {
+      loadRecycleBinItems();
+    } else if (tabId === "security_bot") {
+      loadSecurityBotSettings();
+    } else if (tabId === "tech_nexus") {
+      loadTechNexus();
+    } else if (tabId === "community_chat") {
+      loadAdminChat();
+      loadChatBotTelemetry();
+    } else if (tabId === "turso") {
+      loadTursoData();
+      loadTursoAudits();
+    }
+  };
+
+  const selectAdminTab = (tabId, { skipUrlPush = false } = {}) => {
+    setActiveTab(tabId);
+    setQuickJumpOpen(false);
+    setQuickJumpQuery("");
+    if (!skipUrlPush && typeof onTabChange === "function") {
+      onTabChange(tabId);
+    }
+    loadTabTelemetry(tabId);
+  };
+
+  const handleRefreshActiveModule = () => {
+    loadStats();
+    if (activeTab === "notes") onRefreshNotes?.();
+    else if (activeTab === "students") loadStudents(studentPage, studentSearch);
+    else if (activeTab === "hardware") loadHardwareInfo(true);
+    else if (activeTab === "software") loadSoftwareInfo();
+    else if (activeTab === "pipeline") loadUploadPipelines();
+    else if (activeTab === "performance") { loadCdnStats(); loadCdnFiles(); loadSystemMemory(); }
+    else if (activeTab === "database") { loadDatabaseOverview(); loadCollectionItems(selectedCollection); }
+    else if (activeTab === "recycle_bin") loadRecycleBinItems();
+    else if (activeTab === "security_bot") loadSecurityBotSettings();
+    else if (activeTab === "tech_nexus") loadTechNexus();
+    else if (activeTab === "community_chat") { loadAdminChat(selectedChatRoomId); loadChatBotTelemetry(); }
+    else if (activeTab === "turso") { loadTursoData(); loadTursoAudits(); }
+    else if (activeTab === "activities" && selectedStudentForActivity) {
+      loadStudentActivities(selectedStudentForActivity);
+    } else if (["help_desk", "web_security", "notices_board", "ai_engine"].includes(activeTab)) {
+      // Force self-contained admin modules to re-fetch live telemetry cleanly
+      setModuleRefreshNonce((n) => n + 1);
+    }
+  };
+
+  // Sync standalone /admin/:tab URL changes (initial deep-link & browser Back/Forward popstate)
+  const initialHydratedRef = useRef(false);
+  useEffect(() => {
+    if (!isOpen || !standalonePage) return;
+    const targetTab = initialTab || "notes";
+    if (!initialHydratedRef.current) {
+      initialHydratedRef.current = true;
+      if (targetTab !== "notes") {
+        setActiveTab(targetTab);
+        loadTabTelemetry(targetTab);
+      }
+      return;
+    }
+    if (targetTab !== activeTab) {
+      selectAdminTab(targetTab, { skipUrlPush: true });
+    }
+  }, [isOpen, standalonePage, initialTab]);
 
   if (!isOpen) return null;
 
@@ -2646,7 +2811,7 @@ export default function AdminModal({
     selectedCollection,
     selectedRecycleIds,
     selectedStudentForActivity,
-    setActiveTab,
+    setActiveTab: selectAdminTab,
     setAdminNoteSearch,
     setBotSettings,
     setCdnSearch,
@@ -2722,68 +2887,6 @@ export default function AdminModal({
     uploadPipelines,
     vaultRetentionDays,
   };
-
-  /**
-   * Switches active admin module and triggers its telemetry refresh loaders.
-   */
-  const loadTabTelemetry = (tabId) => {
-    if (tabId === "students") {
-      setSelectedStudentForActivity(null);
-      loadStudents(studentPage, studentSearch);
-    } else if (tabId === "hardware") {
-      loadHardwareInfo();
-    } else if (tabId === "software") {
-      loadSoftwareInfo();
-    } else if (tabId === "pipeline") {
-      loadUploadPipelines();
-    } else if (tabId === "performance") {
-      loadCdnStats();
-      loadCdnFiles();
-      loadSystemMemory();
-    } else if (tabId === "database") {
-      loadDatabaseOverview();
-    } else if (tabId === "recycle_bin") {
-      loadRecycleBinItems();
-    } else if (tabId === "security_bot") {
-      loadSecurityBotSettings();
-    } else if (tabId === "tech_nexus") {
-      loadTechNexus();
-    } else if (tabId === "community_chat") {
-      loadAdminChat();
-      loadChatBotTelemetry();
-    } else if (tabId === "turso") {
-      loadTursoData();
-      loadTursoAudits();
-    }
-  };
-
-  const selectAdminTab = (tabId, { skipUrlPush = false } = {}) => {
-    setActiveTab(tabId);
-    setQuickJumpOpen(false);
-    setQuickJumpQuery("");
-    if (!skipUrlPush && typeof onTabChange === "function") {
-      onTabChange(tabId);
-    }
-    loadTabTelemetry(tabId);
-  };
-
-  // Sync standalone /admin/:tab URL changes (initial deep-link & browser Back/Forward popstate)
-  const initialHydratedRef = useRef(false);
-  useEffect(() => {
-    if (!isOpen || !standalonePage) return;
-    const targetTab = initialTab || "notes";
-    if (!initialHydratedRef.current) {
-      initialHydratedRef.current = true;
-      if (targetTab !== "notes") {
-        setActiveTab(targetTab);
-        loadTabTelemetry(targetTab);
-      }
-      return;
-    }
-    if (targetTab !== activeTab) {
-      selectAdminTab(targetTab, { skipUrlPush: true });
-    }
-  }, [isOpen, standalonePage, initialTab]);
 
   const getTabBadgeText = (tabId) => {
     if (tabId === "notes") return `${notes.filter((n) => !deletedNoteIds.has(n.id)).length}`;
@@ -3033,21 +3136,8 @@ export default function AdminModal({
               </span>
             </button>
             <button
-              onClick={() => {
-                loadStats();
-                if (activeTab === "notes") onRefreshNotes?.();
-                if (activeTab === "students") loadStudents();
-                if (activeTab === "hardware") loadHardwareInfo(true);
-                if (activeTab === "software") loadSoftwareInfo();
-                if (activeTab === "pipeline") loadUploadPipelines();
-                if (activeTab === "performance") { loadCdnStats(); loadCdnFiles(); }
-                if (activeTab === "database") { loadDatabaseOverview(); loadCollectionItems(); }
-                if (activeTab === "recycle_bin") loadRecycleBinItems();
-                if (activeTab === "security_bot") loadSecurityBotSettings();
-                if (activeTab === "tech_nexus") loadTechNexus();
-                if (activeTab === "community_chat") { loadAdminChat(selectedChatRoomId); loadChatBotTelemetry(); }
-                if (activeTab === "turso") { loadTursoData(); loadTursoAudits(); }
-              }}
+              type="button"
+              onClick={handleRefreshActiveModule}
               className="btn-icon"
               style={{
                 width: "38px",
@@ -3708,21 +3798,7 @@ export default function AdminModal({
             <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               <button
                 type="button"
-                onClick={() => {
-                  loadStats();
-                  if (activeTab === "notes") onRefreshNotes?.();
-                  if (activeTab === "students") loadStudents();
-                  if (activeTab === "hardware") loadHardwareInfo(true);
-                  if (activeTab === "software") loadSoftwareInfo();
-                  if (activeTab === "pipeline") loadUploadPipelines();
-                  if (activeTab === "performance") { loadCdnStats(); loadCdnFiles(); }
-                  if (activeTab === "database") { loadDatabaseOverview(); loadCollectionItems(); }
-                  if (activeTab === "recycle_bin") loadRecycleBinItems();
-                  if (activeTab === "security_bot") loadSecurityBotSettings();
-                  if (activeTab === "tech_nexus") loadTechNexus();
-                  if (activeTab === "community_chat") { loadAdminChat(selectedChatRoomId); loadChatBotTelemetry(); }
-                  if (activeTab === "turso") { loadTursoData(); loadTursoAudits(); }
-                }}
+                onClick={handleRefreshActiveModule}
                 style={{
                   display: "inline-flex",
                   alignItems: "center",
@@ -3779,10 +3855,10 @@ export default function AdminModal({
             {activeTab === "tech_nexus" && <TabTechNexus {...tabProps} />}
             {activeTab === "community_chat" && <TabCommunityChat {...tabProps} />}
             {activeTab === "turso" && <TabTurso {...tabProps} />}
-            {activeTab === "help_desk" && <TabHelpDesk {...tabProps} />}
-            {activeTab === "web_security" && <TabWebSecurity {...tabProps} />}
-            {activeTab === "notices_board" && <TabNotices {...tabProps} currentUser={currentUser} />}
-            {activeTab === "ai_engine" && <TabAiEngine {...tabProps} currentUser={currentUser} />}
+            {activeTab === "help_desk" && <TabHelpDesk key={`help_desk-${moduleRefreshNonce}`} {...tabProps} />}
+            {activeTab === "web_security" && <TabWebSecurity key={`web_security-${moduleRefreshNonce}`} {...tabProps} />}
+            {activeTab === "notices_board" && <TabNotices key={`notices_board-${moduleRefreshNonce}`} {...tabProps} currentUser={currentUser} />}
+            {activeTab === "ai_engine" && <TabAiEngine key={`ai_engine-${moduleRefreshNonce}`} {...tabProps} currentUser={currentUser} />}
             {activeTab === "activities" && (
               selectedStudentForActivity ? (
                 <TabActivities {...tabProps} />
@@ -3795,7 +3871,7 @@ export default function AdminModal({
                   </p>
                   <button
                     type="button"
-                    onClick={() => setActiveTab("students")}
+                    onClick={() => selectAdminTab("students")}
                     className="btn-primary"
                     style={{ padding: "8px 18px", fontSize: "0.84rem" }}
                   >

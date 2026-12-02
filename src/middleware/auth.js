@@ -73,15 +73,21 @@ function authenticateToken(req, res, next) {
       // Reject query token on state-changing actions (POST, PUT, DELETE, PATCH)
       queryToken = null;
     } else {
+      // Combine baseUrl + path (mounted Express sub-routers strip mount prefix from req.path!)
+      const rawOriginalPath = String(req.originalUrl || "").split("?")[0];
+      const fullPath = ((req.baseUrl || "") + (req.path || "") || rawOriginalPath).toLowerCase();
       const cleanPath = (req.path || "").toLowerCase();
-      // Allow query tokens only for safe streaming, preview, file delivery, or database export
+      // Allow query tokens only for safe streaming, preview, file delivery, or authenticated admin export downloads
       const isAllowedStreamOrExport =
-        cleanPath.startsWith("/api/notes/") ||
+        fullPath.startsWith("/api/notes/") ||
+        fullPath.startsWith("/notes/") ||
+        fullPath.startsWith("/api/cdn/") ||
         cleanPath.startsWith("/notes/") ||
-        cleanPath.startsWith("/api/cdn/") ||
-        cleanPath.includes("/stream") ||
-        cleanPath.includes("/preview") ||
-        cleanPath === "/api/admin/database/export";
+        fullPath.includes("/stream") ||
+        fullPath.includes("/preview") ||
+        fullPath === "/api/admin/database/export" ||
+        fullPath === "/api/ai/admin/export-report" ||
+        fullPath === "/api/ai/admin/purge-history/export";
       if (!isAllowedStreamOrExport) {
         queryToken = null;
       }

@@ -28,6 +28,7 @@ function isHelpAdmin(user) {
   return Boolean(
     user.role === "admin" ||
     user.role === "half_admin" ||
+    user.role === "sub_admin" ||
     user.isMainAdmin ||
     user.isMasterAdmin ||
     user.id === "admin-root" ||
