@@ -1100,6 +1100,7 @@ export const api = {
 
   logout: async (reason = "Manual Session Logout", fallbackUser = null) => {
     const u = fallbackUser || getCurrentUser();
+    const prevToken = getAuthToken();
     // Instant 0ms local session revocation for immediate UI logout
     setAuthToken(null);
     setCurrentUser(null);
@@ -1113,9 +1114,10 @@ export const api = {
       sessionStorage.setItem("fsm_last_logout_ts", String(now));
     }
     try {
-      const specs = getClientDeviceSpecs();
+      const specs = await getClientDeviceSpecsAsync(350);
       request("/auth/logout", {
         method: "POST",
+        headers: prevToken ? { Authorization: `Bearer ${prevToken}` } : undefined,
         body: JSON.stringify({ user: u, reason, deviceSpecs: specs }),
       }).catch(() => {});
     } catch {}

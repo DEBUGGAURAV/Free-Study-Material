@@ -497,6 +497,12 @@ export default function TabStudents(props) {
               </th>
               <th style={{ padding: "12px 16px" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                  <Laptop size={13} style={{ color: "#38bdf8" }} />
+                  <span>DEVICE, HARDWARE &amp; NETWORK</span>
+                </div>
+              </th>
+              <th style={{ padding: "12px 16px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
                   <Shield size={13} style={{ color: "#fbbf24" }} />
                   <span>ROLE</span>
                 </div>
@@ -518,14 +524,14 @@ export default function TabStudents(props) {
           <tbody>
             {studentsLoading ? (
               <tr>
-                <td colSpan={5} style={{ padding: "40px", textAlign: "center", color: "var(--text-dim)" }}>
+                <td colSpan={6} style={{ padding: "40px", textAlign: "center", color: "var(--text-dim)" }}>
                   <div className="spinner" style={{ width: "24px", height: "24px", margin: "0 auto 8px" }} />
                   Loading student registry...
                 </td>
               </tr>
             ) : filteredStudents.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ padding: "40px", textAlign: "center", color: "var(--text-dim)" }}>
+                <td colSpan={6} style={{ padding: "40px", textAlign: "center", color: "var(--text-dim)" }}>
                   No students found matching your search or filters.
                 </td>
               </tr>
@@ -627,11 +633,72 @@ export default function TabStudents(props) {
                   <td style={{ padding: "12px 16px" }}>
                     <div style={{ fontWeight: 700, color: "#0f172a" }}>{student.college || "General University"}</div>
                     <div style={{ fontSize: "0.74rem", color: "#334155", marginTop: "2px", display: "flex", gap: "6px", flexWrap: "wrap", fontWeight: 500 }}>
+                      {student.course && (
+                        <span style={{ color: "#4f46e5", fontWeight: 700 }}>{student.course}</span>
+                      )}
                       {student.branch && (
                         <span style={{ color: "#0284c7", fontWeight: 700 }}>{student.branch}</span>
                       )}
                       <span style={{ color: "#475569", fontWeight: 600 }}>{student.year || "Year N/A"}</span>
+                      {student.rollNumber && student.rollNumber !== "N/A" && (
+                        <span style={{ color: "#64748b", fontFamily: "monospace", fontSize: "0.7rem" }}>#{student.rollNumber}</span>
+                      )}
                     </div>
+                  </td>
+                  <td style={{ padding: "12px 16px", maxWidth: "290px" }}>
+                    {student.deviceSpecs ? (
+                      <div
+                        onClick={() => setViewingStudent(student)}
+                        style={{ cursor: "pointer", display: "flex", flexDirection: "column", gap: "3px" }}
+                        title="Click to inspect complete Hardware, GPU, Display, Storage & Network Telemetry"
+                      >
+                        <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#0f172a", display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
+                          <span>{student.deviceSpecs.isMobile ? "📱" : "💻"}</span>
+                          <span>
+                            {student.deviceSpecs.os || (student.deviceSpecs.isMobile ? "Mobile" : "Desktop")}
+                            {student.deviceSpecs.architecture ? ` (${student.deviceSpecs.architecture})` : ""}
+                          </span>
+                          {(student.deviceSpecs.browserWithVer || student.deviceSpecs.browser) && (
+                            <span style={{ fontSize: "0.68rem", color: "#0284c7", fontWeight: 600 }}>
+                              • {student.deviceSpecs.browserWithVer || student.deviceSpecs.browser}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: "0.7rem", color: "#334155", fontWeight: 600, display: "flex", gap: "5px", flexWrap: "wrap" }}>
+                          {student.deviceSpecs.cores ? <span>⚡ {student.deviceSpecs.cores}T / {formatRamDisplay(student.deviceSpecs)}</span> : null}
+                          <span style={{ color: "#0891b2" }}>💾 {student.deviceSpecs.browserQuotaGB > 0 ? `${student.deviceSpecs.browserQuotaGB}GB Q` : getDisplayRom(student.deviceSpecs)}</span>
+                          {student.deviceSpecs.batteryLevel !== null && student.deviceSpecs.batteryLevel !== undefined && (
+                            <span>🔋 {student.deviceSpecs.batteryLevel}%{student.deviceSpecs.batteryCharging ? "⚡" : ""}</span>
+                          )}
+                        </div>
+                        {student.deviceSpecs.gpuRenderer && (
+                          <div style={{ fontSize: "0.67rem", color: "#475569", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "260px" }}>
+                            🎮 {student.deviceSpecs.gpuRenderer}
+                          </div>
+                        )}
+                        {(student.lastIp || student.deviceSpecs.ip || student.lastLocation || student.deviceSpecs.location) && (
+                          <div style={{ fontSize: "0.67rem", color: "#64748b", display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                            {(student.lastIp || student.deviceSpecs.ip) && (
+                              <span>🌐 <code>{student.lastIp || student.deviceSpecs.ip}</code></span>
+                            )}
+                            {(student.lastLocation || student.deviceSpecs.location) && (
+                              <span>📍 {student.lastLocation || student.deviceSpecs.location}</span>
+                            )}
+                            {student.deviceSpecs.networkType && (
+                              <span>📶 {student.deviceSpecs.networkType}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
+                        {student.lastIp ? (
+                          <div>🌐 <code>{student.lastIp}</code>{student.lastLocation ? ` • 📍 ${student.lastLocation}` : ""}</div>
+                        ) : (
+                          <span>Awaiting next login sync</span>
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td style={{ padding: "12px 16px" }}>
                     <span
@@ -1059,16 +1126,23 @@ export default function TabStudents(props) {
               </div>
 
               <div>
-                <div style={{ fontSize: "0.7rem", color: "#64748b", textTransform: "uppercase", fontWeight: 700 }}>Branch / Department</div>
+                <div style={{ fontSize: "0.7rem", color: "#64748b", textTransform: "uppercase", fontWeight: 700 }}>Branch / Course</div>
                 <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0f172a", marginTop: "2px" }}>
-                  {viewingStudent.branch || "General / Not Specified"}
+                  {[viewingStudent.course, viewingStudent.branch || "General / Not Specified"].filter(Boolean).join(" • ")}
                 </div>
               </div>
 
               <div>
-                <div style={{ fontSize: "0.7rem", color: "#64748b", textTransform: "uppercase", fontWeight: 700 }}>Academic Year</div>
+                <div style={{ fontSize: "0.7rem", color: "#64748b", textTransform: "uppercase", fontWeight: 700 }}>Academic Year &amp; Semester</div>
                 <div style={{ fontSize: "0.85rem", fontWeight: 700, color: "#0f172a", marginTop: "2px" }}>
-                  {viewingStudent.year || "Year N/A"}
+                  {[viewingStudent.year || "Year N/A", viewingStudent.semester, viewingStudent.rollNumber && viewingStudent.rollNumber !== "N/A" ? `Roll: ${viewingStudent.rollNumber}` : ""].filter(Boolean).join(" • ")}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: "0.7rem", color: "#64748b", textTransform: "uppercase", fontWeight: 700 }}>Auth Provider &amp; Security</div>
+                <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#0f172a", marginTop: "2px" }}>
+                  🔐 {(viewingStudent.authProvider || "email").toUpperCase()} • 🗝️ {viewingStudent.passkeysCount || 0} Passkey(s) • 📱 {viewingStudent.activeSessionsCount || 0} Active Session(s)
                 </div>
               </div>
 
@@ -1176,6 +1250,15 @@ export default function TabStudents(props) {
                         )}
                         {viewingStudent.deviceSpecs.timezone && (
                           <span>🕒 <strong>TZ:</strong> {viewingStudent.deviceSpecs.timezone}</span>
+                        )}
+                        {viewingStudent.deviceSpecs.language && (
+                          <span>🗣️ <strong>Lang:</strong> {viewingStudent.deviceSpecs.language}</span>
+                        )}
+                        {viewingStudent.deviceSpecs.viewport && (
+                          <span>📐 <strong>Viewport:</strong> {viewingStudent.deviceSpecs.viewport}</span>
+                        )}
+                        {viewingStudent.deviceSpecs.pagePath && (
+                          <span>🧭 <strong>Page:</strong> <code>{viewingStudent.deviceSpecs.pagePath}</code></span>
                         )}
                       </div>
                     )}

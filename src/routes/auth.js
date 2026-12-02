@@ -1592,6 +1592,14 @@ router.post("/google-complete-profile", authLimiter, async (req, res) => {
     };
 
     // Cache in RAM
+    // Normalize & persist full hardware, geo & ISP telemetry on new Google student profile
+    const { normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+    const googleRegGeo = extractGeoFromRequest(req);
+    const googleRegSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs || newUser.deviceSpecs, req);
+    newUser.deviceSpecs = googleRegSpecs;
+    newUser.lastIp = googleRegGeo.ip || getClientIp(req);
+    newUser.lastLocation = googleRegGeo.location || "";
+
     if (ramCache) {
       ramCache.set(`auth_user_${cleanEmail}`, { userRecord: newUser, docId: userId }, 3600);
     }
@@ -1608,24 +1616,34 @@ router.post("/google-complete-profile", authLimiter, async (req, res) => {
       }
     }
 
-    // Dispatch Real-time Telegram Security Alert with Google Photo & Details in background
+    // Dispatch Real-time Telegram Security Alert with Google Photo & Full Hardware/Geo Telemetry in background
     setImmediate(() => {
       sendTelegramAuthNotice({
         event: "REGISTER",
         user: {
+          id: userId,
+          role: newUser.role || "student",
           name: cleanName,
           email: cleanEmail,
           mobile: cleanMobile,
           college: cleanCollege,
+          course: newUser.course || "",
+          branch: newUser.branch || "",
+          semester: newUser.semester || "",
+          rollNumber: newUser.rollNumber || "",
           year: cleanYear,
-          ip: getClientIp(req),
-          deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+          authProvider: "google",
+          ip: googleRegGeo.ip || getClientIp(req),
+          location: googleRegGeo.location,
+          isp: googleRegGeo.isp,
+          deviceSpecs: googleRegSpecs,
           userAgent: req.headers["user-agent"],
         },
         photoUrl: avatarPhotoUrl || null,
         method: "Google Registration (Fast Onboarding)",
-        deviceSpecs: req.body?.deviceSpecs || newUser.deviceSpecs,
+        deviceSpecs: googleRegSpecs,
         userAgent: req.headers["user-agent"],
+        reqHeaders: req.headers,
       }).catch(() => {});
     });
 
@@ -1831,22 +1849,49 @@ router.post("/login", authLimiter, async (req, res) => {
           }
         } catch (_) {}
 
+        const { normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
+        const masterGeo = extractGeoFromRequest(req);
+        const masterSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs, req);
+        try {
+          if (db) {
+            const adminHwUpdate = {
+              lastLoginAt: new Date().toISOString(),
+              lastIp: masterGeo.ip || getClientIp(req),
+              lastLocation: masterGeo.location || "",
+              deviceSpecs: masterSpecs,
+            };
+            await db.collection("users").doc("admin-root").set(adminHwUpdate, { merge: true }).catch(() => {});
+            if (MAIN_ADMIN_EMAIL) {
+              const admSnap = await db.collection("users").where("email", "==", MAIN_ADMIN_EMAIL).limit(1).get();
+              if (!admSnap.empty) {
+                await admSnap.docs[0].ref.set(adminHwUpdate, { merge: true }).catch(() => {});
+              }
+            }
+          }
+        } catch (_) {}
+
         sendTelegramAuthNotice({
           event: "LOGIN",
           user: {
+            id: "admin-root",
+            role: "admin",
             name: "Master Administrator",
             email: MAIN_ADMIN_EMAIL || "admin",
             mobile: "N/A",
             college: "Central Administration",
             year: "Faculty",
-            ip: getClientIp(req),
-            deviceSpecs: req.body?.deviceSpecs,
+            authProvider: "master_admin",
+            ip: masterGeo.ip || getClientIp(req),
+            location: masterGeo.location,
+            isp: masterGeo.isp,
+            deviceSpecs: masterSpecs,
             userAgent: req.headers["user-agent"],
           },
           photoUrl: null,
           method: "Master Admin Credentials",
-          deviceSpecs: req.body?.deviceSpecs,
+          deviceSpecs: masterSpecs,
           userAgent: req.headers["user-agent"],
+          reqHeaders: req.headers,
         }).catch(() => {});
       });
 
@@ -3045,10 +3090,22 @@ router.post("/logout", authenticateToken, async (req, res) => {
             const uSnap = await db.collection("users").where("email", "==", activeUser.email.toLowerCase().trim()).limit(1).get();
             if (!uSnap.empty) {
               const uData = decryptUserObject(uSnap.docs[0].data());
+              fullUser.id = fullUser.id || uSnap.docs[0].id;
+              fullUser.role = uData.role || fullUser.role || "student";
               fullUser.name = fullUser.name || uData.name;
               fullUser.mobile = uData.mobile || fullUser.mobile;
               fullUser.college = uData.college || fullUser.college;
+              fullUser.course = uData.course || fullUser.course || "";
+              fullUser.branch = uData.branch || uData.department || fullUser.branch || "";
+              fullUser.semester = uData.semester || fullUser.semester || "";
+              fullUser.rollNumber = uData.rollNumber || uData.rollNo || fullUser.rollNumber || "";
               fullUser.year = uData.year || fullUser.year;
+              fullUser.authProvider = uData.authProvider || fullUser.authProvider || "email";
+              fullUser.passkeysCount = Array.isArray(uData.passkeys) ? uData.passkeys.length : 0;
+              fullUser.telegramName = uData.telegramName || fullUser.telegramName || "";
+              fullUser.telegramDetails = uData.telegramDetails || fullUser.telegramDetails || null;
+              fullUser.deviceSpecs = fullUser.deviceSpecs || uData.deviceSpecs || null;
+              fullUser.createdAt = uData.createdAt || fullUser.createdAt || null;
 
               // Check if user registered within last 24 hours
               if (uData.createdAt) {
@@ -3083,7 +3140,13 @@ router.post("/logout", authenticateToken, async (req, res) => {
             college: fullUser.college || "N/A",
             course: fullUser.course || "",
             branch: fullUser.branch || "",
+            semester: fullUser.semester || "",
+            rollNumber: fullUser.rollNumber || "",
             year: fullUser.year || "N/A",
+            authProvider: fullUser.authProvider || "",
+            passkeysCount: fullUser.passkeysCount,
+            telegramName: fullUser.telegramName || "",
+            telegramDetails: fullUser.telegramDetails || null,
             ip: logoutGeo.ip || getClientIp(req),
             location: logoutGeo.location,
             isp: logoutGeo.isp,

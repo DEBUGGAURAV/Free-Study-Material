@@ -379,6 +379,20 @@ export async function onRequest(context) {
       reqHeaders.set("X-Forwarded-Proto", "https");
       reqHeaders.set("Connection", "keep-alive");
 
+      // Forward true visitor IP + Cloudflare Geo/ISP metadata so Render logs accurate Location, ISP & Timezone
+      const cfClientIp = request.headers.get("cf-connecting-ip");
+      if (cfClientIp) {
+        reqHeaders.set("X-Real-IP", cfClientIp);
+      }
+      if (request.cf) {
+        if (request.cf.city) reqHeaders.set("CF-IPCity", String(request.cf.city));
+        if (request.cf.region) reqHeaders.set("CF-Region", String(request.cf.region));
+        if (request.cf.country) reqHeaders.set("CF-IPCountry", String(request.cf.country));
+        if (request.cf.asOrganization) reqHeaders.set("CF-ASOrganization", String(request.cf.asOrganization));
+        if (request.cf.timezone) reqHeaders.set("CF-Timezone", String(request.cf.timezone));
+        if (request.cf.postalCode) reqHeaders.set("CF-Postal-Code", String(request.cf.postalCode));
+      }
+
       // Normalize trusted frontend Origin/Referer/Sec-Fetch-Site when proxying to upstream Render nodes
       // Prevents stale backend nodes from rejecting valid freestudymaterial.pages.dev uploads with 403 CSRF_ORIGIN_MISMATCH
       if (reqOrigin && isTrustedOrigin(reqOrigin)) {

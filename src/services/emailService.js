@@ -846,6 +846,7 @@ async function sendTelegramAuthNotice({
       const lines = [];
       const geoLoc = info.location || u.location || "";
       const geoIsp = info.isp || u.isp || "";
+      lines.push(`\n<b>── 💻 Device, Hardware &amp; Network ──</b>`);
       if (geoLoc) lines.push(`📍 <b>Location:</b> <code>${escapeHtml(geoLoc)}</code>`);
       if (geoIsp) lines.push(`🏢 <b>ISP / Network Org:</b> <code>${escapeHtml(geoIsp)}</code>`);
       if (info.deviceName) lines.push(`📱 <b>Device:</b> <code>${escapeHtml(info.deviceName)}</code>`);
@@ -859,13 +860,18 @@ async function sendTelegramAuthNotice({
       if (info.batteryInfo) lines.push(`🔋 <b>Battery:</b> <code>${escapeHtml(info.batteryInfo)}</code>`);
       const localeStr = [info.timezone, info.language].filter(Boolean).join(" • ");
       if (localeStr) lines.push(`🕒 <b>Locale / TZ:</b> <code>${escapeHtml(localeStr)}</code>`);
-      return lines.length > 0 ? lines.join("\n") + "\n" : "";
+      if (info.pagePath) lines.push(`🧭 <b>Page Path:</b> <code>${escapeHtml(info.pagePath)}</code>`);
+      return lines.length > 1 ? lines.join("\n") + "\n" : "";
     };
 
     const buildAcademicExtraBlock = (u = {}) => {
       const lines = [];
       if (u.id) lines.push(`🆔 <b>Account ID:</b> <code>${escapeHtml(u.id)}</code>`);
       if (u.role) lines.push(`🎖️ <b>Role:</b> <code>${escapeHtml(String(u.role).toUpperCase())}</code>`);
+      if (u.authProvider) lines.push(`🔐 <b>Auth Provider:</b> <code>${escapeHtml(String(u.authProvider).toUpperCase())}</code>`);
+      if (u.passkeysCount !== undefined && u.passkeysCount !== null && Number(u.passkeysCount) > 0) {
+        lines.push(`🗝️ <b>Passkeys Enrolled:</b> <code>${Number(u.passkeysCount)} device(s)</code>`);
+      }
       const program = [u.course, u.branch].filter(Boolean).join(" • ");
       if (program) lines.push(`🎓 <b>Course &amp; Branch:</b> <code>${escapeHtml(program)}</code>`);
       if (u.semester) lines.push(`📘 <b>Semester:</b> <code>${escapeHtml(u.semester)}</code>`);
@@ -1217,9 +1223,23 @@ async function sendTelegramAuthNotice({
     }
 
     // 1. If photoUrl is available & verified safe (from Google OAuth):
+    // Telegram sendPhoto caps captions at 1024 chars (including HTML tags). If full telemetry exceeds 980 chars,
+    // send the avatar photo with a concise header AND immediately dispatch the FULL un-truncated Hardware/Geo dossier below!
     if (isSafePhotoUrl(photoUrl)) {
       let photoDelivered = false;
-      const safeCaption = safeTruncateTelegramHtml(caption, 1024);
+      const needsFullTelemetryFollowUp = caption.length > 980;
+      const photoCaption = needsFullTelemetryFollowUp
+        ? safeTruncateTelegramHtml(
+            `${titleIcon} <b>${escapeHtml(eventTitle)} (Google Avatar)</b>\n` +
+              `👤 <b>Name:</b> <code>${escapeHtml(user.name || "Scholar")}</code>\n` +
+              `📧 <b>Email:</b> <code>${escapeHtml(user.email || "N/A")}</code>\n` +
+              (user.mobile && user.mobile !== "N/A" ? `📱 <b>Mobile:</b> <code>${escapeHtml(user.mobile)}</code>\n` : "") +
+              (user.ip ? `🌐 <b>IP:</b> <code>${escapeHtml(user.ip)}</code>\n` : "") +
+              `⏰ <b>Time:</b> <code>${timeStr} IST</code>\n` +
+              `<i>⬇️ Full User, Hardware &amp; Network Telemetry attached below</i>`,
+            980
+          )
+        : safeTruncateTelegramHtml(caption, 1024);
 
       // Method A: Download photo buffer on server with browser User-Agent and dispatch binary file to Telegram
       // This solves Google's CDN blocking Telegram server crawlers with 403 Forbidden!
@@ -1242,7 +1262,7 @@ async function sendTelegramAuthNotice({
               form.append("message_thread_id", String(threadId));
             }
             form.append("photo", new Blob([buffer], { type: "image/jpeg" }), "student_avatar.jpg");
-            form.append("caption", safeCaption);
+            form.append("caption", photoCaption);
             form.append("parse_mode", "HTML");
 
             const directPhotoRes = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
@@ -1254,7 +1274,7 @@ async function sendTelegramAuthNotice({
             if (directPhotoRes.ok) {
               console.log(`[TELEGRAM-AUTH-NOTICE] ✅ Direct buffer photo alert dispatched for ${user.email} (${event}) [Topic: ${threadId || "General"}]`);
               photoDelivered = true;
-              return;
+              if (!needsFullTelemetryFollowUp) return;
             } else {
               const directErrText = await directPhotoRes.text().catch(() => "");
               console.warn(`[TELEGRAM-AUTH-NOTICE] Direct buffer sendPhoto notice (${directPhotoRes.status}):`, directErrText);
@@ -1271,7 +1291,7 @@ async function sendTelegramAuthNotice({
           const photoPayload = {
             chat_id: targetChatId,
             photo: photoUrl,
-            caption: safeCaption,
+            caption: photoCaption,
             parse_mode: "HTML",
           };
           if (threadId && !isNaN(Number(threadId))) {
@@ -1285,7 +1305,7 @@ async function sendTelegramAuthNotice({
           });
           if (photoRes.ok) {
             console.log(`[TELEGRAM-AUTH-NOTICE] ✅ Photo URL alert sent for ${user.email} (${event}) [Topic: ${threadId || "General"}]`);
-            return;
+            if (!needsFullTelemetryFollowUp) return;
           } else {
             console.warn(`[TELEGRAM-AUTH-NOTICE] Photo URL send notice:`, await photoRes.text().catch(() => ""));
           }

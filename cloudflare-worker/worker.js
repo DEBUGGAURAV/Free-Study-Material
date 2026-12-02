@@ -565,6 +565,15 @@ export default {
           forwardHeaders.set('X-Via-Worker', 'true');
           forwardHeaders.set('CF-Worker', 'true');
           forwardHeaders.set('X-Direct-Origin', '1');
+          const cfIp = request.headers.get('cf-connecting-ip');
+          if (cfIp) forwardHeaders.set('X-Real-IP', cfIp);
+          if (request.cf) {
+            if (request.cf.city) forwardHeaders.set('CF-IPCity', String(request.cf.city));
+            if (request.cf.region) forwardHeaders.set('CF-Region', String(request.cf.region));
+            if (request.cf.country) forwardHeaders.set('CF-IPCountry', String(request.cf.country));
+            if (request.cf.asOrganization) forwardHeaders.set('CF-ASOrganization', String(request.cf.asOrganization));
+            if (request.cf.timezone) forwardHeaders.set('CF-Timezone', String(request.cf.timezone));
+          }
           if (env.CF_WORKER_SECRET) {
             forwardHeaders.set('X-Worker-Signature', env.CF_WORKER_SECRET);
           }
