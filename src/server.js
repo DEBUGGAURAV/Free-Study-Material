@@ -364,6 +364,7 @@ app.get("/robots.txt", (req, res) => {
     "Allow: /notices",
     "Allow: /branch/",
     "Allow: /note/",
+    "Disallow: /admin/",
     "Disallow: /api/admin/",
     "Disallow: /api/auth/",
     "Disallow: /api/chat/",

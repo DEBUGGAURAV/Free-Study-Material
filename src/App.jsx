@@ -342,6 +342,21 @@ export default function App() {
   const [currentUser, setCurrentUser] = useState(getCurrentUser());
   const [notices, setNotices] = useState([]);
 
+  // 🌐 SEO-Friendly Public Note Overview Card (rendered on /note/:id for guests & Googlebot without blocking crawlers)
+  const [publicNoteLanding, setPublicNoteLanding] = useState(() => {
+    if (
+      typeof window !== "undefined" &&
+      window.__FSM_SSR_NOTE__ &&
+      /^\/note\/[^/]+\/?$/i.test(window.location.pathname)
+    ) {
+      return window.__FSM_SSR_NOTE__;
+    }
+    return null;
+  });
+  const [isResolvingDeepNote, setIsResolvingDeepNote] = useState(
+    () => typeof window !== "undefined" && /^\/note\/[^/]+\/?$/i.test(window.location.pathname)
+  );
+
   // Inactivity Auto-Logout State (30 Minutes = 1,800,000 ms)
   const [autoLogoutNotice, setAutoLogoutNotice] = useState(null);
   const currentUserRef = useRef(currentUser);
@@ -574,6 +589,7 @@ export default function App() {
       if (urlPage > 0) setPreviewInitialPage(urlPage);
       function applyScannedNote(foundNote) {
         if (!foundNote) return;
+        setIsResolvingDeepNote(false);
         const isAuthed = Boolean(
           currentUserRef.current ||
           (typeof window !== "undefined" && (window.__FSM_AUTH_TOKEN__ || window.__FSM_CURRENT_USER__)) ||
@@ -581,9 +597,10 @@ export default function App() {
         );
         if (!isAuthed) {
           pendingNoteActionRef.current = { type: "preview", note: foundNote, initialPage: urlPage };
-          openAuth("signin");
+          setPublicNoteLanding(foundNote);
           return;
         }
+        setPublicNoteLanding(null);
         setPreviewNote({ ...foundNote, _initialPage: urlPage });
         if (podParam) {
           if (podParam === "true") {
@@ -625,11 +642,17 @@ export default function App() {
       };
 
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        tryOpenFromLocalOfflineCache();
+        tryOpenFromLocalOfflineCache().then((ok) => {
+          if (!ok) setIsResolvingDeepNote(false);
+        });
       } else {
         api.getNoteById(urlNoteId)
           .then((res) => {
-            if (res?.note) applyScannedNote(res.note);
+            if (res?.note) {
+              applyScannedNote(res.note);
+            } else {
+              setIsResolvingDeepNote(false);
+            }
           })
           .catch(() => {
             // Guest/offline fallback: fetch public-meta (0 PII) or open directly from local offline cache
@@ -640,10 +663,14 @@ export default function App() {
                   applyScannedNote(metaRes.note);
                   return;
                 }
-                tryOpenFromLocalOfflineCache();
+                return tryOpenFromLocalOfflineCache().then((ok) => {
+                  if (!ok) setIsResolvingDeepNote(false);
+                });
               })
               .catch(() => {
-                tryOpenFromLocalOfflineCache();
+                tryOpenFromLocalOfflineCache().then((ok) => {
+                  if (!ok) setIsResolvingDeepNote(false);
+                });
               });
           });
       }
@@ -680,6 +707,8 @@ export default function App() {
         const noteMatch = curPath.match(/^\/note\/([^/]+)$/i);
         if (!noteMatch) {
           setPreviewNote(null);
+          setPublicNoteLanding(null);
+          setIsResolvingDeepNote(false);
         }
 
         const brMatch = curPath.match(/^\/branch\/([^/]+)$/i);
@@ -714,8 +743,8 @@ export default function App() {
     if (isPopstateSyncRef.current) return;
 
     const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
-    // Preserve deep-linked /note/:id while waiting for guest sign-in before opening the note
-    if (!previewNote && currentPath.startsWith("/note/") && isAuthOpen) {
+    // Preserve deep-linked /note/:id while resolving or showing guest Public Note Overview Card
+    if (!previewNote && currentPath.startsWith("/note/") && (isAuthOpen || isResolvingDeepNote)) {
       return;
     }
 
@@ -726,6 +755,9 @@ export default function App() {
     if (previewNote && previewNote.id) {
       nextPath = `/note/${encodeURIComponent(previewNote.id)}`;
       nextTitle = `${previewNote.title || "Study Note"} — Free Study Material`;
+    } else if (publicNoteLanding && publicNoteLanding.id) {
+      nextPath = `/note/${encodeURIComponent(publicNoteLanding.id)}`;
+      nextTitle = `${publicNoteLanding.title || "Study Note"} — Free Study Material`;
     } else if (isNoticeBoardOpen) {
       nextPath = "/notices";
       nextTitle = "University Notices — Free Study Material";
@@ -777,6 +809,8 @@ export default function App() {
     } catch (_) {}
   }, [
     previewNote,
+    publicNoteLanding,
+    isResolvingDeepNote,
     isNoticeBoardOpen,
     isChatOpen,
     isHelpOpen,
@@ -2350,6 +2384,166 @@ export default function App() {
           </div>
         )}
 
+        {/* 🌐 SEO-Indexable Public Note Overview Card (visible to guests & Googlebot on /note/:id, preserves strict login gate for PDF reading) */}
+        {publicNoteLanding && !currentUser && !previewNote && (
+          <article
+            aria-label="Study Material Overview"
+            style={{
+              margin: "14px 0 18px",
+              padding: "22px 24px",
+              background: "var(--surface, #ffffff)",
+              border: "1.5px solid var(--border-color, #d6e2f5)",
+              borderRadius: "18px",
+              boxShadow: "0 10px 30px -12px rgba(29, 43, 66, 0.14)",
+              position: "relative",
+            }}
+          >
+            <nav
+              aria-label="Breadcrumb"
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "6px",
+                flexWrap: "wrap",
+                fontSize: "0.76rem",
+                color: "var(--text-muted, #5c6b80)",
+                marginBottom: "10px",
+              }}
+            >
+              <a href="/" style={{ color: "inherit", textDecoration: "none" }}>Home</a>
+              <span>/</span>
+              <a
+                href="/notes"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setPublicNoteLanding(null);
+                  setIsResolvingDeepNote(false);
+                }}
+                style={{ color: "inherit", textDecoration: "none" }}
+              >
+                Notes Vault
+              </a>
+              {publicNoteLanding.branch && (
+                <>
+                  <span>/</span>
+                  <a
+                    href={`/branch/${encodeURIComponent(publicNoteLanding.branch)}`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setSelectedBranch(String(publicNoteLanding.branch).toUpperCase());
+                      setPublicNoteLanding(null);
+                      setIsResolvingDeepNote(false);
+                    }}
+                    style={{ color: "var(--primary, #3552c5)", fontWeight: 700, textDecoration: "none" }}
+                  >
+                    {publicNoteLanding.branch}
+                  </a>
+                </>
+              )}
+            </nav>
+
+            <h1
+              style={{
+                margin: "0 0 10px",
+                fontSize: "clamp(1.25rem, 2.5vw, 1.7rem)",
+                lineHeight: 1.25,
+                fontWeight: 800,
+                color: "var(--text-primary, #172338)",
+              }}
+            >
+              {publicNoteLanding.title}
+            </h1>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+              {[
+                publicNoteLanding.subject && `Subject: ${publicNoteLanding.subject}`,
+                publicNoteLanding.course,
+                publicNoteLanding.branch,
+                publicNoteLanding.semester || publicNoteLanding.year,
+                publicNoteLanding.college,
+                publicNoteLanding.sizeLabel || (publicNoteLanding.fileSize ? formatFileSize(publicNoteLanding.fileSize) : ""),
+              ]
+                .filter(Boolean)
+                .map((tag, idx) => (
+                  <span
+                    key={idx}
+                    style={{
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                      padding: "4px 10px",
+                      borderRadius: "999px",
+                      background: "rgba(67, 97, 238, 0.1)",
+                      color: "var(--primary, #3552c5)",
+                      border: "1px solid rgba(67, 97, 238, 0.2)",
+                    }}
+                  >
+                    {tag}
+                  </span>
+                ))}
+            </div>
+
+            <p
+              style={{
+                margin: "0 0 16px",
+                fontSize: "0.9rem",
+                lineHeight: 1.6,
+                color: "var(--text-secondary, #43546b)",
+              }}
+            >
+              Verified {publicNoteLanding.course || "B.Tech"}{" "}
+              {publicNoteLanding.branch ? `${publicNoteLanding.branch} ` : ""}
+              study material for <strong>{publicNoteLanding.subject || publicNoteLanding.title}</strong>
+              {publicNoteLanding.college ? ` (${publicNoteLanding.college})` : ""}. Sign in free on Free Study Material to read this PDF online with AI revision tools, flashcards, or download for offline exam preparation.
+            </p>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  pendingNoteActionRef.current = {
+                    type: "preview",
+                    note: publicNoteLanding,
+                    initialPage: previewInitialPage || 1,
+                  };
+                  openAuth("signin");
+                }}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "10px 18px",
+                  fontSize: "0.86rem",
+                  fontWeight: 750,
+                }}
+              >
+                <Lock size={15} />
+                <span>Sign In Free to Read &amp; Download PDF</span>
+                <ArrowRight size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPublicNoteLanding(null);
+                  setIsResolvingDeepNote(false);
+                }}
+                style={{
+                  padding: "10px 16px",
+                  borderRadius: "10px",
+                  border: "1px solid var(--border-color, #cbd5e1)",
+                  background: "transparent",
+                  color: "var(--text-primary, #172338)",
+                  fontSize: "0.84rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Browse All Notes
+              </button>
+            </div>
+          </article>
+        )}
+
         {/* Notice Board Ticker Bar (if notices exist) */}
         {notices.length > 0 && (
           <div
@@ -3162,6 +3356,8 @@ export default function App() {
               fetchNotes(user);
 
               // ⚡ Auto-Resume: If guest clicked Read/Download on a note before signing in, open it immediately!
+              setPublicNoteLanding(null);
+              setIsResolvingDeepNote(false);
               const pending = pendingNoteActionRef.current;
               if (pending && pending.note) {
                 pendingNoteActionRef.current = null;

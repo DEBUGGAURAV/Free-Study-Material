@@ -1,6 +1,10 @@
 /**
- * Cloudflare Pages Edge Function: Dynamic XML Sitemap Proxy (/sitemap.xml)
- * Fetches live 0-Firestore-Read XML sitemap from the Render cluster and caches at Edge for 1 hour.
+ * Cloudflare Pages Edge Function: Ultra-Fast XML Sitemap Proxy (/sitemap.xml)
+ * - Serves Edge-cached live XML in <15ms whenever warm.
+ * - On cold PoPs (e.g., Googlebot US Mountain View), races the 3 Render origins with a strict 1.8s ceiling
+ *   so Google's Sitemap Fetcher NEVER times out on Render cold starts.
+ * - If Render is cold (>1.8s), immediately serves the clean static CDN snapshot (/sitemap-static.xml)
+ *   and asynchronously refreshes Edge Cache via context.waitUntil().
  */
 
 const BACKEND_ORIGINS = [
@@ -8,6 +12,12 @@ const BACKEND_ORIGINS = [
   "https://freestudymaterial2.onrender.com",
   "https://freestudymaterial.onrender.com",
 ];
+
+function normalizeXml(raw) {
+  return String(raw || "")
+    .replace(/^\uFEFF/, "")
+    .trim();
+}
 
 export async function onRequest(context) {
   const { request, env } = context;
@@ -21,83 +31,103 @@ export async function onRequest(context) {
   const cacheKey = new Request(`${url.origin}/sitemap.xml`, { method: "GET" });
 
   const buildXmlResponse = (xml, cacheControl) => {
+    const cleanXml = normalizeXml(xml);
+    const bytes = new TextEncoder().encode(cleanXml);
     const headers = {
       "Content-Type": "application/xml; charset=utf-8",
+      "Content-Length": String(bytes.byteLength),
       "Cache-Control": cacheControl,
       "Last-Modified": new Date().toUTCString(),
       "X-Content-Type-Options": "nosniff",
     };
-    return new Response(method === "HEAD" ? null : xml, { status: 200, headers });
+    return new Response(method === "HEAD" ? null : bytes, { status: 200, headers });
   };
 
+  // 1. Instant Edge Cache Hit (<15ms)
   if (edgeCache) {
     try {
       const hit = await edgeCache.match(cacheKey);
       if (hit) {
-        return method === "HEAD"
-          ? new Response(null, { status: 200, headers: hit.headers })
-          : hit;
+        if (method === "HEAD") {
+          return new Response(null, { status: 200, headers: hit.headers });
+        }
+        return hit;
       }
     } catch (_) {}
   }
 
-  // Race all healthy backend nodes in parallel (6.5s ceiling handles US Googlebot PoP -> Render round-trip)
-  const fetchOriginSitemap = async (origin) => {
+  const fetchOriginSitemap = async (origin, timeoutMs) => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const res = await fetch(`${origin}/sitemap.xml`, {
         method: "GET",
         headers: {
           "X-Forwarded-Host": url.host,
           "X-Forwarded-Proto": "https",
-          "Accept": "application/xml, text/xml, */*",
+          Accept: "application/xml, text/xml, */*",
         },
         signal: controller.signal,
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const xml = (await res.text()).trim();
-      if (!xml.includes("<urlset")) throw new Error("Invalid sitemap XML");
+      const xml = normalizeXml(await res.text());
+      if (!xml.startsWith("<?xml") || !xml.includes("<urlset") || !xml.includes("</urlset>")) {
+        throw new Error("Invalid sitemap XML");
+      }
       return xml;
     } finally {
       clearTimeout(timer);
     }
   };
 
-  try {
-    const xml = await Promise.any(BACKEND_ORIGINS.map((origin) => fetchOriginSitemap(origin)));
-    const cacheableRes = new Response(xml, {
+  const cacheLiveXml = (xml) => {
+    if (!edgeCache) return;
+    const cleanXml = normalizeXml(xml);
+    const bytes = new TextEncoder().encode(cleanXml);
+    const cacheableRes = new Response(bytes, {
       status: 200,
       headers: {
         "Content-Type": "application/xml; charset=utf-8",
+        "Content-Length": String(bytes.byteLength),
         "Cache-Control": "public, max-age=1800, s-maxage=3600, stale-while-revalidate=86400",
         "Last-Modified": new Date().toUTCString(),
         "X-Content-Type-Options": "nosniff",
       },
     });
-    if (edgeCache) {
-      const p = edgeCache.put(cacheKey, cacheableRes.clone()).catch(() => {});
-      if (typeof context.waitUntil === "function") context.waitUntil(p);
-    }
-    return method === "HEAD"
-      ? new Response(null, { status: 200, headers: cacheableRes.headers })
-      : cacheableRes;
-  } catch (_) {}
+    const p = edgeCache.put(cacheKey, cacheableRes).catch(() => {});
+    if (typeof context.waitUntil === "function") context.waitUntil(p);
+  };
 
-  // Zero-Latency Static Snapshot Fallback (all 128+ URLs straight from Cloudflare Pages CDN Assets)
+  // 2. Fast Live Race (1.8s strict ceiling — fast enough that Googlebot never stalls on sleeping Render nodes)
+  try {
+    const xml = await Promise.any(BACKEND_ORIGINS.map((origin) => fetchOriginSitemap(origin, 1800)));
+    cacheLiveXml(xml);
+    return buildXmlResponse(xml, "public, max-age=1800, s-maxage=3600, stale-while-revalidate=86400");
+  } catch (_) {
+    // Warm Edge Cache asynchronously in the background so the very next crawl gets fresh live XML in <15ms
+    if (edgeCache && typeof context.waitUntil === "function") {
+      context.waitUntil(
+        Promise.any(BACKEND_ORIGINS.map((origin) => fetchOriginSitemap(origin, 8000)))
+          .then((liveXml) => cacheLiveXml(liveXml))
+          .catch(() => {})
+      );
+    }
+  }
+
+  // 3. Zero-Latency Static CDN Snapshot Fallback (all 128+ URLs straight from Cloudflare Pages Assets)
   if (env && env.ASSETS) {
     try {
       const staticRes = await env.ASSETS.fetch(new Request(`${url.origin}/sitemap-static.xml`, { method: "GET" }));
       if (staticRes && staticRes.ok) {
-        const staticXml = (await staticRes.text()).trim();
-        if (staticXml.includes("<urlset")) {
+        const staticXml = normalizeXml(await staticRes.text());
+        if (staticXml.includes("<urlset") && staticXml.includes("</urlset>")) {
           return buildXmlResponse(staticXml, "public, max-age=600, s-maxage=600");
         }
       }
     } catch (_) {}
   }
 
-  // Final emergency minimal sitemap
+  // 4. Final Emergency Minimal Sitemap
   const today = new Date().toISOString().split("T")[0];
   const fallbackXml = [
     '<?xml version="1.0" encoding="UTF-8"?>',

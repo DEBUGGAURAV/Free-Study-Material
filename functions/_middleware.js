@@ -43,13 +43,17 @@ function safeJsonLd(obj) {
   return JSON.stringify(obj).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
 }
 
-function injectSeoHead(html, { title, description, canonicalUrl, ogType = "website", ogImage, jsonLd, noscriptHtml = "" }) {
+function injectSeoHead(html, { title, description, canonicalUrl, ogType = "website", ogImage, jsonLd, noscriptHtml = "", ssrNote = null }) {
   // Remove existing duplicate SEO/OG/Twitter/Canonical tags before injecting authoritative per-route tags
   let out = html
     .replace(/<link\s+rel=["']canonical["'][^>]*>\s*/gi, "")
     .replace(/<meta\s+name=["']description["'][^>]*>\s*/gi, "")
     .replace(/<meta\s+property=["']og:[^"']+["'][^>]*>\s*/gi, "")
     .replace(/<meta\s+name=["']twitter:[^"']+["'][^>]*>\s*/gi, "");
+
+  const ssrScript = ssrNote
+    ? `\n    <script>window.__FSM_SSR_NOTE__=${safeJsonLd(ssrNote)};</script>`
+    : "";
 
   const seoBlock = `
     <meta name="description" content="${escapeHtml(description)}" />
@@ -67,7 +71,7 @@ function injectSeoHead(html, { title, description, canonicalUrl, ogType = "websi
     <meta name="twitter:description" content="${escapeHtml(description)}" />
     <meta name="twitter:image" content="${escapeHtml(ogImage)}" />${
       jsonLd ? `\n    <script type="application/ld+json">${safeJsonLd(jsonLd)}</script>` : ""
-    }`;
+    }${ssrScript}`;
 
   out = out.replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>${seoBlock}`);
   if (noscriptHtml && out.includes("</body>")) {
@@ -296,6 +300,18 @@ export async function onRequest(context) {
 
   const noscriptHtml = `<main><h1>${escapeHtml(noteMeta.title)}</h1><p>${escapeHtml(description)}</p><p>Subject: ${escapeHtml(noteMeta.subject || "Academic Notes")} | Branch: ${escapeHtml(noteMeta.branch || "Engineering")} | Course: ${escapeHtml(noteMeta.course || "B.Tech")}</p></main>`;
 
+  const ssrNote = {
+    id: String(noteMeta.id || noteId),
+    title: String(noteMeta.title || "Study Notes"),
+    subject: String(noteMeta.subject || ""),
+    branch: String(noteMeta.branch || ""),
+    course: String(noteMeta.course || ""),
+    semester: String(noteMeta.semester || ""),
+    year: String(noteMeta.year || ""),
+    college: String(noteMeta.college || ""),
+    sizeLabel: String(noteMeta.sizeLabel || ""),
+  };
+
   const html = injectSeoHead(await nextResponse.text(), {
     title,
     description,
@@ -304,6 +320,7 @@ export async function onRequest(context) {
     ogImage,
     jsonLd,
     noscriptHtml,
+    ssrNote,
   });
 
   const headers = new Headers(nextResponse.headers);

@@ -64,7 +64,7 @@ export async function onRequest(context) {
   );
 
   const headers = new Headers(assetRes.headers);
-  headers.set("Cache-Control", "no-cache, no-store, must-revalidate");
+  headers.set("Cache-Control", "public, max-age=0, must-revalidate");
   return new Response(assetRes.body, {
     status: 200,
     headers,
