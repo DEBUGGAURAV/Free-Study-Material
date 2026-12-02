@@ -3,6 +3,7 @@ import { X, UserPlus, LogIn, AlertCircle, CheckCircle2, Send, KeyRound, ShieldCh
 import { api } from "../api";
 import { loginWithPasskey, registerDevicePasskey, isPasskeySupported } from "../utils/passkeyClient";
 import { triggerClientLockdown } from "../utils/antiTamperDefense";
+import FsmHexLogo from "./FsmHexLogo";
 
 const TelegramIcon = () => (
   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>
@@ -1393,9 +1394,7 @@ export default function AuthModal({
               {/* Passcard Header */}
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px", paddingBottom: "10px", borderBottom: "1px solid #e2e8f0" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "9px" }}>
-                  <div style={{ width: "32px", height: "32px", borderRadius: "9px", background: "linear-gradient(135deg, #0284c7, #4f46e5)", color: "#fff", display: "grid", placeItems: "center", fontWeight: 900, fontSize: "0.8rem", boxShadow: "0 3px 10px rgba(2, 132, 199, 0.25)" }}>
-                    FSM
-                  </div>
+                  <FsmHexLogo size={34} />
                   <div>
                     <div style={{ fontSize: "0.66rem", fontWeight: 800, letterSpacing: "0.06em", color: "#0284c7", textTransform: "uppercase" }}>
                       Biometric Security
@@ -1579,9 +1578,7 @@ export default function AuthModal({
               {/* Passcard Front Header */}
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", paddingBottom: "10px", borderBottom: "1px solid #e2e8f0" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "9px" }}>
-                  <div style={{ width: "32px", height: "32px", borderRadius: "9px", background: "linear-gradient(135deg, #2563eb, #4f46e5)", color: "#fff", display: "grid", placeItems: "center", fontWeight: 900, fontSize: "0.8rem", boxShadow: "0 3px 10px rgba(37, 99, 235, 0.25)" }}>
-                    FSM
-                  </div>
+                  <FsmHexLogo size={34} />
                   <div>
                     <div style={{ fontSize: "0.66rem", fontWeight: 800, letterSpacing: "0.06em", color: "#2563eb", textTransform: "uppercase" }}>
                       Free Study Material Passcard
@@ -2919,9 +2916,7 @@ export default function AuthModal({
         {/* Passcard Back Header */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", paddingBottom: "10px", borderBottom: "1px solid #e2e8f0" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "9px" }}>
-            <div style={{ width: "32px", height: "32px", borderRadius: "9px", background: "linear-gradient(135deg, #4f46e5, #7c3aed)", color: "#fff", display: "grid", placeItems: "center", fontWeight: 900, fontSize: "0.8rem", boxShadow: "0 3px 10px rgba(79, 70, 229, 0.25)" }}>
-              FSM
-            </div>
+            <FsmHexLogo size={34} />
             <div>
               <div style={{ fontSize: "0.66rem", fontWeight: 800, letterSpacing: "0.06em", color: "#4f46e5", textTransform: "uppercase" }}>
                 Student Registration

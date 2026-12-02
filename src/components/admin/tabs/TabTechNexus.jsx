@@ -54,10 +54,17 @@ export default function TabTechNexus(props) {
 
   const handleCommitTechSettings = async (overrideObj) => {
     const merged = overrideObj ? { ...techSettings, ...overrideObj } : techSettings;
+    const cleanPdfSite = String(merged.pdfBrandingSiteUrl ?? "")
+      .replace(/[\r\n\t<>'"`\\]/g, "")
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .replace(/\/+$/, "");
     broadcastTechFlagsUpdate({
       enableAiMermaid: merged.enableAiMermaid !== false,
       enableWebPush: merged.enableWebPush !== false,
       enableShareRevisionCard: merged.enableShareRevisionCard !== false,
+      enablePdfBranding: merged.enablePdfBranding !== false,
+      pdfBrandingSiteUrl: cleanPdfSite,
     });
     return saveTechSettings(overrideObj);
   };
@@ -1599,6 +1606,184 @@ export default function TabTechNexus(props) {
                       <div>• Resolution: 1080px HD PNG rendered 100% in browser</div>
                       <div>• Locations: AI Summary, Tutor Chat &amp; PDF Highlights drawer</div>
                       <div>• Viral Hook: Auto-embeds scannable QR link to direct note URL</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. 📄 Client-Side PDF Branding & QR Site Link Control */}
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "16px",
+                    borderRadius: "12px",
+                    background: "rgba(2, 6, 23, 0.58)",
+                    border: techSettings.enablePdfBranding !== false ? "1px solid rgba(6, 182, 212, 0.48)" : "1px solid rgba(148, 163, 184, 0.25)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "9px" }}>
+                      <QrCode size={19} color="#06b6d4" />
+                      <div>
+                        <div style={{ fontSize: "0.9rem", fontWeight: 800, color: "#fff", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <span>Client-Side PDF Branding &amp; QR Watermark</span>
+                          <span style={{ fontSize: "0.66rem", fontWeight: 700, color: "#38bdf8", background: "rgba(6, 182, 212, 0.14)", border: "1px solid rgba(6, 182, 212, 0.35)", padding: "2px 7px", borderRadius: "999px" }}>
+                            0% Server CPU/RAM
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "0.73rem", color: "#94a3b8", marginTop: "2px" }}>
+                          Stamps Creative Front Cover, Top-Right QR + Site Link on every middle page, and Back Cover on Download &amp; Print.
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleCommitTechSettings({ enablePdfBranding: techSettings.enablePdfBranding === false })}
+                      disabled={techSaving}
+                      style={{
+                        padding: "5px 15px",
+                        borderRadius: "999px",
+                        border: "none",
+                        fontWeight: 800,
+                        fontSize: "0.74rem",
+                        cursor: techSaving ? "wait" : "pointer",
+                        background: techSettings.enablePdfBranding !== false ? "#10b981" : "#475569",
+                        color: "#fff",
+                        minWidth: "62px",
+                      }}
+                    >
+                      {techSettings.enablePdfBranding !== false ? "ON" : "OFF"}
+                    </button>
+                  </div>
+
+                  {/* Site Name / Link Editor Below QR + Live Badge Preview */}
+                  <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 1fr) auto", gap: "12px", alignItems: "end" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                      <label style={{ display: "block", fontSize: "0.73rem", color: "#cbd5e1", fontWeight: 700 }}>
+                        Website Name / Link Shown Below QR (All Middle Pages &amp; Covers)
+                      </label>
+                      <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                        <input
+                          type="text"
+                          value={techSettings.pdfBrandingSiteUrl ?? "freestudymaterial.pages.dev"}
+                          onChange={(e) => handleUpdateTechValue("pdfBrandingSiteUrl", e.target.value)}
+                          placeholder="freestudymaterial.pages.dev"
+                          maxLength={120}
+                          style={{
+                            flex: 1,
+                            minWidth: "210px",
+                            padding: "8px 11px",
+                            borderRadius: "8px",
+                            border: "1px solid rgba(56, 189, 248, 0.35)",
+                            background: "rgba(15, 23, 42, 0.9)",
+                            color: "#fff",
+                            fontSize: "0.8rem",
+                            fontFamily: "var(--font-mono, monospace)",
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const cleaned = String(techSettings.pdfBrandingSiteUrl ?? "")
+                              .replace(/[\r\n\t<>'"`\\]/g, "")
+                              .trim()
+                              .replace(/^https?:\/\//i, "")
+                              .replace(/\/+$/, "");
+                            handleUpdateTechValue("pdfBrandingSiteUrl", cleaned || "freestudymaterial.pages.dev");
+                            handleCommitTechSettings({
+                              enablePdfBranding: techSettings.enablePdfBranding !== false,
+                              pdfBrandingSiteUrl: cleaned || "freestudymaterial.pages.dev",
+                            });
+                          }}
+                          disabled={techSaving}
+                          style={{
+                            padding: "8px 14px",
+                            borderRadius: "8px",
+                            border: "none",
+                            background: "linear-gradient(135deg, #06b6d4, #4f46e5)",
+                            color: "#fff",
+                            fontWeight: 800,
+                            fontSize: "0.76rem",
+                            cursor: techSaving ? "wait" : "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "6px",
+                          }}
+                        >
+                          <Save size={13} />
+                          <span>{techSaving ? "Saving..." : "Save Branding"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleUpdateTechValue("pdfBrandingSiteUrl", "freestudymaterial.pages.dev");
+                            handleCommitTechSettings({
+                              enablePdfBranding: techSettings.enablePdfBranding !== false,
+                              pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+                            });
+                          }}
+                          disabled={techSaving}
+                          title="Reset to default domain"
+                          style={{
+                            padding: "8px 10px",
+                            borderRadius: "8px",
+                            border: "1px solid rgba(148, 163, 184, 0.3)",
+                            background: "rgba(15, 23, 42, 0.7)",
+                            color: "#cbd5e1",
+                            fontWeight: 700,
+                            fontSize: "0.74rem",
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                          }}
+                        >
+                          <RotateCcw size={12} />
+                          <span>Default</span>
+                        </button>
+                      </div>
+                      <div style={{ fontSize: "0.7rem", color: "#94a3b8" }}>
+                        Status:{" "}
+                        <strong style={{ color: techSettings.enablePdfBranding !== false ? "#34d399" : "#f87171" }}>
+                          {techSettings.enablePdfBranding !== false ? "Active on Download & Print" : "Disabled (Original untouched PDF downloaded)"}
+                        </strong>
+                        {" • "}QR scans open <code style={{ color: "#38bdf8" }}>https://{(String(techSettings.pdfBrandingSiteUrl || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "freestudymaterial.pages.dev")}/note/:id</code>
+                      </div>
+                    </div>
+
+                    {/* Live Mini Top-Right QR Badge Preview */}
+                    <div
+                      style={{
+                        background: "#ffffff",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: "6px",
+                        padding: "5px 6px 4px",
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "center",
+                        minWidth: "96px",
+                        maxWidth: "150px",
+                        opacity: techSettings.enablePdfBranding !== false ? 1 : 0.45,
+                        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.25)",
+                      }}
+                      title="Live preview of Top-Right QR badge stamped on every study page"
+                    >
+                      <QrCode size={36} color="#0f172a" strokeWidth={1.8} />
+                      <span
+                        style={{
+                          marginTop: "3px",
+                          fontSize: "0.56rem",
+                          fontWeight: 800,
+                          color: "#0f172a",
+                          fontFamily: "system-ui, sans-serif",
+                          maxWidth: "136px",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {String(techSettings.pdfBrandingSiteUrl || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "freestudymaterial.pages.dev"}
+                      </span>
                     </div>
                   </div>
                 </div>

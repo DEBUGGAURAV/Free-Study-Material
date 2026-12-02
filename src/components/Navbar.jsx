@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { SITE_NAME, SITE_TAGLINE } from "../config/clientConfig";
 import GeminiIcon from "./GeminiIcon";
+import FsmHexLogo from "./FsmHexLogo";
 import { useTechFlags } from "../utils/techFlagsStore";
 import { getWebPushStatus, subscribeWebPush, unsubscribeWebPush } from "../utils/webPushClient";
 import { getCampusContributionTier } from "../utils/studentStudyContext";
@@ -263,17 +264,7 @@ export default function Navbar({
                   flexShrink: 0,
                 }}
               >
-                <svg
-                  viewBox="0 0 64 64"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  style={{ width: "38px", height: "38px", display: "block", filter: "drop-shadow(0 3px 8px rgba(6, 182, 212, 0.25))" }}
-                  aria-label="FSM Logo"
-                >
-                  <polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" fill="#ffffff" stroke="#06b6d4" strokeWidth="4.5" strokeLinejoin="round" />
-                  <polygon points="32,9.5 51.5,20.75 51.5,43.25 32,54.5 12.5,43.25 12.5,20.75" fill="none" stroke="#818cf8" strokeWidth="1.8" strokeLinejoin="round" />
-                  <text x="32" y="38.5" textAnchor="middle" fill="#0f172a" fontFamily="'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" fontWeight="800" fontSize="18.5" letterSpacing="-0.5">FSM</text>
-                </svg>
+                <FsmHexLogo size={38} />
               </div>
               <div className="brand-text-block">
                 <div className="brand-title">{SITE_NAME}</div>

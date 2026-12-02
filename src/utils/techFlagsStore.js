@@ -9,6 +9,8 @@ const DEFAULT_FLAGS = {
   enableAiMermaid: true,
   enableWebPush: true,
   enableShareRevisionCard: true,
+  enablePdfBranding: true,
+  pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
 };
 
 export function readCachedTechFlags() {
@@ -22,6 +24,8 @@ export function readCachedTechFlags() {
       enableAiMermaid: flags.enableAiMermaid !== false,
       enableWebPush: flags.enableWebPush !== false,
       enableShareRevisionCard: flags.enableShareRevisionCard !== false,
+      enablePdfBranding: flags.enablePdfBranding !== false,
+      pdfBrandingSiteUrl: typeof flags.pdfBrandingSiteUrl === "string" ? flags.pdfBrandingSiteUrl.trim() : "",
     };
   } catch {
     return { ...DEFAULT_FLAGS };
@@ -39,7 +43,7 @@ export function broadcastTechFlagsUpdate(flagsObj = {}) {
     };
     window.localStorage.setItem(
       "fsm_offline_flags",
-      JSON.stringify({ ...existingParsed, flags: mergedFlags })
+      JSON.stringify({ ...existingParsed, flags: mergedFlags, updatedAt: Date.now() })
     );
   } catch (_) {}
 

@@ -144,13 +144,29 @@ async function renderNoteOgPngBuffer(noteMeta) {
     <rect x="64" y="56" width="1072" height="518" rx="28" fill="#0f172a" fill-opacity="0.88" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="2.5" filter="url(#cardShadow)"/>
     <rect x="64" y="56" width="1072" height="10" rx="5" fill="url(#accentGrad)"/>
 
-    <!-- Brand Pill -->
-    <rect x="110" y="104" width="410" height="48" rx="24" fill="#4f46e5" fill-opacity="0.28" stroke="#818cf8" stroke-opacity="0.75" stroke-width="1.8"/>
-    <text x="138" y="136" fill="#c7d2fe" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="800" letter-spacing="1.2">⚡ FREE STUDY MATERIAL VAULT</text>
+    <!-- Brand Pill with Multicolor 6-Edge Hexagonal FSM Logo -->
+    <g transform="translate(106, 98) scale(0.95)">
+      <polygon points="32,3 57,17.5 57,46.5 32,61 7,46.5 7,17.5" fill="#ffffff" />
+      <line x1="32" y1="3" x2="57" y2="17.5" stroke="#06b6d4" stroke-width="4.5" stroke-linecap="round" />
+      <line x1="57" y1="17.5" x2="57" y2="46.5" stroke="#2563eb" stroke-width="4.5" stroke-linecap="round" />
+      <line x1="57" y1="46.5" x2="32" y2="61" stroke="#7c3aed" stroke-width="4.5" stroke-linecap="round" />
+      <line x1="32" y1="61" x2="7" y2="46.5" stroke="#ec4899" stroke-width="4.5" stroke-linecap="round" />
+      <line x1="7" y1="46.5" x2="7" y2="17.5" stroke="#f59e0b" stroke-width="4.5" stroke-linecap="round" />
+      <line x1="7" y1="17.5" x2="32" y2="3" stroke="#10b981" stroke-width="4.5" stroke-linecap="round" />
+      <line x1="32" y1="9.5" x2="51.5" y2="20.75" stroke="#6366f1" stroke-width="1.9" stroke-linecap="round" />
+      <line x1="51.5" y1="20.75" x2="51.5" y2="43.25" stroke="#d946ef" stroke-width="1.9" stroke-linecap="round" />
+      <line x1="51.5" y1="43.25" x2="32" y2="54.5" stroke="#f43f5e" stroke-width="1.9" stroke-linecap="round" />
+      <line x1="32" y1="54.5" x2="12.5" y2="43.25" stroke="#fb923c" stroke-width="1.9" stroke-linecap="round" />
+      <line x1="12.5" y1="43.25" x2="12.5" y2="20.75" stroke="#14b8a6" stroke-width="1.9" stroke-linecap="round" />
+      <line x1="12.5" y1="20.75" x2="32" y2="9.5" stroke="#0ea5e9" stroke-width="1.9" stroke-linecap="round" />
+      <text x="32" y="38.5" text-anchor="middle" fill="#0f172a" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-weight="800" font-size="18.5" letter-spacing="-0.5">FSM</text>
+    </g>
+    <rect x="178" y="104" width="352" height="48" rx="24" fill="#4f46e5" fill-opacity="0.28" stroke="#818cf8" stroke-opacity="0.75" stroke-width="1.8"/>
+    <text x="204" y="136" fill="#c7d2fe" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="21" font-weight="800" letter-spacing="1">FREE STUDY MATERIAL</text>
 
     <!-- Subject Pill -->
-    <rect x="540" y="104" width="320" height="48" rx="24" fill="#06b6d4" fill-opacity="0.25" stroke="#22d3ee" stroke-opacity="0.75" stroke-width="1.8"/>
-    <text x="566" y="136" fill="#a5f3fc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="800">${subjectText.slice(0, 22)}</text>
+    <rect x="546" y="104" width="320" height="48" rx="24" fill="#06b6d4" fill-opacity="0.25" stroke="#22d3ee" stroke-opacity="0.75" stroke-width="1.8"/>
+    <text x="572" y="136" fill="#a5f3fc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="22" font-weight="800">${subjectText.slice(0, 22)}</text>
 
     <!-- Note Title (Crisp, High Contrast) -->
     <text x="110" y="238" fill="#ffffff" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="900">${titleLine1}</text>

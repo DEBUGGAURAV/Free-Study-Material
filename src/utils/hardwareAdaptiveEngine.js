@@ -43,6 +43,8 @@ export const DEFAULT_TECH_SETTINGS = {
   enableAiMermaid: true,
   enableWebPush: true,
   enableShareRevisionCard: true,
+  enablePdfBranding: true,
+  pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
 };
 
 /**

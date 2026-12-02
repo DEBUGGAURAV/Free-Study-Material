@@ -4542,6 +4542,10 @@ let techSettings = {
   enableWebPush: true,
   enableShareRevisionCard: true,
 
+  // 📄 Client-Side PDF Branding (Creative Cover, Back Page & Top-Right QR + Site Link)
+  enablePdfBranding: true,
+  pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+
   updatedAt: new Date().toISOString(),
 };
 
@@ -4633,7 +4637,20 @@ router.get("/tech-controls", authenticateToken, checkAdminOrPermission("all"), a
  */
 router.post("/tech-controls", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
   try {
-    const payload = req.body || {};
+    const payload = { ...(req.body || {}) };
+    if (payload.pdfBrandingSiteUrl !== undefined) {
+      const cleanedSite = String(payload.pdfBrandingSiteUrl || "")
+        .replace(/[\r\n\t<>'"`\\]/g, "")
+        .trim()
+        .replace(/^https?:\/\//i, "")
+        .replace(/\/+$/, "")
+        .slice(0, 120);
+      payload.pdfBrandingSiteUrl = cleanedSite;
+    }
+    if (payload.enablePdfBranding !== undefined) {
+      payload.enablePdfBranding = Boolean(payload.enablePdfBranding);
+    }
+
     techSettings = {
       ...techSettings,
       ...payload,
@@ -4653,7 +4670,12 @@ router.post("/tech-controls", authenticateToken, checkAdminOrPermission("all"), 
 
     applyTechSettings(techSettings);
 
-    // Broadcast maintenance state to all 3 cluster servers
+    // Purge Cloudflare Edge catalog cache for /api/admin/tech-flags so toggles apply immediately
+    try {
+      purgeEdgeCatalogCache(["/api/admin/tech-flags"]);
+    } catch (_) {}
+
+    // Broadcast updated tech/maintenance state to all 3 cluster servers
     try {
       broadcastMaintenanceToCluster(techSettings, req);
     } catch (_) {}
@@ -4778,9 +4800,11 @@ router.get("/tech-flags", (req, res) => {
     enableAiMermaid: techSettings.enableAiMermaid !== false,
     enableWebPush: techSettings.enableWebPush !== false,
     enableShareRevisionCard: techSettings.enableShareRevisionCard !== false,
+    enablePdfBranding: techSettings.enablePdfBranding !== false,
+    pdfBrandingSiteUrl: String(techSettings.pdfBrandingSiteUrl || "").trim(),
   };
 
-  const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}`;
+  const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}-${flags.enablePdfBranding}-${flags.pdfBrandingSiteUrl}`;
   const etag = `W/"flags-${crypto.createHash("sha1").update(etagSeed).digest("hex").slice(0, 12)}"`;
   res.setHeader("ETag", etag);
   res.setHeader("Cache-Control", "public, max-age=10, s-maxage=15, stale-while-revalidate=60");
@@ -4942,7 +4966,7 @@ function broadcastMaintenanceToCluster(payload, req = null) {
  */
 router.post("/maintenance/sync", (req, res) => {
   try {
-    const { active, title, message, estimatedEnd, syncToken } = req.body || {};
+    const { active, title, message, estimatedEnd, syncToken, enablePdfBranding, pdfBrandingSiteUrl } = req.body || {};
     if (!isValidClusterSyncRequest(req, syncToken)) {
       return res.status(401).json({ success: false, message: "Unauthorized cluster sync" });
     }
@@ -4951,6 +4975,11 @@ router.post("/maintenance/sync", (req, res) => {
     if (title) techSettings.maintenanceTitle = title;
     if (message) techSettings.maintenanceMessage = message;
     if (estimatedEnd !== undefined) techSettings.maintenanceEstimatedEnd = estimatedEnd;
+    if (enablePdfBranding !== undefined) techSettings.enablePdfBranding = Boolean(enablePdfBranding);
+    if (pdfBrandingSiteUrl !== undefined) {
+      techSettings.pdfBrandingSiteUrl = String(pdfBrandingSiteUrl || "").trim().slice(0, 120);
+    }
+    techSettings.updatedAt = new Date().toISOString();
 
     applyTechSettings(techSettings);
 

@@ -258,10 +258,21 @@ function drawSplitScanTicket(
 }
 
 /**
- * Draws the geometric Hexagonal FSM monogram emblem.
+ * Draws the geometric Multicolor 6-Edge Prism Hexagonal FSM monogram emblem.
+ * Each of the 6 outer sides and 6 inner sides renders in its own distinct prism accent color.
  */
-function drawHexFsmEmblem(page, { cx, cy, r = 21, fill, strokeCyan, strokeIndigo, textColor, fontBold }) {
-  // Regular vertical hexagon vertices in local SVG coordinates centered at (r, r)
+function drawHexFsmEmblem(page, { cx, cy, r = 21, fill, textColor, fontBold, rgb, LineCapStyle }) {
+  // Compute regular vertical hexagon vertices in direct PDF coordinates (y increases upward)
+  const outerVerts = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (90 - 60 * i); // Clockwise starting from Top vertex
+    outerVerts.push({
+      x: cx + r * Math.cos(angle),
+      y: cy + r * Math.sin(angle),
+    });
+  }
+
+  // Base filled hexagon polygon (SVG path relative to top-left (cx - r, cy + r))
   const pts = [];
   for (let i = 0; i < 6; i++) {
     const angle = (Math.PI / 180) * (60 * i - 90);
@@ -270,37 +281,69 @@ function drawHexFsmEmblem(page, { cx, cy, r = 21, fill, strokeCyan, strokeIndigo
     pts.push(`${i === 0 ? "M" : "L"} ${px.toFixed(2)} ${py.toFixed(2)}`);
   }
   pts.push("Z");
-  const hexPath = pts.join(" ");
 
-  // Outer indigo/cyan hex base
-  page.drawSvgPath(hexPath, {
+  page.drawSvgPath(pts.join(" "), {
     x: cx - r,
     y: cy + r,
     color: fill,
-    borderColor: strokeCyan,
-    borderWidth: 2,
   });
 
-  // Inner subtle offset hex ring for futuristic layered look
-  const ir = r - 3.6;
-  const innerPts = [];
+  // 6 Distinct Vibrant Outer Prism Edges: Cyan, Royal Blue, Violet, Hot Rose, Amber, Emerald
+  const outerColors = [
+    rgb(6 / 255, 182 / 255, 212 / 255),   // #06b6d4
+    rgb(37 / 255, 99 / 255, 235 / 255),   // #2563eb
+    rgb(124 / 255, 58 / 255, 237 / 255),  // #7c3aed
+    rgb(236 / 255, 72 / 255, 153 / 255),  // #ec4899
+    rgb(245 / 255, 158 / 255, 11 / 255),  // #f59e0b
+    rgb(16 / 255, 185 / 255, 129 / 255),  // #10b981
+  ];
+
+  // 6 Distinct Coordinated Inner Accent Edges: Indigo, Fuchsia, Coral Red, Orange, Teal, Sky Blue
+  const innerColors = [
+    rgb(99 / 255, 102 / 255, 241 / 255),  // #6366f1
+    rgb(217 / 255, 70 / 255, 239 / 255),  // #d946ef
+    rgb(244 / 255, 63 / 255, 94 / 255),   // #f43f5e
+    rgb(251 / 255, 146 / 255, 60 / 255),  // #fb923c
+    rgb(20 / 255, 184 / 255, 166 / 255),  // #14b8a6
+    rgb(14 / 255, 165 / 255, 233 / 255),  // #0ea5e9
+  ];
+
+  const capOpt = LineCapStyle ? { lineCap: LineCapStyle.Round } : {};
+
+  // Draw all 6 outer colored sides
   for (let i = 0; i < 6; i++) {
-    const angle = (Math.PI / 180) * (60 * i - 90);
-    const px = ir + ir * Math.cos(angle);
-    const py = ir + ir * Math.sin(angle);
-    innerPts.push(`${i === 0 ? "M" : "L"} ${px.toFixed(2)} ${py.toFixed(2)}`);
+    page.drawLine({
+      start: outerVerts[i],
+      end: outerVerts[(i + 1) % 6],
+      thickness: Math.max(2.1, r * 0.125),
+      color: outerColors[i],
+      ...capOpt,
+    });
   }
-  innerPts.push("Z");
-  page.drawSvgPath(innerPts.join(" "), {
-    x: cx - ir,
-    y: cy + ir,
-    borderColor: strokeIndigo,
-    borderWidth: 0.9,
-    borderOpacity: 0.75,
-  });
+
+  // Draw all 6 inner colored sides
+  const ir = r * 0.78;
+  const innerVerts = [];
+  for (let i = 0; i < 6; i++) {
+    const angle = (Math.PI / 180) * (90 - 60 * i);
+    innerVerts.push({
+      x: cx + ir * Math.cos(angle),
+      y: cy + ir * Math.sin(angle),
+    });
+  }
+  for (let i = 0; i < 6; i++) {
+    page.drawLine({
+      start: innerVerts[i],
+      end: innerVerts[(i + 1) % 6],
+      thickness: Math.max(0.95, r * 0.052),
+      color: innerColors[i],
+      opacity: 0.92,
+      ...capOpt,
+    });
+  }
 
   const label = "FSM";
-  const fontSize = Math.round(r * 0.57);
+  const fontSize = Math.round(r * 0.56);
   const tw = fontBold.widthOfTextAtSize(label, fontSize);
   page.drawText(label, {
     x: cx - tw / 2,
@@ -443,7 +486,7 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
   }
 
   try {
-    const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+    const { PDFDocument, StandardFonts, rgb, LineCapStyle } = await import("pdf-lib");
 
     const pdfDoc = await PDFDocument.load(pdfBytes, {
       ignoreEncryption: true,
@@ -615,16 +658,16 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       cWhite,
     });
 
-    // Top-Left Hexagonal FSM Emblem
+    // Top-Left Multicolor 6-Edge Hexagonal FSM Emblem
     drawHexFsmEmblem(coverPage, {
       cx: 64,
       cy: A4_H - 48,
       r: 22,
-      fill: cNavyCard,
-      strokeCyan: cCyan,
-      strokeIndigo: cPrimary,
-      textColor: cWhite,
+      fill: cWhite,
+      textColor: cInk,
       fontBold,
+      rgb,
+      LineCapStyle,
     });
 
     // Top-Right Cyan Badge (Non-book: "100% FREE PDF")
@@ -1096,10 +1139,10 @@ export async function applyPdfBrandingCore({ pdfBytes, qrPngBytes = null, meta =
       cy: A4_H - 64,
       r: 22,
       fill: cWhite,
-      strokeCyan: cCyan,
-      strokeIndigo: cPrimary,
       textColor: cInk,
       fontBold,
+      rgb,
+      LineCapStyle,
     });
 
     backPage.drawText("FREE STUDY", {

@@ -7,21 +7,81 @@
  */
 import { SITE_NAME } from "../config/clientConfig";
 import { applyPdfBrandingCore } from "./pdfBrandingCore";
+import { readCachedTechFlags, broadcastTechFlagsUpdate } from "./techFlagsStore";
 
 const DEFAULT_PUBLIC_ORIGIN = "https://freestudymaterial.pages.dev";
 
-function resolvePublicSiteInfo(note = null) {
-  let origin = DEFAULT_PUBLIC_ORIGIN;
+/**
+ * Resolves live Admin PDF Branding settings (ON/OFF + custom site name/URL below QR).
+ * Uses local cached flags immediately and refreshes quickly if cache is >20s old so admin toggles apply right away.
+ */
+async function resolveLiveBrandingFlags() {
+  const cached = readCachedTechFlags();
+  if (typeof window === "undefined" || typeof fetch !== "function") {
+    return cached;
+  }
+  try {
+    const raw = window.localStorage.getItem("fsm_offline_flags");
+    const parsed = raw ? JSON.parse(raw) : null;
+    const ageMs = parsed?.updatedAt ? Date.now() - Number(parsed.updatedAt) : Infinity;
+    if (ageMs < 20000 && parsed?.flags && parsed.flags.enablePdfBranding !== undefined) {
+      return cached;
+    }
+    const ctrl = new AbortController();
+    const tid = setTimeout(() => ctrl.abort(), 1600);
+    const res = await fetch("/api/admin/tech-flags", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: ctrl.signal,
+    });
+    clearTimeout(tid);
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.flags) {
+        broadcastTechFlagsUpdate(data.flags);
+        return readCachedTechFlags();
+      }
+    }
+  } catch (_) {}
+  return cached;
+}
+
+function resolvePublicSiteInfo(note = null, customSiteInput = "") {
+  let defaultOrigin = DEFAULT_PUBLIC_ORIGIN;
   if (typeof window !== "undefined" && window.location?.origin) {
     const h = (window.location.hostname || "").toLowerCase();
     if (h && h !== "localhost" && h !== "127.0.0.1" && !h.startsWith("192.168.")) {
-      origin = window.location.origin.replace(/\/+$/, "");
+      defaultOrigin = window.location.origin.replace(/\/+$/, "");
     }
   }
-  const siteDomain = origin.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
   const noteId = note?.id ? String(note.id).trim() : "";
-  const noteUrl = noteId ? `${origin}/note/${encodeURIComponent(noteId)}` : origin;
-  return { origin, siteDomain, noteUrl };
+
+  const cleanedCustom = String(customSiteInput || "")
+    .replace(/[\r\n\t<>'"`\\]/g, "")
+    .trim()
+    .replace(/\/+$/, "");
+
+  if (cleanedCustom && !/^(?:javascript|data|vbscript):/i.test(cleanedCustom)) {
+    const hasProto = /^https?:\/\//i.test(cleanedCustom);
+    const displayLabel = cleanedCustom.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    const looksLikeDomain = !/\s/.test(displayLabel) && displayLabel.includes(".");
+
+    let qrBaseOrigin = defaultOrigin;
+    if (looksLikeDomain) {
+      try {
+        const parsed = new URL(hasProto ? cleanedCustom : `https://${displayLabel}`);
+        qrBaseOrigin = parsed.origin.replace(/\/+$/, "");
+      } catch (_) {
+        qrBaseOrigin = defaultOrigin;
+      }
+    }
+    const noteUrl = noteId ? `${qrBaseOrigin}/note/${encodeURIComponent(noteId)}` : qrBaseOrigin;
+    return { origin: qrBaseOrigin, siteDomain: displayLabel, noteUrl };
+  }
+
+  const siteDomain = defaultOrigin.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const noteUrl = noteId ? `${defaultOrigin}/note/${encodeURIComponent(noteId)}` : defaultOrigin;
+  return { origin: defaultOrigin, siteDomain, noteUrl };
 }
 
 function dataUrlToUint8Array(dataUrl) {
@@ -141,7 +201,13 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
   }
 
   try {
-    const { siteDomain, noteUrl } = resolvePublicSiteInfo(note);
+    // Respect Admin Panel Next-Gen Master Switch (ON/OFF) & custom site link below QR
+    const brandingFlags = await resolveLiveBrandingFlags();
+    if (brandingFlags.enablePdfBranding === false && options.forceBrand !== true) {
+      return { buffer: arrayBuffer, branded: false, disabledByAdmin: true };
+    }
+
+    const { siteDomain, noteUrl } = resolvePublicSiteInfo(note, brandingFlags.pdfBrandingSiteUrl);
     const cleanTitle = (note?.title || options.fileName || "Academic Study Notes")
       .replace(/\.pdf$/i, "")
       .replace(/_/g, " ")
