@@ -31,6 +31,22 @@ function isRouteStale(origin, method, pathname, now) {
   return exp > now;
 }
 
+function fnv1aHash(str) {
+  let h = 2166136261;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function rotateArray(arr, offset) {
+  if (!arr || arr.length <= 1) return arr;
+  const idx = ((offset % arr.length) + arr.length) % arr.length;
+  return idx === 0 ? arr : [...arr.slice(idx), ...arr.slice(0, idx)];
+}
+
 const TRUSTED_ORIGINS = new Set([
   "https://freestudymaterial.pages.dev",
   "https://freestudymaterial.onrender.com",
@@ -443,12 +459,52 @@ export async function onRequest(context) {
   const bodyBytes = hasBody && !isMultipartUpload ? await request.arrayBuffer() : null;
 
   const now = Date.now();
-  // Sort origins: Healthy & fresh-for-route origins first, stale-for-route second, unhealthy origins last
-  const sortedOrigins = [...BACKEND_ORIGINS].sort((a, b) => {
-    const aScore = (unhealthyOrigins.get(a) || 0) > now ? 2 : isRouteStale(a, request.method, url.pathname, now) ? 1 : 0;
-    const bScore = (unhealthyOrigins.get(b) || 0) > now ? 2 : isRouteStale(b, request.method, url.pathname, now) ? 1 : 0;
-    return aScore - bScore;
-  });
+  // Partition origins into 3 priority tiers: healthy+fresh, healthy+route-stale, unhealthy
+  const freshHealthy = [];
+  const staleHealthy = [];
+  const unhealthyList = [];
+  for (const candOrigin of BACKEND_ORIGINS) {
+    if ((unhealthyOrigins.get(candOrigin) || 0) > now) {
+      unhealthyList.push(candOrigin);
+    } else if (isRouteStale(candOrigin, request.method, url.pathname, now)) {
+      staleHealthy.push(candOrigin);
+    } else {
+      freshHealthy.push(candOrigin);
+    }
+  }
+
+  // Active 3-Way Load Balancing across healthy non-stale nodes (Node #1, #2 & #3):
+  // - PDF Streams: hash by noteId so all 3 containers split SSD/RAM cache evenly (3x total capacity)
+  // - Stateless read GETs: hash by clientIp + pathname so even low-concurrency traffic uses all 3 nodes
+  // - Auth / Session / Mutating routes: Sticky IP-Hash so user sessions stay pinned cleanly
+  const clientIpKey =
+    request.headers.get("cf-connecting-ip") ||
+    request.headers.get("x-forwarded-for") ||
+    request.headers.get("user-agent") ||
+    "default";
+  const isPasskeyRoute = url.pathname.startsWith("/api/auth/passkey/");
+  const isStatelessReadGet =
+    request.method === "GET" &&
+    (url.pathname === "/api/notes" ||
+      url.pathname === "/api/notices" ||
+      url.pathname === "/api/notes/branches" ||
+      url.pathname === "/api/notes/subjects" ||
+      url.pathname === "/api/notes/sync-status" ||
+      url.pathname === "/api/admin/tech-flags" ||
+      url.pathname === "/api/health" ||
+      url.pathname.startsWith("/api/ai/"));
+
+  let balancedTier0 = freshHealthy;
+  if (freshHealthy.length > 1) {
+    const hashSeed = isStreamRequest && noteStreamMatch?.[1]
+      ? `stream:${noteStreamMatch[1]}`
+      : isStatelessReadGet
+        ? `read:${clientIpKey}:${url.pathname}`
+        : `sticky:${clientIpKey}`;
+    balancedTier0 = rotateArray(freshHealthy, fnv1aHash(hashSeed));
+  }
+
+  const sortedOrigins = [...balancedTier0, ...staleHealthy, ...unhealthyList];
 
   // For streaming multipart uploads, body stream can only be consumed once -> route straight to top healthy node
   const attempts = isMultipartUpload ? [sortedOrigins[0]] : sortedOrigins;
@@ -462,6 +518,10 @@ export async function onRequest(context) {
       reqHeaders.set("X-Forwarded-Host", url.host);
       reqHeaders.set("X-Forwarded-Proto", "https");
       reqHeaders.set("Connection", "keep-alive");
+
+      // Always preserve the real browser frontend origin for WebAuthn/FIDO2 Passkey rpID & audit logs
+      const trueFrontendOrigin = reqOrigin && isTrustedOrigin(reqOrigin) ? reqOrigin : url.origin;
+      reqHeaders.set("X-Original-Origin", trueFrontendOrigin);
 
       // Forward true visitor IP + Cloudflare Geo/ISP metadata so Render logs accurate Location, ISP & Timezone
       const cfClientIp = request.headers.get("cf-connecting-ip");
@@ -478,23 +538,24 @@ export async function onRequest(context) {
       }
 
       // Normalize trusted frontend Origin/Referer/Sec-Fetch-Site when proxying to upstream Render nodes
-      // Prevents stale backend nodes from rejecting valid freestudymaterial.pages.dev uploads with 403 CSRF_ORIGIN_MISMATCH
-      if (reqOrigin && isTrustedOrigin(reqOrigin)) {
-        reqHeaders.set("X-Original-Origin", reqOrigin);
-        reqHeaders.set("Origin", origin);
-        reqHeaders.set("Sec-Fetch-Site", "same-origin");
-      } else if (!reqOrigin && isMutatingMethod) {
-        reqHeaders.set("Origin", origin);
-        reqHeaders.set("Sec-Fetch-Site", "same-origin");
-      }
-      const rawRef = request.headers.get("referer");
-      if (rawRef) {
-        try {
-          const parsedRef = new URL(rawRef);
-          if (isTrustedOrigin(parsedRef.origin)) {
-            reqHeaders.set("Referer", `${origin}${parsedRef.pathname}${parsedRef.search}`);
-          }
-        } catch (_) {}
+      // EXCEPT on /api/auth/passkey/* where upstream WebAuthn rpID verification requires the real browser Origin!
+      if (!isPasskeyRoute) {
+        if (reqOrigin && isTrustedOrigin(reqOrigin)) {
+          reqHeaders.set("Origin", origin);
+          reqHeaders.set("Sec-Fetch-Site", "same-origin");
+        } else if (!reqOrigin && isMutatingMethod) {
+          reqHeaders.set("Origin", origin);
+          reqHeaders.set("Sec-Fetch-Site", "same-origin");
+        }
+        const rawRef = request.headers.get("referer");
+        if (rawRef) {
+          try {
+            const parsedRef = new URL(rawRef);
+            if (isTrustedOrigin(parsedRef.origin)) {
+              reqHeaders.set("Referer", `${origin}${parsedRef.pathname}${parsedRef.search}`);
+            }
+          } catch (_) {}
+        }
       }
 
       // Realistic timeouts: 120s for file uploads & large 50-100MB PDF streams, 25s for standard API calls
@@ -572,6 +633,36 @@ export async function onRequest(context) {
             const bag = j?.flags || j?.settings || null;
             if (bag && typeof bag === "object" && !("enablePdfBranding" in bag)) {
               isStaleNodeResponse = true;
+            }
+          } catch (_) {}
+        } else if (
+          response.status === 200 &&
+          contentType.includes("application/json") &&
+          (url.pathname === "/api/auth/passkey/login-options" || url.pathname === "/api/auth/passkey/register-options")
+        ) {
+          // If a lagging node computed the wrong WebAuthn rpId (e.g. onrender.com instead of pages.dev), fail over!
+          try {
+            const j = await response.clone().json();
+            const returnedRpId = String(j?.options?.rpId || j?.options?.rp?.id || "").toLowerCase();
+            if (returnedRpId && returnedRpId !== url.hostname.toLowerCase()) {
+              isStaleNodeResponse = true;
+            }
+          } catch (_) {}
+        } else if (
+          response.status === 200 &&
+          contentType.includes("application/json") &&
+          url.pathname === "/api/admin/system/hardware"
+        ) {
+          // If a lagging node failed to probe peer hardware details for online nodes, fail over to an updated node!
+          try {
+            const j = await response.clone().json();
+            const cNodes = j?.hardware?.clusterTelemetry?.cluster?.nodes;
+            if (Array.isArray(cNodes) && cNodes.length >= 2) {
+              const onlineNodes = cNodes.filter((n) => n && n.isEnabled !== false && n.isHealthy !== false);
+              const onlineWithHw = onlineNodes.filter((n) => Boolean(n.hardware));
+              if (onlineNodes.length >= 2 && onlineWithHw.length < onlineNodes.length) {
+                isStaleNodeResponse = true;
+              }
             }
           } catch (_) {}
         }

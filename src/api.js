@@ -2037,8 +2037,119 @@ export const api = {
     return res;
   },
   getSystemMemory: () => request("/admin/system/memory"),
-  getHardwareSpecs: (refresh = false) =>
-    request(refresh ? "/admin/system/hardware?refresh=1" : "/admin/system/hardware"),
+  getHardwareSpecs: async (refresh = false) => {
+    const res = await request(refresh ? "/admin/system/hardware?refresh=1" : "/admin/system/hardware");
+    try {
+      const nodes = res?.hardware?.clusterTelemetry?.cluster?.nodes;
+      const token = getAuthToken();
+      if (Array.isArray(nodes) && nodes.length > 0 && token && typeof window !== "undefined") {
+        // Direct Browser Peer Telemetry Enrichment:
+        // If any enabled node is missing hardware details (e.g. Render peer timeout or stale primary node),
+        // fetch /api/admin/cluster/node-telemetry directly from that node in parallel so Node #1/#2/#3 NEVER show zero!
+        const needsProbe = nodes.filter((n) => n && n.url && n.isEnabled !== false && (!n.hardware || !n.telemetrySynced));
+        if (needsProbe.length > 0) {
+          const enriched = await Promise.all(
+            nodes.map(async (node) => {
+              if (!node || !node.url || node.isEnabled === false || (node.hardware && node.telemetrySynced)) {
+                return node;
+              }
+              const t0 = performance.now();
+              try {
+                const ctrl = new AbortController();
+                const tid = setTimeout(() => ctrl.abort(), 5000);
+                const r = await fetch(`${node.url.replace(/\/$/, "")}/api/admin/cluster/node-telemetry?benchmark=1&t=${Date.now()}`, {
+                  method: "GET",
+                  headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+                  signal: ctrl.signal,
+                });
+                clearTimeout(tid);
+                if (!r.ok) return node;
+                const rawText = await r.text();
+                const ms = Math.max(1, Math.round(performance.now() - t0));
+                const bytes = rawText.length;
+                const sec = Math.max(0.005, ms / 1000);
+                const kbps = Math.round(bytes / 1024 / sec);
+                const mbps = Number(((bytes * 8) / sec / 1000000).toFixed(2));
+                const parsed = JSON.parse(rawText);
+                const t = parsed?.telemetry;
+                if (!t) return node;
+                return {
+                  ...node,
+                  status: "ONLINE",
+                  httpCode: 200,
+                  isHealthy: true,
+                  downReason: null,
+                  latencyMs: ms,
+                  throughputKBps: kbps,
+                  connectionSpeedMbps: mbps,
+                  speedGrade: ms <= 90 && mbps >= 5 ? "Ultra Fast" : ms <= 220 ? "Fast" : ms <= 500 ? "Moderate" : "Slow",
+                  region: t.region || node.region,
+                  liveNodeUsers: Number(t.liveUsers ?? 0),
+                  activeUsers: Number(t.liveUsers ?? 0),
+                  activeUsersList: Array.isArray(t.activeUsersList) ? t.activeUsersList : (node.activeUsersList || []),
+                  activeSockets: Number(t.activeSockets ?? 0),
+                  rps: Number(t.rps ?? 0),
+                  requestsOn: Number(t.requestsOn ?? node.requestsOn ?? 0),
+                  requestsOff: Number(t.requestsOff ?? node.requestsOff ?? 0),
+                  totalRequests: Number(t.totalRequests ?? node.totalRequests ?? 0),
+                  hardware: t.hardware || node.hardware,
+                  telemetrySynced: true,
+                  lastChecked: Date.now(),
+                };
+              } catch (_) {
+                return node;
+              }
+            })
+          );
+
+          // Recompute aggregate request totals, traffic share & cluster memory across all enriched nodes
+          const activeEnriched = enriched.filter((n) => n && n.isEnabled !== false && n.isHealthy !== false);
+          const totalReqs = enriched.reduce((s, n) => s + Number(n?.totalRequests || n?.requestsOn || 0), 0);
+          const totalOn = enriched.reduce((s, n) => s + Number(n?.requestsOn || 0), 0);
+          const totalOff = enriched.reduce((s, n) => s + Number(n?.requestsOff || 0), 0);
+          const totalSockets = activeEnriched.reduce((s, n) => s + Number(n?.activeSockets || 0), 0);
+          const totalRps = Number(activeEnriched.reduce((s, n) => s + Number(n?.rps || 0), 0).toFixed(1));
+          const shareTarget = activeEnriched.length > 0 ? (100 / activeEnriched.length).toFixed(1) : "0";
+
+          for (const n of activeEnriched) {
+            const nReqs = Number(n.totalRequests || n.requestsOn || 0);
+            const livePct = totalReqs > 0 ? ((nReqs / totalReqs) * 100).toFixed(1) : shareTarget;
+            n.trafficShare =
+              totalReqs > 0
+                ? `${livePct}% Live Traffic (Target ${shareTarget}% Balanced)`
+                : `${shareTarget}% Active User Share (Sticky IP-Hash Load Balanced)`;
+          }
+
+          let totalClusterLimitMB = 0;
+          let totalClusterUsedMB = 0;
+          for (const n of enriched) {
+            if (n && n.url && n.isEnabled !== false) {
+              totalClusterLimitMB += Number(n.hardware?.containerLimitMB || n.hardware?.ramLimitMB || 512);
+              totalClusterUsedMB += Number(n.hardware?.rssMB || 0);
+            }
+          }
+
+          res.hardware.clusterTelemetry.cluster.nodes = enriched;
+          res.hardware.clusterTelemetry.cluster.activeNodesCount = activeEnriched.length;
+          if (res.hardware.clusterTelemetry.requests) {
+            res.hardware.clusterTelemetry.requests.total = Math.max(totalReqs, res.hardware.clusterTelemetry.requests.total || 0);
+            res.hardware.clusterTelemetry.requests.on = Math.max(totalOn, res.hardware.clusterTelemetry.requests.on || 0);
+            res.hardware.clusterTelemetry.requests.off = Math.max(totalOff, res.hardware.clusterTelemetry.requests.off || 0);
+            res.hardware.clusterTelemetry.requests.inflight = Math.max(totalSockets, res.hardware.clusterTelemetry.requests.inflight || 0);
+            res.hardware.clusterTelemetry.requests.rps = Math.max(totalRps, res.hardware.clusterTelemetry.requests.rps || 0);
+          }
+          if (totalClusterLimitMB > 0 && res.hardware.clusterMemory) {
+            res.hardware.clusterMemory.totalClusterLimitMB = totalClusterLimitMB;
+            res.hardware.clusterMemory.totalClusterLimitGB = (totalClusterLimitMB / 1024).toFixed(2);
+            res.hardware.clusterMemory.totalClusterUsedMB = totalClusterUsedMB;
+            res.hardware.clusterMemory.clusterUsagePercent = Math.round((totalClusterUsedMB / totalClusterLimitMB) * 100);
+            res.hardware.clusterMemory.activeNodesCount = activeEnriched.length;
+          }
+        }
+      }
+    } catch (_) {}
+    return res;
+  },
   toggleClusterNode: (nodeId, isEnabled) =>
     request("/admin/cluster/toggle-node", {
       method: "POST",

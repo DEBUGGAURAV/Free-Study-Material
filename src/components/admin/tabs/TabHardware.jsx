@@ -64,7 +64,7 @@ export default function TabHardware(props) {
     {
       id: "backend_1",
       name: "Backend #1 (Active Production Node #1)",
-      url: BACKEND_CLUSTER_URLS[0] || "https://freestudymaterial1.onrender.com",
+      url: BACKEND_CLUSTER_URLS[0] || "https://freestudymaterial.onrender.com",
       role: "Active Production Node #1",
       isEnabled: true,
       status: "ONLINE",
@@ -81,7 +81,7 @@ export default function TabHardware(props) {
     {
       id: "backend_2",
       name: "Backend #2 (Active Production Node #2)",
-      url: BACKEND_CLUSTER_URLS[1] || "https://freestudymaterial2.onrender.com",
+      url: BACKEND_CLUSTER_URLS[1] || "https://freestudymaterial1.onrender.com",
       role: "Active Production Node #2",
       isEnabled: true,
       status: "ONLINE",
@@ -98,7 +98,7 @@ export default function TabHardware(props) {
     {
       id: "backend_3",
       name: "Backend #3 (Production Node #3)",
-      url: BACKEND_CLUSTER_URLS[2] || "https://freestudymaterial.onrender.com",
+      url: BACKEND_CLUSTER_URLS[2] || "https://freestudymaterial2.onrender.com",
       role: "Production Node #3",
       isEnabled: true,
       status: "ONLINE",
@@ -113,6 +113,13 @@ export default function TabHardware(props) {
       requestsOff: 0,
     },
   ];
+
+  // Clear optimistic toggle snapshot whenever fresh cluster telemetry arrives from backend
+  useEffect(() => {
+    if (clusterTelemetry?.cluster?.nodes && !togglingNodeId) {
+      setLocalNodes(null);
+    }
+  }, [clusterTelemetry?.cluster?.nodes, togglingNodeId]);
 
   const nodes = localNodes || clusterTelemetry?.cluster?.nodes || defaultNodes;
 

@@ -10,8 +10,24 @@
  */
 
 const os = require("os");
+const crypto = require("crypto");
 const { getBackendClusterUrls } = require("../config/clusterConfig");
+const { JWT_SECRET } = require("../middleware/auth");
 const backendClusterUrls = getBackendClusterUrls();
+
+/**
+ * Shared cluster sync secret: uses explicit CLUSTER_SYNC_SECRET if configured,
+ * or deterministically derives a cluster-wide HMAC key from shared JWT_SECRET so all
+ * Render nodes authenticate /api/admin/cluster/node-telemetry automatically out of the box.
+ */
+function getClusterSyncSecret() {
+  const explicit = (process.env.CLUSTER_SYNC_SECRET || "").trim();
+  if (explicit) return explicit;
+  if (JWT_SECRET) {
+    return crypto.createHmac("sha256", String(JWT_SECRET)).update("fsm_cluster_sync_v1").digest("hex");
+  }
+  return "";
+}
 
 function normalizeHost(urlStr) {
   try {
@@ -105,9 +121,9 @@ function createInitialNode(id, name, url, role, defaults = {}) {
 }
 
 const DEFAULT_CLUSTER_URLS = [
+  "https://freestudymaterial.onrender.com",
   "https://freestudymaterial1.onrender.com",
   "https://freestudymaterial2.onrender.com",
-  "https://freestudymaterial.onrender.com",
 ];
 
 function getContainerMemoryLimitBytes() {
@@ -426,6 +442,7 @@ function recalculateClusterDistribution() {
 
   if (activeCount > 0) {
     const sharePercent = (100 / activeCount).toFixed(1);
+    const totalClusterReqs = activeNodes.reduce((acc, n) => acc + Number(n.totalRequests || n.requestsOn || 0), 0);
     const baseShare = Math.floor(totalLiveUsers / activeCount);
     let remainder = totalLiveUsers % activeCount;
 
@@ -437,7 +454,12 @@ function recalculateClusterDistribution() {
         n.activeUsers = baseShare + (remainder > 0 ? 1 : 0);
         if (remainder > 0) remainder--;
       }
-      n.trafficShare = `${sharePercent}% Active User Share (Sticky IP-Hash Load Balanced)`;
+      const nodeReqs = Number(n.totalRequests || n.requestsOn || 0);
+      const liveTrafficPct = totalClusterReqs > 0 ? ((nodeReqs / totalClusterReqs) * 100).toFixed(1) : sharePercent;
+      n.trafficShare =
+        totalClusterReqs > 0
+          ? `${liveTrafficPct}% Live Traffic (Target ${sharePercent}% Balanced)`
+          : `${sharePercent}% Active User Share (Sticky IP-Hash Load Balanced)`;
     }
 
     const downNodes = clusterNodes.filter((n) => !n.isEnabled || !n.isHealthy);
@@ -504,7 +526,7 @@ async function probeSingleNode(node, authHeader = "") {
     "User-Agent": "FreeStudyMaterial-ClusterSync/1.0 (Windows NT 10.0; Win64; x64)",
     "Accept": "application/json, text/plain, */*",
   };
-  const syncSecret = process.env.CLUSTER_SYNC_SECRET || "";
+  const syncSecret = getClusterSyncSecret();
   if (syncSecret) headers["X-Cluster-Sync"] = syncSecret;
   if (authHeader) headers["Authorization"] = authHeader;
 
@@ -525,7 +547,68 @@ async function probeSingleNode(node, authHeader = "") {
     const totalMs = Math.max(1, Date.now() - reqStart);
     const bytes = Buffer.byteLength(rawText, "utf8");
 
-    // If telemetry endpoint returned 401/404 (e.g. node still running older build), fallback to /health
+    // Fallback 1: If /cluster/node-telemetry returned 401/404 (e.g. older build on Node #1 or secret mismatch)
+    // and we have an Admin Authorization token, query /api/admin/system/hardware?probe_only=1 directly!
+    if (hasAuthForTelemetry && (res.status === 401 || res.status === 404) && authHeader) {
+      try {
+        const hwStart = Date.now();
+        const hwRes = await fetch(`${node.url}/api/admin/system/hardware?probe_only=1&t=${Date.now()}`, {
+          method: "GET",
+          headers: {
+            ...headers,
+            "X-Cluster-Probe": "1",
+          },
+          signal: AbortSignal.timeout(10000),
+        });
+        const hwText = await hwRes.text();
+        const hwMs = Math.max(1, Date.now() - hwStart);
+        if (hwRes.ok) {
+          const parsedHw = JSON.parse(hwText);
+          if (parsedHw?.hardware) {
+            const h = parsedHw.hardware;
+            const reqInfo = h.clusterTelemetry?.requests || {};
+            const normalizedPayload = JSON.stringify({
+              success: true,
+              telemetry: {
+                region: "singapore",
+                liveUsers: Number(reqInfo.totalConnectedUsers || 0),
+                activeUsersList: [],
+                activeSockets: Number(reqInfo.inflight || 0),
+                rps: Number(reqInfo.rps || 0),
+                requestsOn: Number(reqInfo.on || 0),
+                requestsOff: Number(reqInfo.off || 0),
+                totalRequests: Number(reqInfo.total || 0),
+                hardware: {
+                  cpuModel: h.cpu?.model || "Cloud x64 CPU",
+                  cpuCores: Number(h.cpu?.cores || 1),
+                  cpuSpeedMHz: Number(h.cpu?.speedMHz || 0),
+                  cpuUsagePercent: Number(h.cpu?.usagePercent ?? 5),
+                  loadAvg: h.cpu?.loadAvg || [0, 0, 0],
+                  arch: h.cpu?.architecture || h.os?.arch || "x64",
+                  containerLimitMB: Number(h.containerMemory?.limitMB || h.memory?.containerLimitMB || 512),
+                  containerUsagePercent: Number(h.containerMemory?.usagePercent || h.memory?.containerUsagePercent || 0),
+                  ramTotalGB: h.memory?.totalGB || "0",
+                  ramUsedGB: h.memory?.usedGB || "0",
+                  ramUsagePercent: Number(h.memory?.usagePercent || 0),
+                  rssMB: Number(h.containerMemory?.rssMB || h.v8ProcessMemory?.rssMB || 0),
+                  heapUsedMB: Number(h.v8ProcessMemory?.heapUsedMB || 0),
+                  heapTotalMB: Number(h.v8ProcessMemory?.heapTotalMB || 0),
+                  osPlatform: `${h.os?.type || "Linux"} ${h.os?.platform || ""}`.trim(),
+                  nodeVersion: h.process?.nodeVersion || "",
+                  pid: h.process?.pid || 0,
+                  uptimeSeconds: Number(h.process?.uptimeSeconds || 0),
+                  uptimeFormatted: h.process?.uptimeFormatted || "Active",
+                },
+              },
+            });
+            applyProbeResponseToNode(node, hwRes, normalizedPayload, hwMs, Buffer.byteLength(hwText, "utf8"), hwMs);
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Fallback 2: Basic /health liveness check
     if (hasAuthForTelemetry && (res.status === 401 || res.status === 404)) {
       const hStart = Date.now();
       res = await fetch(`${node.url}/health?t=${Date.now()}&probe=cf`, {
@@ -642,8 +725,9 @@ async function probeClusterNodes(options = {}) {
     return activeProbePromise;
   }
 
-  // Throttle to avoid probe storms during rapid 3s UI polling unless forced or auth just arrived
-  if (!force && lastProbeCompletedAt > 0 && now - lastProbeCompletedAt < 4000) {
+  // Throttle rapid 3s UI polling UNLESS forced OR any enabled peer node is still missing hardware telemetry!
+  const hasMissingPeerHardware = clusterNodes.some((n) => n.url && n.isEnabled !== false && (!n.hardware || !n.telemetrySynced));
+  if (!force && !hasMissingPeerHardware && lastProbeCompletedAt > 0 && now - lastProbeCompletedAt < 4000) {
     // Always refresh local/self node hardware & users instantly
     const selfNode = getThisNode();
     if (selfNode) {
@@ -1031,6 +1115,7 @@ module.exports = {
   getLocalNodeTelemetry,
   getClusterTelemetry,
   getClusterLiveUsersMap,
+  getClusterSyncSecret,
   toggleClusterNode,
   syncNodeState,
   probeClusterNodes,

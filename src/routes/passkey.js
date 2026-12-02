@@ -29,8 +29,9 @@ const {
   verifyAuthenticationResponse,
 } = require("@simplewebauthn/server");
 
-// In-Memory Challenge Store (TTL = 5 minutes)
+// In-Memory Challenge Store (TTL = 5 minutes) + Used JTI replay guard for stateless cross-node challenges
 const passkeyChallenges = new Map();
+const usedPasskeyChallengeIds = new Map();
 
 // ⚡ In-Memory High-Speed Passkey Cache (0ms instant biometric verification)
 const ramPasskeyCache = new Map();
@@ -42,7 +43,67 @@ setInterval(() => {
       passkeyChallenges.delete(key);
     }
   }
+  for (const [jti, exp] of usedPasskeyChallengeIds.entries()) {
+    if (exp < now) {
+      usedPasskeyChallengeIds.delete(jti);
+    }
+  }
 }, 60000);
+
+function signPasskeyChallengeToken(payload) {
+  const jti = crypto.randomBytes(10).toString("hex");
+  return jwt.sign({ ...payload, jti }, JWT_SECRET, { expiresIn: "5m", algorithm: "HS256" });
+}
+
+function consumePasskeyChallengeToken(tokenStr, expectedType) {
+  if (!tokenStr || typeof tokenStr !== "string") return null;
+  try {
+    const decoded = jwt.verify(tokenStr, JWT_SECRET, { algorithms: ["HS256"] });
+    if (!decoded || decoded.type !== expectedType || !decoded.challenge) return null;
+    if (decoded.jti) {
+      if (usedPasskeyChallengeIds.has(decoded.jti)) {
+        return null; // Prevent replay across same node
+      }
+      if (usedPasskeyChallengeIds.size > 2000) {
+        const oldest = usedPasskeyChallengeIds.keys().next().value;
+        if (oldest) usedPasskeyChallengeIds.delete(oldest);
+      }
+      usedPasskeyChallengeIds.set(decoded.jti, Date.now() + 6 * 60 * 1000);
+    }
+    return decoded;
+  } catch (_) {
+    return null;
+  }
+}
+
+function setPasskeyChallengeCookie(res, req, tokenStr) {
+  try {
+    const isProd = process.env.NODE_ENV === "production";
+    const host = (req && req.get) ? (req.get("host") || "") : "";
+    const isLocal = !host || host.includes("localhost") || host.includes("127.0.0.1");
+    res.cookie("fsm_pk_ch", tokenStr, {
+      httpOnly: true,
+      secure: isProd && !isLocal,
+      sameSite: "lax",
+      maxAge: 5 * 60 * 1000,
+      path: "/api/auth/passkey",
+    });
+  } catch (_) {}
+}
+
+function clearPasskeyChallengeCookie(res, req) {
+  try {
+    const isProd = process.env.NODE_ENV === "production";
+    const host = (req && req.get) ? (req.get("host") || "") : "";
+    const isLocal = !host || host.includes("localhost") || host.includes("127.0.0.1");
+    res.clearCookie("fsm_pk_ch", {
+      httpOnly: true,
+      secure: isProd && !isLocal,
+      sameSite: "lax",
+      path: "/api/auth/passkey",
+    });
+  } catch (_) {}
+}
 
 const { getSiteUrl } = require("../config/siteConfig");
 
@@ -79,31 +140,44 @@ function isTrustedPasskeyOrigin(candidateOrigin) {
 }
 
 /**
- * Determine dynamic Relying Party ID and Expected Origin
+ * Determine dynamic Relying Party ID and Expected Origin.
+ * Always prioritizes X-Original-Origin (browser's real origin preserved across Cloudflare Pages proxy)
+ * before Origin/Referer/X-Forwarded-Host so rpID NEVER mismatches the user's actual domain!
  */
 function getRpInfo(req) {
-  const forwardedHost = req.get("x-forwarded-host");
-  const originHeader = req.get("origin") || req.get("referer");
-  let origin = originHeader;
+  const proto = req.secure || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+  const forwardedHost = (req.get("x-forwarded-host") || "").split(",")[0].trim();
+  const reqHost = (req.get("host") || "").trim();
 
-  if (!origin || !isTrustedPasskeyOrigin(origin)) {
-    const host = forwardedHost || req.get("host");
-    if (host) {
-      const proto = req.secure || req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
-      const candidate = `${proto}://${host}`;
-      if (isTrustedPasskeyOrigin(candidate)) {
-        origin = candidate;
-      } else {
-        origin = TRUSTED_PASSKEY_ORIGINS[0];
+  const rawCandidates = [
+    req.get("x-original-origin"),
+    req.get("origin"),
+    req.get("referer"),
+    forwardedHost ? `${proto}://${forwardedHost}` : "",
+    reqHost ? `${proto}://${reqHost}` : "",
+    getSiteUrl(req),
+    TRUSTED_PASSKEY_ORIGINS[0],
+  ];
+
+  let origin = "";
+  for (const raw of rawCandidates) {
+    if (!raw) continue;
+    try {
+      const parsed = new URL(String(raw).trim());
+      if (isTrustedPasskeyOrigin(parsed.origin)) {
+        origin = parsed.origin;
+        break;
       }
-    } else {
-      origin = getSiteUrl(req) || TRUSTED_PASSKEY_ORIGINS[0];
-    }
+    } catch (_) {}
+  }
+
+  if (!origin) {
+    origin = TRUSTED_PASSKEY_ORIGINS[0];
   }
 
   try {
     const url = new URL(origin);
-    const rpID = url.hostname; // e.g. "localhost", "freestudymaterial.pages.dev", or "freestudymaterial.onrender.com"
+    const rpID = url.hostname; // e.g. "localhost" or "freestudymaterial.pages.dev"
     const expectedOrigin = url.origin;
     return { rpID, expectedOrigin };
   } catch (_) {
@@ -234,7 +308,7 @@ router.get("/register-options", authenticateToken, async (req, res) => {
     const userData = resolvedUser || userDoc.data() || {};
     const existingPasskeys = Array.isArray(userData.passkeys) ? userData.passkeys : [];
 
-    const { rpID } = getRpInfo(req);
+    const { rpID, expectedOrigin } = getRpInfo(req);
 
     const options = await generateRegistrationOptions({
       rpName: "Free Study Material Vault",
@@ -255,23 +329,30 @@ router.get("/register-options", authenticateToken, async (req, res) => {
       })),
     });
 
-    // Save challenge with 5-minute expiry under both IDs for instant lookup
-    passkeyChallenges.set(`reg_${req.user.id}`, {
+    // Save challenge locally AND mint a stateless HMAC challengeToken so multi-node Render failover NEVER expires challenges
+    const regRecord = {
       challenge: options.challenge,
       userId: req.user.id,
       effectiveUserId,
+      rpID,
+      expectedOrigin,
       expiresAt: Date.now() + 5 * 60 * 1000,
-    });
+    };
+    passkeyChallenges.set(`reg_${req.user.id}`, regRecord);
     if (effectiveUserId !== req.user.id) {
-      passkeyChallenges.set(`reg_${effectiveUserId}`, {
-        challenge: options.challenge,
-        userId: req.user.id,
-        effectiveUserId,
-        expiresAt: Date.now() + 5 * 60 * 1000,
-      });
+      passkeyChallenges.set(`reg_${effectiveUserId}`, regRecord);
     }
+    const challengeToken = signPasskeyChallengeToken({
+      type: "pk_reg",
+      challenge: options.challenge,
+      userId: req.user.id,
+      effectiveUserId,
+      rpID,
+      expectedOrigin,
+    });
+    setPasskeyChallengeCookie(res, req, challengeToken);
 
-    return res.json({ success: true, options });
+    return res.json({ success: true, options, challengeToken });
   } catch (err) {
     console.error("[PASSKEY-REG-OPTIONS-ERROR]", err);
     return res.status(500).json({ success: false, message: err.message || "Failed to generate passkey registration options." });
@@ -314,20 +395,48 @@ router.post("/register-verify", authenticateToken, async (req, res) => {
       challengeKey = `reg_${effectiveUserId}`;
       stored = passkeyChallenges.get(challengeKey);
     }
+    // Cross-node fallback: verify stateless HMAC challengeToken (body or HttpOnly cookie) when request lands on Node #2/#3
+    if (!stored || stored.expiresAt < Date.now()) {
+      const tokenCandidate = req.body?.challengeToken || req.cookies?.fsm_pk_ch || "";
+      const decoded = consumePasskeyChallengeToken(tokenCandidate, "pk_reg");
+      if (decoded && (decoded.userId === req.user.id || decoded.effectiveUserId === effectiveUserId)) {
+        stored = {
+          challenge: decoded.challenge,
+          userId: decoded.userId,
+          effectiveUserId: decoded.effectiveUserId || effectiveUserId,
+          rpID: decoded.rpID,
+          expectedOrigin: decoded.expectedOrigin,
+          expiresAt: Date.now() + 60000,
+        };
+      }
+    }
+    clearPasskeyChallengeCookie(res, req);
     if (!stored || stored.expiresAt < Date.now()) {
       return res.status(400).json({ success: false, message: "Passkey registration session expired. Please try again." });
     }
 
     const { rpID, expectedOrigin } = getRpInfo(req);
-    const allowedOrigins = Array.from(new Set([expectedOrigin, ...TRUSTED_PASSKEY_ORIGINS])).filter(isTrustedPasskeyOrigin);
+    const allowedOrigins = Array.from(
+      new Set([stored.expectedOrigin, expectedOrigin, ...TRUSTED_PASSKEY_ORIGINS].filter(Boolean))
+    ).filter(isTrustedPasskeyOrigin);
+    const allowedRpIds = Array.from(new Set([stored.rpID, rpID].filter(Boolean)));
 
-    const verification = await verifyRegistrationResponse({
-      response: credential,
-      expectedChallenge: stored.challenge,
-      expectedOrigin: allowedOrigins,
-      expectedRPID: rpID,
-      requireUserVerification: false,
-    });
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response: credential,
+        expectedChallenge: stored.challenge,
+        expectedOrigin: allowedOrigins,
+        expectedRPID: allowedRpIds.length === 1 ? allowedRpIds[0] : allowedRpIds,
+        requireUserVerification: false,
+      });
+    } catch (verifyErr) {
+      console.warn("[PASSKEY-REG-VERIFY] Verification rejected:", verifyErr?.message || verifyErr);
+      return res.status(400).json({
+        success: false,
+        message: verifyErr?.message || "Passkey verification failed. Please retry registration from the main website.",
+      });
+    }
 
     if (!verification.verified || !verification.registrationInfo) {
       return res.status(400).json({ success: false, message: "Passkey biometric verification failed." });
@@ -534,7 +643,7 @@ router.post("/login-options", authLimiter, async (req, res) => {
       }
     }
 
-    const { rpID } = getRpInfo(req);
+    const { rpID, expectedOrigin } = getRpInfo(req);
 
     const options = await generateAuthenticationOptions({
       rpID: rpID,
@@ -542,18 +651,29 @@ router.post("/login-options", authLimiter, async (req, res) => {
       userVerification: "preferred",
     });
 
-    // Save challenge with strict Map size cap against RAM exhaustion
+    // Save challenge locally AND mint a stateless HMAC challengeToken so multi-node Render failover NEVER fails login!
     if (passkeyChallenges.size >= 1000) {
       const oldestKey = passkeyChallenges.keys().next().value;
       if (oldestKey) passkeyChallenges.delete(oldestKey);
     }
+    const cleanOptEmail = email ? email.toLowerCase().trim() : null;
     passkeyChallenges.set(`auth_${options.challenge}`, {
       challenge: options.challenge,
-      email: email ? email.toLowerCase().trim() : null,
+      email: cleanOptEmail,
+      rpID,
+      expectedOrigin,
       expiresAt: Date.now() + 5 * 60 * 1000,
     });
+    const challengeToken = signPasskeyChallengeToken({
+      type: "pk_auth",
+      challenge: options.challenge,
+      email: cleanOptEmail,
+      rpID,
+      expectedOrigin,
+    });
+    setPasskeyChallengeCookie(res, req, challengeToken);
 
-    return res.json({ success: true, options });
+    return res.json({ success: true, options, challengeToken });
   } catch (err) {
     console.error("[PASSKEY-LOGIN-OPTIONS-ERROR]", err);
     return res.status(500).json({ success: false, message: err.message || "Failed to generate passkey authentication options." });
@@ -568,19 +688,35 @@ router.post("/login-options", authLimiter, async (req, res) => {
  */
 router.post("/login-verify", authLimiter, async (req, res) => {
   try {
-    const { credential, challenge } = req.body;
+    const { credential, challenge, challengeToken } = req.body;
     if (!credential || !credential.id || !challenge) {
       return res.status(400).json({ success: false, message: "Invalid biometric credential submission." });
     }
 
     const challengeKey = `auth_${challenge}`;
-    const stored = passkeyChallenges.get(challengeKey);
+    let stored = passkeyChallenges.get(challengeKey);
+    if (stored) {
+      // Clean up one-time local challenge immediately
+      passkeyChallenges.delete(challengeKey);
+    }
+    // Cross-node fallback: verify stateless HMAC challengeToken (body or HttpOnly cookie) when verify hits another Render node
+    if (!stored || stored.expiresAt < Date.now()) {
+      const tokenCandidate = challengeToken || req.cookies?.fsm_pk_ch || "";
+      const decoded = consumePasskeyChallengeToken(tokenCandidate, "pk_auth");
+      if (decoded && decoded.challenge === challenge) {
+        stored = {
+          challenge: decoded.challenge,
+          email: decoded.email || null,
+          rpID: decoded.rpID,
+          expectedOrigin: decoded.expectedOrigin,
+          expiresAt: Date.now() + 60000,
+        };
+      }
+    }
+    clearPasskeyChallengeCookie(res, req);
     if (!stored || stored.expiresAt < Date.now()) {
       return res.status(400).json({ success: false, message: "Authentication session expired. Please try again." });
     }
-
-    // Clean up challenge
-    passkeyChallenges.delete(challengeKey);
 
     let passkeyRecord = null;
     let userId = null;
@@ -741,21 +877,33 @@ router.post("/login-verify", authLimiter, async (req, res) => {
     }
 
     const { rpID, expectedOrigin } = getRpInfo(req);
-    const allowedOrigins = Array.from(new Set([expectedOrigin, ...TRUSTED_PASSKEY_ORIGINS])).filter(isTrustedPasskeyOrigin);
+    const allowedOrigins = Array.from(
+      new Set([stored.expectedOrigin, expectedOrigin, ...TRUSTED_PASSKEY_ORIGINS].filter(Boolean))
+    ).filter(isTrustedPasskeyOrigin);
+    const allowedRpIds = Array.from(new Set([stored.rpID, rpID].filter(Boolean)));
 
-    const verification = await verifyAuthenticationResponse({
-      response: credential,
-      expectedChallenge: stored.challenge,
-      expectedOrigin: allowedOrigins,
-      expectedRPID: rpID,
-      credential: {
-        id: passkeyRecord.id,
-        publicKey: Buffer.from(passkeyRecord.publicKey, "base64url"),
-        counter: passkeyRecord.counter || 0,
-        transports: passkeyRecord.transports,
-      },
-      requireUserVerification: false,
-    });
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: credential,
+        expectedChallenge: stored.challenge,
+        expectedOrigin: allowedOrigins,
+        expectedRPID: allowedRpIds.length === 1 ? allowedRpIds[0] : allowedRpIds,
+        credential: {
+          id: passkeyRecord.id,
+          publicKey: new Uint8Array(Buffer.from(passkeyRecord.publicKey, "base64url")),
+          counter: Number(passkeyRecord.counter || 0),
+          transports: passkeyRecord.transports,
+        },
+        requireUserVerification: false,
+      });
+    } catch (verifyErr) {
+      console.warn("[PASSKEY-LOGIN-VERIFY] Verification rejected:", verifyErr?.message || verifyErr);
+      return res.status(401).json({
+        success: false,
+        message: verifyErr?.message || "Biometric authentication failed. Please try signing in again.",
+      });
+    }
 
     if (!verification.verified) {
       return res.status(401).json({ success: false, message: "Biometric authentication failed. Signature mismatch." });

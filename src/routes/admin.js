@@ -5,7 +5,7 @@ const bcrypt = require("bcryptjs");
 const os = require("os");
 const { db } = require("../firebase");
 const { checkDb } = require("../middleware/dbGuard");
-const { authenticateToken, requireAdmin, setRevokedTokenVersion } = require("../middleware/auth");
+const { JWT_SECRET, authenticateToken, requireAdmin, setRevokedTokenVersion } = require("../middleware/auth");
 const { ramCache, invalidateAllCache } = require("../utils/ramCache");
 const { recordSyncEvent, getLastSyncState } = require("../telegram/syncTracker");
 const { encrypt, decrypt, blindIndex, decryptUserObject } = require("../utils/cryptoVault");
@@ -23,7 +23,7 @@ const { getBotPollerDetails } = safeRequire("../telegram/botPoller");
 const { getPipelineList } = safeRequire("../services/queueService");
 const { getBotSettings, updateBotSettings, BOT_USERNAME = "fsm_security_otp_bot", pendingRegistrations, pendingPasswordResets } = safeRequire("../services/securityBotService");
 const { getAntiSleepTelemetry, triggerManualPulse } = safeRequire("../services/antiSleepService");
-const { getClusterTelemetry, getLocalNodeTelemetry, probeClusterNodes, toggleClusterNode, syncNodeState, addClusterNode, removeClusterNode } = safeRequire("../services/clusterTelemetryService");
+const { getClusterTelemetry, getLocalNodeTelemetry, getClusterSyncSecret, probeClusterNodes, toggleClusterNode, syncNodeState, addClusterNode, removeClusterNode } = safeRequire("../services/clusterTelemetryService");
 const { sendTelegramAuthNotice, getOrCreateSubjectForumTopic } = require("../services/emailService");
 const { getCacheWarmerStatus } = safeRequire("../utils/cacheWarmer");
 const { telegramCircuitBreaker } = safeRequire("../utils/circuitBreaker");
@@ -2736,10 +2736,15 @@ const path = require("path");
 
 router.get("/system/hardware", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
   try {
-    if (typeof probeClusterNodes === "function") {
+    const isPeerProbeOnly = req.headers["x-cluster-probe"] === "1" || req.query?.probe_only === "1";
+    const effectiveAuthHeader =
+      req.headers.authorization ||
+      (req.verifiedToken ? `Bearer ${req.verifiedToken}` : "") ||
+      (req.cookies?.fsm_token ? `Bearer ${req.cookies.fsm_token}` : "");
+    if (!isPeerProbeOnly && typeof probeClusterNodes === "function") {
       try {
         await probeClusterNodes({
-          authHeader: req.headers.authorization || "",
+          authHeader: effectiveAuthHeader,
           force: req.query?.refresh === "1",
         });
       } catch (_) {}
@@ -4982,11 +4987,23 @@ const CLUSTER_SYNC_SECRET = process.env.CLUSTER_SYNC_SECRET || "";
 
 function isValidClusterSyncRequest(req, syncToken) {
   const supplied = req.headers["x-cluster-sync"] || syncToken || "";
-  if (!CLUSTER_SYNC_SECRET || typeof supplied !== "string") return false;
-  const expectedBuffer = Buffer.from(CLUSTER_SYNC_SECRET);
+  if (typeof supplied !== "string" || !supplied) return false;
+  const derivedSecret =
+    typeof getClusterSyncSecret === "function"
+      ? getClusterSyncSecret()
+      : JWT_SECRET
+        ? crypto.createHmac("sha256", String(JWT_SECRET)).update("fsm_cluster_sync_v1").digest("hex")
+        : "";
+  const validSecrets = [CLUSTER_SYNC_SECRET, derivedSecret].filter(Boolean);
+  if (validSecrets.length === 0) return false;
   const suppliedBuffer = Buffer.from(supplied);
-  return expectedBuffer.length === suppliedBuffer.length &&
-    crypto.timingSafeEqual(expectedBuffer, suppliedBuffer);
+  return validSecrets.some((sec) => {
+    const expectedBuffer = Buffer.from(sec);
+    return (
+      expectedBuffer.length === suppliedBuffer.length &&
+      crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)
+    );
+  });
 }
 
 function broadcastMaintenanceToCluster(payload, req = null) {

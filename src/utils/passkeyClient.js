@@ -47,11 +47,14 @@ export async function registerDevicePasskey(customDeviceName = "", context = "")
     try {
       attResp = await startRegistration({ optionsJSON: optionsRes.options });
     } catch (bioErr) {
-      if (bioErr.name === "NotAllowedError") {
+      if (bioErr.name === "NotAllowedError" || bioErr.name === "AbortError") {
         throw new Error("Passkey registration cancelled by user.");
       }
       if (bioErr.name === "InvalidStateError") {
         throw new Error("This device already has a registered passkey. Delete the old entry or register another device.");
+      }
+      if (bioErr.name === "SecurityError") {
+        throw new Error("Passkey domain verification mismatch. Please refresh the page and try again from the official site.");
       }
       if (bioErr.name === "NotSupportedError") {
         throw new Error("No compatible biometric or passkey provider available on this browser profile.");
@@ -71,7 +74,7 @@ export async function registerDevicePasskey(customDeviceName = "", context = "")
     }
 
     // 4. Send to server for verification & save in OLD Firebase
-    const verifyRes = await api.verifyPasskeyRegister(attResp, deviceLabel, context);
+    const verifyRes = await api.verifyPasskeyRegister(attResp, deviceLabel, context, optionsRes.challengeToken || "");
     return verifyRes;
   } catch (err) {
     console.error("[PASSKEY-REGISTER-ERROR]", err);
@@ -96,14 +99,24 @@ export async function loginWithPasskey(email = "") {
     try {
       asseResp = await startAuthentication({ optionsJSON: optionsRes.options });
     } catch (bioErr) {
-      if (bioErr.name === "NotAllowedError") {
+      if (bioErr.name === "NotAllowedError" || bioErr.name === "AbortError") {
         throw new Error("Biometric authentication cancelled.");
+      }
+      if (bioErr.name === "SecurityError") {
+        throw new Error("Passkey domain mismatch detected. Please refresh the page and try again.");
+      }
+      if (bioErr.name === "NotSupportedError") {
+        throw new Error("Biometric passkey login is not supported on this browser profile.");
       }
       throw bioErr;
     }
 
-    // 3. Verify on server and receive JWT token
-    const verifyRes = await api.verifyPasskeyLogin(asseResp, optionsRes.options.challenge);
+    // 3. Verify on server and receive JWT token (passes stateless challengeToken for 3-node cluster reliability)
+    const verifyRes = await api.verifyPasskeyLogin(
+      asseResp,
+      optionsRes.options.challenge,
+      optionsRes.challengeToken || ""
+    );
     return verifyRes;
   } catch (err) {
     console.error("[PASSKEY-LOGIN-ERROR]", err);
