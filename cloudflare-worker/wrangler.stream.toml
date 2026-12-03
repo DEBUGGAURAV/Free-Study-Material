@@ -1,0 +1,15 @@
+name = "fsm-edge"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[vars]
+ORIGIN_URL = "https://freestudymaterial.onrender.com"
+BACKUP_ORIGIN_URL_1 = "https://freestudymaterial1.onrender.com"
+BACKUP_ORIGIN_URL_2 = "https://freestudymaterial2.onrender.com"
+APP_URL = "https://freestudymaterial.pages.dev"
+
+# Secrets configured in Cloudflare Workers / GitHub Secrets (NEVER commit secrets here):
+# - TELEGRAM_BOT_TOKEN
+# - CF_WORKER_SECRET
+# - GROQ_API_KEY
+# - GEMINI_API_KEY

@@ -1,0 +1,65 @@
+name: Deploy Cloudflare Workers
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "cloudflare-worker/**"
+      - "edge-worker/**"
+      - ".github/workflows/deploy-cloudflare-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-worker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deploy-workers:
+    name: Validate & Deploy Cloudflare Workers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Syntax-check Worker scripts (ESM bundle dry-run)
+        run: |
+          npx --yes esbuild cloudflare-worker/worker.js --format=esm --outfile=/tmp/stream-worker.mjs
+          npx --yes esbuild cloudflare-worker/aiProxyWorker.js --format=esm --outfile=/tmp/ai-worker.mjs
+          npx --yes esbuild cloudflare-worker/chatWorker.js --format=esm --outfile=/tmp/chat-worker.mjs
+
+      - name: Check Cloudflare GitHub Secrets
+        id: check_secrets
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ] || [ -z "$CF_ACCOUNT" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "⚠️ CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID secret is not set yet. Add both in GitHub Repo Settings -> Secrets and variables -> Actions." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy Edge Stream Worker (cloudflare-worker/worker.js)
+        if: steps.check_secrets.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare-worker
+          command: deploy --config wrangler.stream.toml --name ${{ vars.CLOUDFLARE_STREAM_WORKER_NAME || 'fsm-edge' }} --keep-vars
+
+      - name: Deploy Edge AI Worker (cloudflare-worker/aiProxyWorker.js)
+        if: steps.check_secrets.outputs.ready == 'true' && vars.DEPLOY_AI_WORKER == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare-worker
+          command: deploy --config wrangler.toml --name ${{ vars.CLOUDFLARE_AI_WORKER_NAME || 'free-study-ai-edge' }} --keep-vars

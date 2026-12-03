@@ -30,7 +30,13 @@ const {
 const { warmCacheOnBoot } = require("./utils/cacheWarmer");
 const { ipJailFirewall } = require("./middleware/ipJail");
 const { globalSanitizer } = require("./middleware/sanitize");
-const { getPublicNoteMeta, buildOgMetaTagsHtml, escapeXmlAndHtml } = require("./utils/ogPreviewHelper");
+const {
+  getPublicNoteMeta,
+  buildOgMetaTagsHtml,
+  buildNoteStructuredData,
+  buildNoteCrawlerBodyHtml,
+  escapeXmlAndHtml,
+} = require("./utils/ogPreviewHelper");
 const { initTursoTables } = require("./services/tursoService");
 
 // 🚀 Immediate Express + HTTP Server Creation & Early Port Binding (Guarantees Render detects open port in <1s even if a route takes time to initialize)
@@ -465,7 +471,13 @@ app.get("/sitemap.xml", async (req, res) => {
       cachedNotes = (await getAllCachedNotes()) || [];
     } catch (_) {}
 
-    const visibleNotes = cachedNotes.filter((n) => n && n.id && n.isVisible !== false);
+    const visibleNotes = cachedNotes
+      .filter((n) => n && n.id && n.isVisible !== false)
+      .sort((a, b) => {
+        const ta = new Date(a.updatedAt || a.createdAt || 0).getTime() || 0;
+        const tb = new Date(b.updatedAt || b.createdAt || 0).getTime() || 0;
+        return tb - ta;
+      });
     const branches = Array.from(
       new Set(visibleNotes.map((n) => String(n.branch || "").trim().toUpperCase()).filter(Boolean))
     );
@@ -491,14 +503,17 @@ app.get("/sitemap.xml", async (req, res) => {
       );
     }
 
-    for (const n of visibleNotes.slice(0, 1000)) {
+    for (const n of visibleNotes.slice(0, 5000)) {
       const modDate = formatSitemapDate(n.updatedAt || n.createdAt);
+      const noteLoc = `${escapeXmlAndHtml(originUrl)}/note/${encodeURIComponent(n.id)}`;
+      const imgLoc = `${escapeXmlAndHtml(originUrl)}/api/notes/${encodeURIComponent(n.id)}/og-image.png`;
+      const imgTitle = escapeXmlAndHtml(`${n.title || "Study Notes"}${n.subject ? ` — ${n.subject}` : ""}`);
       urlEntries.push(
-        `  <url><loc>${escapeXmlAndHtml(originUrl)}/note/${encodeURIComponent(n.id)}</loc><lastmod>${escapeXmlAndHtml(modDate)}</lastmod><changefreq>weekly</changefreq><priority>0.75</priority></url>`
+        `  <url><loc>${noteLoc}</loc><lastmod>${escapeXmlAndHtml(modDate)}</lastmod><changefreq>weekly</changefreq><priority>0.80</priority><image:image><image:loc>${imgLoc}</image:loc><image:title>${imgTitle}</image:title></image:image></url>`
       );
     }
 
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlEntries.join("\n")}\n</urlset>`;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n${urlEntries.join("\n")}\n</urlset>`;
     res.setHeader("Content-Type", "application/xml; charset=utf-8");
     res.setHeader("Cache-Control", "public, max-age=1800, s-maxage=3600, stale-while-revalidate=86400");
     return res.status(200).send(xml);
@@ -551,6 +566,7 @@ app.get("*", async (req, res, next) => {
 
     let pageTitle = "Free Study Material — Academic Cloud & Notes Vault";
     let extraMetaHtml = "";
+    let crawlerBodyHtml = "";
 
     if (sharedNoteId) {
       const noteMeta = await getPublicNoteMeta(sharedNoteId);
@@ -559,45 +575,75 @@ app.get("*", async (req, res, next) => {
         ? `${escapeXmlAndHtml(noteMeta.title)} — ${escapeXmlAndHtml(noteMeta.subject)} | Free Study Material`
         : pageTitle;
       const canonicalUrl = `${originUrl}/note/${encodeURIComponent(sharedNoteId)}`;
-      const ldJson = noteMeta
-        ? `<script type="application/ld+json">${JSON.stringify({
-            "@context": "https://schema.org",
-            "@type": "LearningResource",
-            name: noteMeta.title,
-            educationalLevel: noteMeta.course || "University",
-            about: noteMeta.subject || noteMeta.branch || "Engineering",
-            inLanguage: "en",
-            isAccessibleForFree: true,
-            url: canonicalUrl,
-            provider: { "@type": "EducationalOrganization", name: "Free Study Material", url: originUrl },
-          }).replace(/</g, "\\u003c")}</script>`
-        : "";
+      const ldJson = buildNoteStructuredData(noteMeta, canonicalUrl, originUrl);
       extraMetaHtml = `<link rel="canonical" href="${escapeXmlAndHtml(canonicalUrl)}" />${ogTags}${ldJson}`;
+      crawlerBodyHtml = buildNoteCrawlerBodyHtml(noteMeta, originUrl);
     } else if (branchSlug) {
       const cleanBranch = escapeXmlAndHtml(branchSlug.toUpperCase());
       pageTitle = `${cleanBranch} Study Notes & PYQs — Free Study Material`;
       const desc = `Download & read free ${cleanBranch} engineering study notes, handwritten lectures, and previous year question papers on Free Study Material.`;
       const canonicalUrl = `${originUrl}/branch/${encodeURIComponent(branchSlug.toUpperCase())}`;
+
+      let branchNotes = [];
+      try {
+        const { getAllCachedNotes } = require("./services/tursoNotesCacheService");
+        const all = (await getAllCachedNotes()) || [];
+        branchNotes = all
+          .filter((n) => n && n.id && n.isVisible !== false && String(n.branch || "").toUpperCase().includes(branchSlug.toUpperCase()))
+          .slice(0, 25);
+      } catch (_) {}
+
+      const itemListJson = `<script type="application/ld+json">${JSON.stringify({
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        name: `${branchSlug.toUpperCase()} Study Notes & PYQs`,
+        description: desc,
+        url: canonicalUrl,
+        mainEntity: {
+          "@type": "ItemList",
+          numberOfItems: branchNotes.length,
+          itemListElement: branchNotes.map((bn, idx) => ({
+            "@type": "ListItem",
+            position: idx + 1,
+            name: bn.title || "Study Material",
+            url: `${originUrl}/note/${encodeURIComponent(bn.id)}`,
+          })),
+        },
+      }).replace(/</g, "\\u003c")}</script>`;
+
       extraMetaHtml =
         `<link rel="canonical" href="${escapeXmlAndHtml(canonicalUrl)}" />` +
         `<meta name="description" content="${escapeXmlAndHtml(desc)}" />` +
         `<meta property="og:title" content="${pageTitle}" />` +
         `<meta property="og:description" content="${escapeXmlAndHtml(desc)}" />` +
-        `<meta property="og:url" content="${escapeXmlAndHtml(canonicalUrl)}" />`;
+        `<meta property="og:url" content="${escapeXmlAndHtml(canonicalUrl)}" />` +
+        itemListJson;
+
+      crawlerBodyHtml = `<main id="fsm-seo-ssr" style="max-width:780px;margin:32px auto;padding:20px;font-family:system-ui,sans-serif"><h1>${pageTitle}</h1><p>${escapeXmlAndHtml(desc)}</p>${
+        branchNotes.length > 0
+          ? `<ul>${branchNotes.map((bn) => `<li><a href="${escapeXmlAndHtml(originUrl)}/note/${encodeURIComponent(bn.id)}">${escapeXmlAndHtml(bn.title || "Study Notes")} (${escapeXmlAndHtml(bn.subject || cleanBranch)})</a></li>`).join("")}</ul>`
+          : ""
+      }</main>`;
     }
 
     const cachedTemplate = getCachedHtmlTemplate(indexPath);
     if (cachedTemplate) {
       let html = cachedTemplate;
-      html = html.replace(/<link\s+rel="canonical"[^>]*>/i, "");
+      html = html.replace(/<link\s+rel="canonical"[^>]*>/gi, "");
+      html = html.replace(/<meta\s+name="(?:description|robots)"[^>]*>/gi, "");
+      html = html.replace(/<meta\s+property="og:[^"]+"[^>]*>/gi, "");
+      html = html.replace(/<meta\s+name="twitter:[^"]+"[^>]*>/gi, "");
       html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${pageTitle}</title>${extraMetaHtml}`);
+      if (crawlerBodyHtml) {
+        html = html.replace(/<div\s+id="root">\s*<\/div>/i, `<div id="root">${crawlerBodyHtml}</div>`);
+      }
       res.setHeader("Content-Type", "text/html; charset=utf-8");
       res.setHeader("Cache-Control", "public, max-age=120, s-maxage=600, stale-while-revalidate=3600");
       return res.status(200).send(html);
     }
 
     // Minimal crawler-friendly fallback if dist isn't built yet
-    return res.status(200).send(`<!doctype html><html><head><meta charset="utf-8"><title>${pageTitle}</title>${extraMetaHtml}</head><body><h1>${pageTitle}</h1></body></html>`);
+    return res.status(200).send(`<!doctype html><html><head><meta charset="utf-8"><title>${pageTitle}</title>${extraMetaHtml}</head><body>${crawlerBodyHtml || `<h1>${pageTitle}</h1>`}</body></html>`);
   } catch (_) {
     return next();
   }

@@ -48,6 +48,14 @@ function sanitizePublicNoteMeta(noteData, id) {
   const sizeLabel = rawSize > 0
     ? (rawSize >= 1024 * 1024 ? `${(rawSize / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(rawSize / 1024))} KB`)
     : "";
+  const toIso = (val) => {
+    if (!val) return "";
+    if (typeof val === "object" && typeof val.toDate === "function") {
+      try { return val.toDate().toISOString(); } catch (_) { return ""; }
+    }
+    const d = typeof val === "number" ? new Date(val > 1e12 ? val : val * 1000) : new Date(val);
+    return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+  };
 
   return {
     id: String(id || noteData.id || ""),
@@ -60,7 +68,13 @@ function sanitizePublicNoteMeta(noteData, id) {
     category: String(noteData.category || "Notes").trim(),
     unit: String(noteData.unit || "").trim(),
     college: String(noteData.college || "").trim(),
-    downloads: Number(noteData.downloads || 0),
+    description: String(noteData.description || "").trim().slice(0, 320),
+    uploaderName: String(noteData.uploaderName || noteData.authorName || "").trim().slice(0, 80),
+    tags: Array.isArray(noteData.tags) ? noteData.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 10) : [],
+    downloads: Number(noteData.downloadsCount || noteData.downloads || 0),
+    views: Number(noteData.viewsCount || noteData.views || 0),
+    createdAt: toIso(noteData.createdAt),
+    updatedAt: toIso(noteData.updatedAt || noteData.createdAt),
     sizeLabel,
   };
 }
@@ -197,28 +211,38 @@ async function renderNoteOgPngBuffer(noteMeta) {
   return pngBuffer;
 }
 
+function buildNoteSeoDescription(noteMeta) {
+  if (!noteMeta) {
+    return "Browse student-shared study notes, previous question papers, and course resources.";
+  }
+  if (noteMeta.description) {
+    return `${noteMeta.description} (${[noteMeta.course, noteMeta.branch, noteMeta.subject, noteMeta.sizeLabel].filter(Boolean).join(" • ")})`.slice(0, 300);
+  }
+  const parts = [
+    noteMeta.course,
+    noteMeta.branch,
+    noteMeta.subject,
+    noteMeta.semester || noteMeta.year,
+    noteMeta.college,
+    noteMeta.sizeLabel,
+  ].filter(Boolean);
+  return `${parts.join(" • ")} | Verified study notes, PYQs & flashcards — read online or download free on Free Study Material.`;
+}
+
 function buildOgMetaTagsHtml(noteMeta, pageUrl, originUrl) {
   const title = noteMeta
     ? `${noteMeta.title} — ${noteMeta.subject} (${noteMeta.course})`
     : "Free Study Material — Academic Cloud & Notes Vault";
 
-  const parts = [];
-  if (noteMeta?.course) parts.push(noteMeta.course);
-  if (noteMeta?.branch) parts.push(noteMeta.branch);
-  if (noteMeta?.semester || noteMeta?.year) parts.push(noteMeta.semester || noteMeta.year);
-  if (noteMeta?.college) parts.push(noteMeta.college);
-  if (noteMeta?.sizeLabel) parts.push(noteMeta.sizeLabel);
-
-  const description = noteMeta
-    ? `${parts.join(" • ")} | Verified study notes, PYQs & flashcards — read online or download free on Free Study Material.`
-    : "Browse student-shared study notes, previous question papers, and course resources.";
-
+  const description = buildNoteSeoDescription(noteMeta);
   const cleanOrigin = String(originUrl || "").replace(/\/+$/, "");
   const ogImage = noteMeta?.id
     ? `${cleanOrigin}/api/notes/${encodeURIComponent(noteMeta.id)}/og-image.png`
-    : `${cleanOrigin}/favicon.ico`;
+    : `${cleanOrigin}/icon-512.png`;
 
   return `
+    <meta name="description" content="${escapeXmlAndHtml(description)}" />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta property="og:type" content="article" />
     <meta property="og:site_name" content="Free Study Material Vault" />
     <meta property="og:title" content="${escapeXmlAndHtml(title)}" />
@@ -227,6 +251,9 @@ function buildOgMetaTagsHtml(noteMeta, pageUrl, originUrl) {
     <meta property="og:image" content="${escapeXmlAndHtml(ogImage)}" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
+    ${noteMeta?.createdAt ? `<meta property="article:published_time" content="${escapeXmlAndHtml(noteMeta.createdAt)}" />` : ""}
+    ${noteMeta?.updatedAt ? `<meta property="article:modified_time" content="${escapeXmlAndHtml(noteMeta.updatedAt)}" />` : ""}
+    ${noteMeta?.subject ? `<meta property="article:section" content="${escapeXmlAndHtml(noteMeta.subject)}" />` : ""}
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="${escapeXmlAndHtml(title)}" />
     <meta name="twitter:description" content="${escapeXmlAndHtml(description)}" />
@@ -234,9 +261,115 @@ function buildOgMetaTagsHtml(noteMeta, pageUrl, originUrl) {
   `;
 }
 
+function buildNoteStructuredData(noteMeta, canonicalUrl, originUrl) {
+  if (!noteMeta) return "";
+  const cleanOrigin = String(originUrl || "").replace(/\/+$/, "");
+  const ogImage = `${cleanOrigin}/api/notes/${encodeURIComponent(noteMeta.id)}/og-image.png`;
+  const keywords = [
+    noteMeta.subject,
+    noteMeta.course,
+    noteMeta.branch,
+    noteMeta.category,
+    noteMeta.semester || noteMeta.year,
+    ...(Array.isArray(noteMeta.tags) ? noteMeta.tags : []),
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+  const learningResource = {
+    "@type": ["LearningResource", "DigitalDocument"],
+    "@id": `${canonicalUrl}#resource`,
+    name: noteMeta.title,
+    headline: noteMeta.title,
+    description: buildNoteSeoDescription(noteMeta),
+    url: canonicalUrl,
+    image: ogImage,
+    thumbnailUrl: ogImage,
+    encodingFormat: "application/pdf",
+    learningResourceType: noteMeta.category || "Lecture Notes",
+    educationalLevel: [noteMeta.course, noteMeta.semester || noteMeta.year].filter(Boolean).join(" - ") || "University",
+    about: {
+      "@type": "Thing",
+      name: noteMeta.subject || noteMeta.branch || "Engineering & University Study",
+    },
+    keywords: keywords || "study notes, pdf, pyq",
+    inLanguage: "en",
+    isAccessibleForFree: true,
+    ...(noteMeta.createdAt ? { datePublished: noteMeta.createdAt } : {}),
+    ...(noteMeta.updatedAt ? { dateModified: noteMeta.updatedAt } : {}),
+    ...(noteMeta.uploaderName ? { author: { "@type": "Person", name: noteMeta.uploaderName } } : {}),
+    provider: {
+      "@type": "EducationalOrganization",
+      name: "Free Study Material",
+      url: cleanOrigin,
+    },
+    interactionStatistic: [
+      {
+        "@type": "InteractionCounter",
+        interactionType: { "@type": "DownloadAction" },
+        userInteractionCount: Number(noteMeta.downloads || 0),
+      },
+      {
+        "@type": "InteractionCounter",
+        interactionType: { "@type": "ViewAction" },
+        userInteractionCount: Number(noteMeta.views || 0),
+      },
+    ],
+  };
+
+  const breadcrumbItems = [
+    { "@type": "ListItem", position: 1, name: "Home", item: `${cleanOrigin}/` },
+    { "@type": "ListItem", position: 2, name: "Notes Vault", item: `${cleanOrigin}/notes` },
+  ];
+  if (noteMeta.branch && noteMeta.branch !== "All Branches") {
+    breadcrumbItems.push({
+      "@type": "ListItem",
+      position: 3,
+      name: noteMeta.branch,
+      item: `${cleanOrigin}/branch/${encodeURIComponent(noteMeta.branch)}`,
+    });
+    breadcrumbItems.push({ "@type": "ListItem", position: 4, name: noteMeta.title, item: canonicalUrl });
+  } else {
+    breadcrumbItems.push({ "@type": "ListItem", position: 3, name: noteMeta.title, item: canonicalUrl });
+  }
+
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      learningResource,
+      { "@type": "BreadcrumbList", itemListElement: breadcrumbItems },
+    ],
+  };
+
+  return `<script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
+}
+
+function buildNoteCrawlerBodyHtml(noteMeta, originUrl) {
+  if (!noteMeta) return "";
+  const cleanOrigin = String(originUrl || "").replace(/\/+$/, "");
+  const canonicalUrl = `${cleanOrigin}/note/${encodeURIComponent(noteMeta.id)}`;
+  const branchHref = noteMeta.branch && noteMeta.branch !== "All Branches"
+    ? `${cleanOrigin}/branch/${encodeURIComponent(noteMeta.branch)}`
+    : `${cleanOrigin}/notes`;
+  const desc = buildNoteSeoDescription(noteMeta);
+
+  return `
+    <main id="fsm-seo-ssr" style="max-width:780px;margin:32px auto;padding:20px;font-family:system-ui,-apple-system,sans-serif;color:#0f172a">
+      <nav aria-label="Breadcrumb"><a href="${escapeXmlAndHtml(cleanOrigin)}/">Home</a> &rsaquo; <a href="${escapeXmlAndHtml(cleanOrigin)}/notes">Notes Vault</a> &rsaquo; <a href="${escapeXmlAndHtml(branchHref)}">${escapeXmlAndHtml(noteMeta.branch || "All Branches")}</a></nav>
+      <h1>${escapeXmlAndHtml(noteMeta.title)}</h1>
+      <p><strong>Subject:</strong> ${escapeXmlAndHtml(noteMeta.subject)} | <strong>Course:</strong> ${escapeXmlAndHtml(noteMeta.course)} | <strong>Branch:</strong> ${escapeXmlAndHtml(noteMeta.branch)}${noteMeta.semester || noteMeta.year ? ` | <strong>Term:</strong> ${escapeXmlAndHtml(noteMeta.semester || noteMeta.year)}` : ""}${noteMeta.sizeLabel ? ` | <strong>PDF Size:</strong> ${escapeXmlAndHtml(noteMeta.sizeLabel)}` : ""}</p>
+      ${noteMeta.college ? `<p><strong>College / University:</strong> ${escapeXmlAndHtml(noteMeta.college)}</p>` : ""}
+      <p>${escapeXmlAndHtml(desc)}</p>
+      <p><a href="${escapeXmlAndHtml(canonicalUrl)}">Open &amp; Read Free PDF Study Notes</a></p>
+    </main>`;
+}
+
 module.exports = {
   escapeXmlAndHtml,
   getPublicNoteMeta,
   renderNoteOgPngBuffer,
+  buildNoteSeoDescription,
   buildOgMetaTagsHtml,
+  buildNoteStructuredData,
+  buildNoteCrawlerBodyHtml,
 };
