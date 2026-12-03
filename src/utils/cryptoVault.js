@@ -33,30 +33,43 @@ function normalizeMongoVaultSeed(uri) {
 }
 
 // Master Encryption Key derived from CRYPTO_MASTER_KEY, JWT_SECRET, or ADMIN_PASSWORD (Deterministic across server restarts)
+const CONFIGURED_CRYPTO_MASTER_KEY = stripWrappingQuotes(process.env.CRYPTO_MASTER_KEY);
+const CONFIGURED_JWT_SECRET = stripWrappingQuotes(process.env.JWT_SECRET);
+const CONFIGURED_ADMIN_PASSWORD = stripWrappingQuotes(process.env.ADMIN_PASSWORD);
+
+const MASTER_KEY_SOURCE = CONFIGURED_CRYPTO_MASTER_KEY
+  ? "CRYPTO_MASTER_KEY"
+  : CONFIGURED_JWT_SECRET
+    ? "JWT_SECRET"
+    : CONFIGURED_ADMIN_PASSWORD
+      ? "ADMIN_PASSWORD"
+      : "DEFAULT_FALLBACK";
+
 const RAW_KEY =
-  stripWrappingQuotes(process.env.CRYPTO_MASTER_KEY) ||
-  stripWrappingQuotes(process.env.JWT_SECRET) ||
-  stripWrappingQuotes(process.env.ADMIN_PASSWORD) ||
+  CONFIGURED_CRYPTO_MASTER_KEY ||
+  CONFIGURED_JWT_SECRET ||
+  CONFIGURED_ADMIN_PASSWORD ||
   "fsm_enterprise_vault_aes_gcm_master_2026";
 const MASTER_KEY_BUFFER = crypto.createHash("sha256").update(RAW_KEY).digest();
+const MASTER_KEY_FINGERPRINT = crypto.createHash("sha256").update(MASTER_KEY_BUFFER).digest("hex").slice(0, 12);
 const HMAC_KEY_BUFFER = crypto.createHash("sha256").update("hmac_salt_" + RAW_KEY).digest();
+
+const LEGACY_KEYS_LIST = String(process.env.CRYPTO_LEGACY_KEYS || process.env.LEGACY_JWT_SECRETS || "")
+  .split(/[\n,]/)
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 // Fallback candidate keys for zero-downtime decryption across multi-node Render clusters or key rotation
 const FALLBACK_KEY_BUFFERS = (() => {
-  const legacyList = String(process.env.CRYPTO_LEGACY_KEYS || process.env.LEGACY_JWT_SECRETS || "")
-    .split(/[\n,]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
   const rawCandidates = [
     process.env.CRYPTO_MASTER_KEY,
-    stripWrappingQuotes(process.env.CRYPTO_MASTER_KEY),
+    CONFIGURED_CRYPTO_MASTER_KEY,
     process.env.JWT_SECRET,
-    stripWrappingQuotes(process.env.JWT_SECRET),
+    CONFIGURED_JWT_SECRET,
     process.env.ADMIN_PASSWORD,
-    stripWrappingQuotes(process.env.ADMIN_PASSWORD),
-    ...legacyList,
-    ...legacyList.map(stripWrappingQuotes),
+    CONFIGURED_ADMIN_PASSWORD,
+    ...LEGACY_KEYS_LIST,
+    ...LEGACY_KEYS_LIST.map(stripWrappingQuotes),
     normalizeMongoVaultSeed(process.env.MONGODB_URI || process.env.MONGO_URI),
     "fsm_enterprise_vault_aes_gcm_master_2026",
   ].filter(Boolean);
@@ -254,13 +267,142 @@ function decryptUserObject(user) {
   return clone;
 }
 
+function decryptWithSingleKey(cipherText, keyBuf) {
+  if (!cipherText || typeof cipherText !== "string" || !cipherText.startsWith(PREFIX)) return null;
+  try {
+    const raw = cipherText.slice(PREFIX.length);
+    const [ivHex, authTagHex, encryptedHex] = raw.split(":");
+    if (!ivHex || !authTagHex || !encryptedHex) return null;
+    const decipher = crypto.createDecipheriv(ALGO, keyBuf, Buffer.from(ivHex, "hex"));
+    decipher.setAuthTag(Buffer.from(authTagHex, "hex"));
+    let decrypted = decipher.update(encryptedHex, "hex", "utf8");
+    decrypted += decipher.final("utf8");
+    return decrypted;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Decrypts a ciphertext while reporting whether it was already cleanly encrypted with the active primary key,
+ * required a legacy/fallback key, was plaintext, or failed all keys.
+ */
+function decryptWithKeyInfo(cipherText) {
+  if (!cipherText || typeof cipherText !== "string") {
+    return { plaintext: cipherText || "", decrypted: false, usedPrimaryKey: false, wasPlaintext: false, layers: 0 };
+  }
+  if (!cipherText.startsWith(PREFIX)) {
+    return { plaintext: cipherText, decrypted: true, usedPrimaryKey: false, wasPlaintext: true, layers: 0 };
+  }
+
+  // Fast path: check single-layer decryption with active primary MASTER_KEY_BUFFER
+  const primaryOut = decryptWithSingleKey(cipherText, MASTER_KEY_BUFFER);
+  if (primaryOut !== null && !primaryOut.startsWith(PREFIX)) {
+    return { plaintext: primaryOut, decrypted: true, usedPrimaryKey: true, wasPlaintext: false, layers: 1 };
+  }
+
+  let current = cipherText;
+  let layers = 0;
+  for (let depth = 0; depth < 3; depth++) {
+    if (typeof current !== "string" || !current.startsWith(PREFIX)) break;
+    const next = decryptOnce(current);
+    if (next === current) break;
+    current = next;
+    layers += 1;
+  }
+  const ok = typeof current === "string" && !current.startsWith(PREFIX);
+  return {
+    plaintext: current,
+    decrypted: ok,
+    usedPrimaryKey: false,
+    wasPlaintext: false,
+    layers,
+  };
+}
+
+/**
+ * Inspects a raw user document to determine if its mobile field should be silently standardized
+ * onto the active primary encryption key (zero data loss: never flags undecryptable records!).
+ */
+function needsMobileReencryption(userObj) {
+  if (!userObj || typeof userObj !== "object") {
+    return { needsMigration: false, reason: "no_user", readableMobile: "" };
+  }
+  const readableMobile = resolveReadableMobile(userObj, "");
+  if (!readableMobile) {
+    const rawEncLocked = typeof userObj.mobile === "string" && userObj.mobile.startsWith(PREFIX);
+    return {
+      needsMigration: false,
+      reason: rawEncLocked ? "locked_unknown_key" : "no_mobile",
+      readableMobile: "",
+    };
+  }
+
+  const rawMobile = typeof userObj.mobile === "string" ? userObj.mobile.trim() : "";
+  const hasLeftoverPlainMobile = Boolean(userObj.plainMobile && String(userObj.plainMobile).trim());
+  const expectedHash = blindIndex(readableMobile);
+  const hashMismatch = userObj.mobileHash !== expectedHash;
+
+  if (!rawMobile || !rawMobile.startsWith(PREFIX)) {
+    return { needsMigration: true, reason: "plaintext_mobile", readableMobile };
+  }
+
+  const info = decryptWithKeyInfo(rawMobile);
+  if (!info.decrypted) {
+    // Recovered via plainMobile / phone fallback while `mobile` held a broken legacy ciphertext
+    return { needsMigration: true, reason: "recovered_from_plainMobile", readableMobile };
+  }
+  if (info.layers > 1) {
+    return { needsMigration: true, reason: "double_encrypted", readableMobile };
+  }
+  if (!info.usedPrimaryKey) {
+    return { needsMigration: true, reason: "legacy_key", readableMobile };
+  }
+  if (hasLeftoverPlainMobile || hashMismatch) {
+    return { needsMigration: true, reason: hasLeftoverPlainMobile ? "cleanup_plainMobile" : "sync_mobileHash", readableMobile };
+  }
+
+  return { needsMigration: false, reason: "already_unified", readableMobile };
+}
+
+/**
+ * Builds the canonical DB update payload to standardize a verified readable mobile onto MASTER_KEY_BUFFER.
+ */
+function buildStandardizedMobileUpdate(readableMobile) {
+  const clean = String(readableMobile || "").trim();
+  return {
+    mobile: clean ? encrypt(clean) : "",
+    mobileHash: clean ? blindIndex(clean) : "",
+    plainMobile: "",
+    mobileVaultKeyFp: MASTER_KEY_FINGERPRINT,
+    mobileMigratedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Safe, non-secret diagnostic snapshot of the active encryption vault key on this node.
+ */
+function getVaultKeyStatus() {
+  return {
+    keySource: MASTER_KEY_SOURCE,
+    keyFingerprint: MASTER_KEY_FINGERPRINT,
+    hasDedicatedMasterKey: Boolean(CONFIGURED_CRYPTO_MASTER_KEY),
+    legacyKeysCount: LEGACY_KEYS_LIST.length,
+    totalDecryptCandidates: FALLBACK_KEY_BUFFERS.length,
+  };
+}
+
 module.exports = {
   encrypt,
   decrypt,
+  decryptWithKeyInfo,
   blindIndex,
   encryptUserObject,
   decryptUserObject,
   resolveReadableMobile,
   isPlaceholderMobile,
+  needsMobileReencryption,
+  buildStandardizedMobileUpdate,
+  getVaultKeyStatus,
 };
 

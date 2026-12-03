@@ -1901,6 +1901,11 @@ export const api = {
     const queryString = query.toString() ? `?${query.toString()}` : "";
     return request(`/admin/users${queryString}`);
   },
+  getMobileVaultStatus: () => request("/admin/users/mobile-vault-status"),
+  reencryptAllStudentMobiles: () =>
+    request("/admin/users/reencrypt-mobiles", {
+      method: "POST",
+    }),
 
   getUserActivities: (userId) => request(`/admin/users/${userId}/activities`),
 

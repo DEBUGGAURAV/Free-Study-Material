@@ -1310,7 +1310,12 @@ router.post("/google", authLimiter, async (req, res) => {
         const snap = await db.collection("users").where("email", "==", verifiedEmail).limit(1).get();
         if (!snap.empty) {
           docId = snap.docs[0].id;
-          userData = decryptUserObject(snap.docs[0].data());
+          const rawDocData = snap.docs[0].data();
+          userData = decryptUserObject(rawDocData);
+          try {
+            const { autoHealUserMobileIfNeeded } = require("../services/mobileVaultMigrationService");
+            autoHealUserMobileIfNeeded(docId, rawDocData);
+          } catch (_) {}
           if (ramCache) ramCache.set(`auth_user_${verifiedEmail}`, { userRecord: userData, docId }, 3600);
           try {
             const { cacheUserInTurso } = require("../services/tursoUserCacheService");
@@ -1963,8 +1968,13 @@ router.post("/login", authLimiter, async (req, res) => {
             }
           }
           if (!snap.empty) {
-            userRecord = decryptUserObject(snap.docs[0].data());
+            const rawLoginDoc = snap.docs[0].data();
+            userRecord = decryptUserObject(rawLoginDoc);
             docId = snap.docs[0].id;
+            try {
+              const { autoHealUserMobileIfNeeded } = require("../services/mobileVaultMigrationService");
+              autoHealUserMobileIfNeeded(docId, rawLoginDoc);
+            } catch (_) {}
             ramCache.set(`auth_user_${inputIdentity}`, { userRecord, docId }, 86400);
             if (userRecord.email) ramCache.set(`auth_user_${userRecord.email.toLowerCase().trim()}`, { userRecord, docId }, 86400);
             if (userRecord.mobile) ramCache.set(`auth_user_${userRecord.mobile}`, { userRecord, docId }, 86400);

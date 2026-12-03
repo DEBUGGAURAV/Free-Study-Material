@@ -29,6 +29,7 @@ const { getCacheWarmerStatus } = safeRequire("../utils/cacheWarmer");
 const { telegramCircuitBreaker } = safeRequire("../utils/circuitBreaker");
 const { getWatchdogStats, getMemoryGuardStats } = safeRequire("../utils/selfHealingWatchdog");
 const { getThreatIntelligence, unjailIp, unjailDevice, unjailByIncident, clearAllJails, recordThreatIncident, jailSpecificIp, jailSpecificDevice, addPardonedIncident, syncActiveJailsFromTurso } = safeRequire("../middleware/ipJail");
+const { autoHealUserMobileIfNeeded, migrateAllUserMobiles } = safeRequire("../services/mobileVaultMigrationService");
 
 
 
@@ -413,6 +414,9 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
       const resolvedMobile = resolveReadableMobile(d, "");
       const hasUndecryptableEnc = typeof d.mobile === "string" && d.mobile.startsWith("enc_gcm:") && !resolvedMobile;
       const userMobile = resolvedMobile || (hasUndecryptableEnc ? "Not Set" : "N/A");
+      if (resolvedMobile && typeof autoHealUserMobileIfNeeded === "function") {
+        autoHealUserMobileIfNeeded(doc.id, d);
+      }
 
       // 🟢 Live online presence & last active calculation
       let isOnline = false;
@@ -602,6 +606,55 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
     });
   } catch (err) {
     console.error("[ADMIN] Users fetch error:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * GET /api/admin/users/mobile-vault-status
+ * Safe dry-run audit of mobile encryption health across all user records (zero DB writes).
+ */
+router.get("/users/mobile-vault-status", authenticateToken, checkAdminOrPermission("manage_users"), async (req, res) => {
+  try {
+    if (!checkDb(res, "DB unavailable")) return;
+    if (typeof migrateAllUserMobiles !== "function") {
+      return res.status(503).json({ success: false, message: "Mobile vault migration service unavailable." });
+    }
+    const report = await migrateAllUserMobiles({
+      dryRun: true,
+      executedBy: req.user?.email || "Admin",
+    });
+    return res.json({ success: true, report });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * POST /api/admin/users/reencrypt-mobiles
+ * 1-Click Unified Mobile Re-Encryption & Standardization onto active primary CRYPTO_MASTER_KEY/JWT_SECRET.
+ * Zero-loss: recovers from CRYPTO_LEGACY_KEYS / plainMobile / plaintext, cleans exposed plainMobile,
+ * syncs blind-index mobileHash & Turso cache, and leaves undecryptable locked records untouched.
+ */
+router.post("/users/reencrypt-mobiles", authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    if (!checkDb(res, "DB unavailable")) return;
+    if (typeof migrateAllUserMobiles !== "function") {
+      return res.status(503).json({ success: false, message: "Mobile vault migration service unavailable." });
+    }
+    const report = await migrateAllUserMobiles({
+      dryRun: false,
+      executedBy: req.user?.email || req.user?.name || "Administrator",
+    });
+    return res.json({
+      success: true,
+      message:
+        report.migratedTotal > 0
+          ? `Successfully unified ${report.migratedTotal} student mobile records onto active ${report.vaultKeyStatus.keySource} (#${report.vaultKeyStatus.keyFingerprint}).`
+          : `All ${report.alreadyUnified} decryptable student mobile records are already unified on ${report.vaultKeyStatus.keySource} (#${report.vaultKeyStatus.keyFingerprint}).`,
+      report,
+    });
+  } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
 });

@@ -93,6 +93,41 @@ export default function TabStudents(props) {
   // Filters state
   const [roleFilter, setRoleFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [migratingMobiles, setMigratingMobiles] = useState(false);
+  const [mobileVaultReport, setMobileVaultReport] = useState(null);
+
+  const handleSyncAndEncryptMobiles = async () => {
+    if (migratingMobiles) return;
+    if (
+      !window.confirm(
+        "🔐 Unify & Re-Encrypt All Student Mobiles?\n\n" +
+          "This safely migrates all legacy-key, plainMobile, and plaintext numbers onto the active primary encryption key (CRYPTO_MASTER_KEY / JWT_SECRET), cleans exposed plainMobile fields, and refreshes Turso + RAM caches.\n\n" +
+          "Zero Data Loss: Undecryptable locked records are never modified."
+      )
+    ) {
+      return;
+    }
+    try {
+      setMigratingMobiles(true);
+      const res = await api.reencryptAllStudentMobiles();
+      setMobileVaultReport({
+        type: "success",
+        message: res?.message || "Mobile encryption standardization completed.",
+        report: res?.report || null,
+      });
+      if (typeof loadStudents === "function") {
+        loadStudents(studentPage, studentSearch);
+      }
+    } catch (err) {
+      setMobileVaultReport({
+        type: "error",
+        message: err?.message || "Mobile vault standardization failed.",
+        report: null,
+      });
+    } finally {
+      setMigratingMobiles(false);
+    }
+  };
 
   // Helper to format last seen or active time with precise hour & minute (hh:mm a)
   const formatLastSeen = (dateStr) => {
@@ -424,6 +459,31 @@ export default function TabStudents(props) {
 
           {!isHalfAdmin && (
             <button
+              type="button"
+              onClick={handleSyncAndEncryptMobiles}
+              disabled={migratingMobiles}
+              className="btn-secondary"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "0.8rem",
+                padding: "7px 12px",
+                border: "1px solid rgba(16, 185, 129, 0.45)",
+                color: "#34d399",
+                background: "rgba(16, 185, 129, 0.12)",
+                cursor: migratingMobiles ? "wait" : "pointer",
+                fontWeight: 700,
+              }}
+              title="Re-encrypt & standardize all student mobile numbers onto one unified encryption key and refresh caches"
+            >
+              <Shield size={13} />
+              <span>{migratingMobiles ? "Syncing Mobiles..." : "🔐 Sync & Encrypt Mobiles"}</span>
+            </button>
+          )}
+
+          {!isHalfAdmin && (
+            <button
               onClick={handleDeleteAllStudents}
               className="btn-danger"
               style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.8rem", padding: "7px 12px" }}
@@ -434,6 +494,67 @@ export default function TabStudents(props) {
           )}
         </div>
       </div>
+
+      {mobileVaultReport && (
+        <div
+          style={{
+            marginBottom: "12px",
+            padding: "11px 14px",
+            borderRadius: "10px",
+            background:
+              mobileVaultReport.type === "error"
+                ? "rgba(239, 68, 68, 0.14)"
+                : "rgba(16, 185, 129, 0.12)",
+            border:
+              mobileVaultReport.type === "error"
+                ? "1px solid rgba(239, 68, 68, 0.4)"
+                : "1px solid rgba(16, 185, 129, 0.35)",
+            color: mobileVaultReport.type === "error" ? "#fca5a5" : "#a7f3d0",
+            fontSize: "0.8rem",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "flex-start",
+            gap: "12px",
+          }}
+        >
+          <div style={{ lineHeight: 1.5 }}>
+            <div style={{ fontWeight: 800 }}>
+              {mobileVaultReport.type === "error" ? "❌" : "🔐"} {mobileVaultReport.message}
+            </div>
+            {mobileVaultReport.report && (
+              <div style={{ fontSize: "0.74rem", opacity: 0.92, marginTop: "4px" }}>
+                Scanned: <strong>{mobileVaultReport.report.totalScanned}</strong> • Migrated:{" "}
+                <strong>{mobileVaultReport.report.migratedTotal}</strong> (Legacy Key:{" "}
+                {mobileVaultReport.report.migratedFromLegacyKey}, PlainMobile:{" "}
+                {mobileVaultReport.report.migratedFromPlainMobile}, Plaintext:{" "}
+                {mobileVaultReport.report.migratedFromPlaintext}) • Already Unified:{" "}
+                <strong>{mobileVaultReport.report.alreadyUnified}</strong> • Locked (Needs Legacy Key):{" "}
+                <strong>{mobileVaultReport.report.unrecoverableLocked}</strong> • Key:{" "}
+                <code>
+                  {mobileVaultReport.report.vaultKeyStatus?.keySource}#
+                  {mobileVaultReport.report.vaultKeyStatus?.keyFingerprint}
+                </code>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setMobileVaultReport(null)}
+            style={{
+              background: "transparent",
+              border: "none",
+              color: "inherit",
+              cursor: "pointer",
+              fontWeight: 800,
+              fontSize: "0.9rem",
+              padding: "0 4px",
+            }}
+            title="Dismiss notice"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {studentsError && (
         <div
