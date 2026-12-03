@@ -13,30 +13,61 @@
 require("dotenv").config();
 const crypto = require("crypto");
 
+function stripWrappingQuotes(val) {
+  let s = String(val || "").trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function normalizeMongoVaultSeed(uri) {
+  const raw = stripWrappingQuotes(uri);
+  if (!raw) return "";
+  try {
+    const u = new URL(raw);
+    return `fsm_cluster_vault_v2:${u.protocol}//${u.username}:${u.password}@${u.host}${u.pathname}`;
+  } catch {
+    return `fsm_cluster_vault_v2:${raw.split("?")[0]}`;
+  }
+}
+
 // Master Encryption Key derived from CRYPTO_MASTER_KEY, JWT_SECRET, or ADMIN_PASSWORD (Deterministic across server restarts)
 const RAW_KEY =
-  process.env.CRYPTO_MASTER_KEY ||
-  process.env.JWT_SECRET ||
-  process.env.ADMIN_PASSWORD ||
+  stripWrappingQuotes(process.env.CRYPTO_MASTER_KEY) ||
+  stripWrappingQuotes(process.env.JWT_SECRET) ||
+  stripWrappingQuotes(process.env.ADMIN_PASSWORD) ||
   "fsm_enterprise_vault_aes_gcm_master_2026";
 const MASTER_KEY_BUFFER = crypto.createHash("sha256").update(RAW_KEY).digest();
 const HMAC_KEY_BUFFER = crypto.createHash("sha256").update("hmac_salt_" + RAW_KEY).digest();
 
 // Fallback candidate keys for zero-downtime decryption across multi-node Render clusters or key rotation
 const FALLBACK_KEY_BUFFERS = (() => {
-  const candidates = [
+  const legacyList = String(process.env.CRYPTO_LEGACY_KEYS || process.env.LEGACY_JWT_SECRETS || "")
+    .split(/[\n,]/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const rawCandidates = [
     process.env.CRYPTO_MASTER_KEY,
+    stripWrappingQuotes(process.env.CRYPTO_MASTER_KEY),
     process.env.JWT_SECRET,
+    stripWrappingQuotes(process.env.JWT_SECRET),
     process.env.ADMIN_PASSWORD,
+    stripWrappingQuotes(process.env.ADMIN_PASSWORD),
+    ...legacyList,
+    ...legacyList.map(stripWrappingQuotes),
+    normalizeMongoVaultSeed(process.env.MONGODB_URI || process.env.MONGO_URI),
     "fsm_enterprise_vault_aes_gcm_master_2026",
   ].filter(Boolean);
+
   const seen = new Set();
   const bufs = [];
-  for (const k of candidates) {
-    const trimmed = String(k).trim();
-    if (!trimmed || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    bufs.push(crypto.createHash("sha256").update(trimmed).digest());
+  for (const k of rawCandidates) {
+    const strKey = String(k);
+    if (!strKey || seen.has(strKey)) continue;
+    seen.add(strKey);
+    bufs.push(crypto.createHash("sha256").update(strKey).digest());
   }
   return bufs;
 })();
@@ -74,7 +105,7 @@ function encrypt(text) {
  * @param {string} cipherText - Formatted ciphertext string
  * @returns {string} - Original plaintext
  */
-function decrypt(cipherText) {
+function decryptOnce(cipherText) {
   if (!cipherText || typeof cipherText !== "string") return cipherText;
 
   // Backward compatibility: If not encrypted with our prefix, return as-is
@@ -109,6 +140,62 @@ function decrypt(cipherText) {
     // If decryption fails (e.g. wrong key or tampering), return original
     return cipherText;
   }
+}
+
+function decrypt(cipherText) {
+  if (!cipherText || typeof cipherText !== "string") return cipherText;
+  let current = cipherText;
+  // Unwrap up to 3 layers cleanly in case a legacy migration double-encrypted a field
+  for (let depth = 0; depth < 3; depth++) {
+    if (typeof current !== "string" || !current.startsWith(PREFIX)) break;
+    const next = decryptOnce(current);
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function isPlaceholderMobile(val) {
+  const s = String(val || "").trim();
+  if (!s) return true;
+  if (s.startsWith(PREFIX)) return true;
+  const lower = s.toLowerCase();
+  return (
+    lower === "n/a" ||
+    lower === "not set" ||
+    lower === "none" ||
+    lower === "null" ||
+    lower === "undefined" ||
+    lower.startsWith("encrypted")
+  );
+}
+
+/**
+ * Resolves a clean, human-readable mobile number from a user record.
+ * Always prioritizes decrypted `mobile` (so newly updated mobiles win over stale legacy `plainMobile`),
+ * and gracefully falls back to `plainMobile`, `phone`, `mobileNumber`, `contact`, or Telegram phone.
+ * NEVER leaks raw `enc_gcm:` ciphertext!
+ */
+function resolveReadableMobile(userObj, fallback = "") {
+  if (!userObj || typeof userObj !== "object") return fallback;
+  const candidates = [
+    userObj.mobile,
+    userObj.plainMobile,
+    userObj.phone,
+    userObj.mobileNumber,
+    userObj.contact,
+    userObj.telegramDetails?.phone_number,
+  ];
+  for (const raw of candidates) {
+    if (raw === null || raw === undefined || raw === "") continue;
+    const str = String(raw).trim();
+    if (!str) continue;
+    const dec = str.startsWith(PREFIX) ? decrypt(str) : str;
+    if (dec && !isPlaceholderMobile(dec)) {
+      return String(dec).trim();
+    }
+  }
+  return fallback;
 }
 
 /**
@@ -149,16 +236,19 @@ function decryptUserObject(user) {
   if (!user || typeof user !== "object") return user;
   const clone = { ...user };
 
-  if (clone.mobile) {
-    const dec = decrypt(clone.mobile);
-    clone.mobile = (dec && !dec.startsWith("enc_gcm:")) ? dec : (clone.plainMobile || clone.mobile);
-  }
-
   if (clone.telegramDetailsEnc) {
     try {
       const dec = decrypt(clone.telegramDetailsEnc);
       clone.telegramDetails = JSON.parse(dec);
     } catch (_) {}
+  }
+
+  const resolvedMobile = resolveReadableMobile(clone, "");
+  if (resolvedMobile) {
+    clone.mobile = resolvedMobile;
+  } else if (clone.mobile && typeof clone.mobile === "string" && clone.mobile.startsWith(PREFIX)) {
+    const dec = decrypt(clone.mobile);
+    clone.mobile = dec && !dec.startsWith(PREFIX) ? dec : (clone.plainMobile || clone.mobile);
   }
 
   return clone;
@@ -170,5 +260,7 @@ module.exports = {
   blindIndex,
   encryptUserObject,
   decryptUserObject,
+  resolveReadableMobile,
+  isPlaceholderMobile,
 };
 

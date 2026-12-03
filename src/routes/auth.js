@@ -27,6 +27,7 @@ const {
   blindIndex,
   encryptUserObject,
   decryptUserObject,
+  resolveReadableMobile,
 } = require("../utils/cryptoVault");
 const {
   cacheUserInTurso,
@@ -1852,6 +1853,7 @@ router.post("/login", authLimiter, async (req, res) => {
         const { normalizeDeviceSpecs, extractGeoFromRequest } = require("../services/studentSessionService");
         const masterGeo = extractGeoFromRequest(req);
         const masterSpecs = normalizeDeviceSpecs(req.body?.deviceSpecs, req);
+        let masterAdminMobile = "";
         try {
           if (db) {
             const adminHwUpdate = {
@@ -1861,10 +1863,17 @@ router.post("/login", authLimiter, async (req, res) => {
               deviceSpecs: masterSpecs,
             };
             await db.collection("users").doc("admin-root").set(adminHwUpdate, { merge: true }).catch(() => {});
+            const rootSnap = await db.collection("users").doc("admin-root").get().catch(() => null);
+            if (rootSnap && rootSnap.exists) {
+              masterAdminMobile = resolveReadableMobile(rootSnap.data(), "");
+            }
             if (MAIN_ADMIN_EMAIL) {
               const admSnap = await db.collection("users").where("email", "==", MAIN_ADMIN_EMAIL).limit(1).get();
               if (!admSnap.empty) {
                 await admSnap.docs[0].ref.set(adminHwUpdate, { merge: true }).catch(() => {});
+                if (!masterAdminMobile) {
+                  masterAdminMobile = resolveReadableMobile(admSnap.docs[0].data(), "");
+                }
               }
             }
           }
@@ -1877,7 +1886,7 @@ router.post("/login", authLimiter, async (req, res) => {
             role: "admin",
             name: "Master Administrator",
             email: MAIN_ADMIN_EMAIL || "admin",
-            mobile: "N/A",
+            mobile: masterAdminMobile || "N/A",
             college: "Central Administration",
             year: "Faculty",
             authProvider: "master_admin",
@@ -2911,6 +2920,7 @@ router.put("/profile", authenticateToken, async (req, res) => {
       username: cleanUsername || existingData.username || "",
       mobile: finalPlainMobile ? encrypt(finalPlainMobile) : "",
       mobileHash: finalPlainMobile ? blindIndex(finalPlainMobile) : "",
+      plainMobile: "",
       college: (college || "").trim(),
       year: (year || "Not Specified").trim(),
       updatedAt: new Date().toISOString(),
@@ -2936,6 +2946,15 @@ router.put("/profile", authenticateToken, async (req, res) => {
       ...updateData,
       mobile: finalPlainMobile,
     };
+
+    // Refresh RAM & Turso caches immediately so Admin Panel & Telegram never serve stale mobile numbers
+    try {
+      const emailKey = (req.user.email || existingData.email || "").toLowerCase().trim();
+      if (ramCache && emailKey) {
+        ramCache.set(`auth_user_${emailKey}`, { userRecord: { ...existingData, ...updateData, mobile: finalPlainMobile }, docId: req.user.id }, 86400);
+      }
+      cacheUserInTurso({ ...existingData, ...updateData, id: req.user.id, email: emailKey, mobile: updateData.mobile }).catch(() => {});
+    } catch (_) {}
 
     return res.json({
       success: true,
@@ -3093,7 +3112,7 @@ router.post("/logout", authenticateToken, async (req, res) => {
               fullUser.id = fullUser.id || uSnap.docs[0].id;
               fullUser.role = uData.role || fullUser.role || "student";
               fullUser.name = fullUser.name || uData.name;
-              fullUser.mobile = uData.mobile || fullUser.mobile;
+              fullUser.mobile = resolveReadableMobile(uData, "") || resolveReadableMobile(fullUser, "") || fullUser.mobile;
               fullUser.college = uData.college || fullUser.college;
               fullUser.course = uData.course || fullUser.course || "";
               fullUser.branch = uData.branch || uData.department || fullUser.branch || "";

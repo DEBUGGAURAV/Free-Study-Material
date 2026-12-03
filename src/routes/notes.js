@@ -2229,46 +2229,99 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
 
       if (shouldDispatchStreamNotice(userKey, note.id || id, actionType)) {
         const isStudent = requestingUser.id && requestingUser.id !== "admin-root";
-        const studentDisplayName = requestingUser.name || (isStudent ? "Student Scholar" : "Administrator");
         let geoInfo = { ip: clientIp, location: "", isp: "" };
         try {
           const { extractGeoFromRequest } = require("../services/studentSessionService");
           geoInfo = extractGeoFromRequest(req);
         } catch (_) {}
 
-        sendTelegramAuthNotice({
-          event: actionType,
-          user: {
-            id: requestingUser.id,
-            name: studentDisplayName,
-            email: requestingUser.email || "N/A",
-            role: requestingUser.role || (isStudent ? "student" : "admin"),
-            mobile: requestingUser.mobile || (isStudent ? "N/A" : "Admin Session"),
-            college: requestingUser.college || (isStudent ? "N/A" : "Central Administration"),
-            branch: requestingUser.branch || "",
-            year: requestingUser.year || (isStudent ? "N/A" : "Master Admin"),
-            ip: geoInfo.ip || clientIp,
-            location: geoInfo.location || "",
-            isp: geoInfo.isp || "",
+        setImmediate(async () => {
+          let resolvedName = requestingUser.name || (isStudent ? "Student Scholar" : "Administrator");
+          let resolvedEmail = requestingUser.email || "";
+          let resolvedMobile = "";
+          let resolvedCollege = requestingUser.college || "";
+          let resolvedBranch = requestingUser.branch || "";
+          let resolvedYear = requestingUser.year || "";
+
+          try {
+            const { resolveReadableMobile, decryptUserObject } = require("../utils/cryptoVault");
+            resolvedMobile = resolveReadableMobile(requestingUser, "");
+
+            // Enrich missing/encrypted mobile & profile fields from RAM -> Turso -> DB (e.g. 5-min download tokens or older JWTs)
+            if (!resolvedMobile || !resolvedEmail || resolvedName === "Student Scholar") {
+              let fullUser = null;
+              const emailKey = (resolvedEmail || "").toLowerCase().trim();
+              if (ramCache && emailKey) {
+                const c = ramCache.get(`auth_user_${emailKey}`);
+                if (c?.userRecord) fullUser = decryptUserObject(c.userRecord);
+              }
+              if (!fullUser && (requestingUser.id || emailKey)) {
+                try {
+                  const { getCachedUserByIdFromTurso, getCachedUserByEmailFromTurso } = require("../services/tursoUserCacheService");
+                  fullUser =
+                    (requestingUser.id && requestingUser.id !== "admin-root"
+                      ? await getCachedUserByIdFromTurso(requestingUser.id)
+                      : null) ||
+                    (emailKey ? await getCachedUserByEmailFromTurso(emailKey) : null);
+                } catch (_) {}
+              }
+              if (!fullUser && db) {
+                try {
+                  if (requestingUser.id && requestingUser.id !== "admin-root") {
+                    const uDoc = await db.collection("users").doc(requestingUser.id).get();
+                    if (uDoc && uDoc.exists) fullUser = decryptUserObject(uDoc.data());
+                  }
+                  if (!fullUser && emailKey) {
+                    const uSnap = await db.collection("users").where("email", "==", emailKey).limit(1).get();
+                    if (uSnap && !uSnap.empty) fullUser = decryptUserObject(uSnap.docs[0].data());
+                  }
+                } catch (_) {}
+              }
+              if (fullUser) {
+                resolvedMobile = resolveReadableMobile(fullUser, "") || resolvedMobile;
+                if (!resolvedEmail && fullUser.email) resolvedEmail = fullUser.email;
+                if (resolvedName === "Student Scholar" && fullUser.name) resolvedName = fullUser.name;
+                if (!resolvedCollege && fullUser.college) resolvedCollege = fullUser.college;
+                if (!resolvedBranch && (fullUser.branch || fullUser.department)) resolvedBranch = fullUser.branch || fullUser.department;
+                if (!resolvedYear && fullUser.year) resolvedYear = fullUser.year;
+              }
+            }
+          } catch (_) {}
+
+          sendTelegramAuthNotice({
+            event: actionType,
+            user: {
+              id: requestingUser.id,
+              name: resolvedName,
+              email: resolvedEmail || "N/A",
+              role: requestingUser.role || (isStudent ? "student" : "admin"),
+              mobile: resolvedMobile || (isStudent ? "N/A" : "Admin Session"),
+              college: resolvedCollege || (isStudent ? "N/A" : "Central Administration"),
+              branch: resolvedBranch,
+              year: resolvedYear || (isStudent ? "N/A" : "Master Admin"),
+              ip: geoInfo.ip || clientIp,
+              location: geoInfo.location || "",
+              isp: geoInfo.isp || "",
+              deviceSpecs: requestingUser.deviceSpecs || null,
+              userAgent: req.headers["user-agent"],
+            },
+            note: {
+              id: note.id || id,
+              title: note.title,
+              originalName: note.originalName || "",
+              fileName: note.fileName || "",
+              subject: note.subject,
+              course: note.course,
+              branch: note.branch,
+              fileSize: note.fileSize,
+              downloadsCount: note.downloadsCount || 0,
+            },
+            method: streamRealSource,
             deviceSpecs: requestingUser.deviceSpecs || null,
             userAgent: req.headers["user-agent"],
-          },
-          note: {
-            id: note.id || id,
-            title: note.title,
-            originalName: note.originalName || "",
-            fileName: note.fileName || "",
-            subject: note.subject,
-            course: note.course,
-            branch: note.branch,
-            fileSize: note.fileSize,
-            downloadsCount: note.downloadsCount || 0,
-          },
-          method: streamRealSource,
-          deviceSpecs: requestingUser.deviceSpecs || null,
-          userAgent: req.headers["user-agent"],
-          reqHeaders: req.headers,
-        }).catch((err) => console.warn("[STREAM-TELEGRAM-NOTICE] Notice error:", err.message));
+            reqHeaders: req.headers,
+          }).catch((err) => console.warn("[STREAM-TELEGRAM-NOTICE] Notice error:", err.message));
+        });
       }
     }
 

@@ -752,22 +752,68 @@ async function sendTelegramAuthNotice({
   siteUrl = null,
 }) {
   try {
-    // 🛡️ Auto-decrypt any AES-GCM encrypted mobile fields so raw "enc_gcm:..." ciphertext NEVER leaks into Telegram alerts
+    // 🛡️ Auto-decrypt any AES-GCM encrypted mobile fields AND recover missing/undecryptable mobiles from Cache/DB
+    // so real student mobile numbers ALWAYS appear cleanly in Telegram alerts (never raw "enc_gcm:...")
     if (user && typeof user === "object") {
       try {
-        const { decrypt } = require("../utils/cryptoVault");
+        const { decrypt, resolveReadableMobile, isPlaceholderMobile, decryptUserObject } = require("../utils/cryptoVault");
         const cleanField = (val, fallback = "") => {
           if (!val || typeof val !== "string") return val;
           if (!val.startsWith("enc_gcm:")) return val;
           const dec = decrypt(val);
           if (dec && !dec.startsWith("enc_gcm:")) return dec;
-          return fallback || "Encrypted (Sync Key Required)";
+          return fallback || "";
         };
+
+        let resolvedMob = resolveReadableMobile(user, "");
+        const hadRawEnc = typeof user.mobile === "string" && user.mobile.startsWith("enc_gcm:");
+
+        // Fast 1-shot lookup from RAM -> Turso -> DB if mobile is missing/placeholder or failed decryption
+        if (!resolvedMob && event !== "IP_JAIL_APPEAL" && (user.id || (user.email && user.email !== "N/A"))) {
+          try {
+            let dbUser = null;
+            const emailLower = user.email && user.email !== "N/A" ? String(user.email).toLowerCase().trim() : "";
+            const { ramCache } = require("../utils/ramCache");
+            if (ramCache && emailLower) {
+              const cached = ramCache.get(`auth_user_${emailLower}`);
+              if (cached?.userRecord) dbUser = decryptUserObject(cached.userRecord);
+            }
+            if (!dbUser) {
+              try {
+                const { getCachedUserByIdFromTurso, getCachedUserByEmailFromTurso } = require("./tursoUserCacheService");
+                dbUser =
+                  (user.id && user.id !== "admin-root" ? await getCachedUserByIdFromTurso(user.id) : null) ||
+                  (emailLower ? await getCachedUserByEmailFromTurso(emailLower) : null);
+              } catch (_) {}
+            }
+            if (!dbUser) {
+              try {
+                const { db } = require("../firebase");
+                if (db) {
+                  if (user.id && user.id !== "admin-root") {
+                    const snapDoc = await db.collection("users").doc(user.id).get();
+                    if (snapDoc && snapDoc.exists) dbUser = decryptUserObject(snapDoc.data());
+                  }
+                  if (!dbUser && emailLower) {
+                    const snapQ = await db.collection("users").where("email", "==", emailLower).limit(1).get();
+                    if (snapQ && !snapQ.empty) dbUser = decryptUserObject(snapQ.docs[0].data());
+                  }
+                }
+              } catch (_) {}
+            }
+            if (dbUser) {
+              const fromDb = resolveReadableMobile(dbUser, "");
+              if (fromDb) resolvedMob = fromDb;
+            }
+          } catch (_) {}
+        }
+
+        const finalMobile = resolvedMob || (!isPlaceholderMobile(user.mobile) ? user.mobile : (hadRawEnc ? "Encrypted (Sync Key Required)" : (user.mobile || "")));
         user = {
           ...user,
-          mobile: cleanField(user.mobile, user.plainMobile),
+          mobile: finalMobile,
           oldMobile: cleanField(user.oldMobile, ""),
-          newMobile: cleanField(user.newMobile, user.plainMobile),
+          newMobile: cleanField(user.newMobile, resolvedMob || user.plainMobile || ""),
         };
       } catch (_) {}
     }
@@ -1045,6 +1091,7 @@ async function sendTelegramAuthNotice({
         `💾 <b>File Size:</b> <code>${realSizeStr}</code>\n` +
         `👤 <b>Uploaded By:</b> <code>${escapeTgHtml(user.name || "Student Contributor")}</code>\n` +
         (user.email ? `📧 <b>Email:</b> <code>${escapeTgHtml(user.email)}</code>\n` : "") +
+        (user.mobile && user.mobile !== "N/A" ? `📱 <b>Mobile:</b> <code>${escapeTgHtml(user.mobile)}</code>\n` : "") +
         `🆔 <b>Note ID:</b> <code>${escapeTgHtml(note?.id || "N/A")}</code>\n` +
         `🔗 <b>Direct Link:</b> ${getNotePublicUrl(note?.id, siteUrl)}\n` +
         `📂 <b>Portable Path:</b> <code>/note/${escapeTgHtml(note?.id || "")}</code>\n` +

@@ -651,6 +651,26 @@ export async function onRequest(context) {
         } else if (
           response.status === 200 &&
           contentType.includes("application/json") &&
+          url.pathname === "/api/admin/users"
+        ) {
+          // If a lagging/key-mismatched node returns undecryptable "Not Set" / "enc_gcm:" for >=50% of students,
+          // seamlessly failover to an updated cluster node with the active vault key!
+          try {
+            const j = await response.clone().json();
+            const uList = Array.isArray(j?.users) ? j.users : [];
+            if (uList.length >= 3) {
+              const brokenMobiles = uList.filter((u) => {
+                const m = String(u?.mobile || "").trim();
+                return m === "Not Set" || m.startsWith("enc_gcm:");
+              }).length;
+              if (brokenMobiles >= Math.ceil(uList.length * 0.5)) {
+                isStaleNodeResponse = true;
+              }
+            }
+          } catch (_) {}
+        } else if (
+          response.status === 200 &&
+          contentType.includes("application/json") &&
           url.pathname === "/api/admin/system/hardware"
         ) {
           // If a lagging node failed to probe peer hardware details for online nodes, fail over to an updated node!

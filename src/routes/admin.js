@@ -8,7 +8,7 @@ const { checkDb } = require("../middleware/dbGuard");
 const { JWT_SECRET, authenticateToken, requireAdmin, setRevokedTokenVersion } = require("../middleware/auth");
 const { ramCache, invalidateAllCache } = require("../utils/ramCache");
 const { recordSyncEvent, getLastSyncState } = require("../telegram/syncTracker");
-const { encrypt, decrypt, blindIndex, decryptUserObject } = require("../utils/cryptoVault");
+const { encrypt, decrypt, blindIndex, decryptUserObject, resolveReadableMobile } = require("../utils/cryptoVault");
 const { getSiteDomain } = require("../config/siteConfig");
 const { getBackendClusterUrls } = require("../config/clusterConfig");
 const { createStepUpToken, requireStepUpAuth } = require("../middleware/adminStepUp");
@@ -409,11 +409,10 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
         permsArray = Object.keys(d.permissions).filter((k) => Boolean(d.permissions[k]));
       }
 
-      let userMobile = d.plainMobile || d.mobile || "N/A";
-      if (typeof userMobile === "string" && userMobile.startsWith("enc_gcm:")) {
-        const dec = decrypt(userMobile);
-        userMobile = (dec && !dec.startsWith("enc_gcm:")) ? dec : (d.plainMobile || "Not Set");
-      }
+      // Always prioritize decrypted `d.mobile` first so newly updated mobiles never get shadowed by stale `plainMobile`
+      const resolvedMobile = resolveReadableMobile(d, "");
+      const hasUndecryptableEnc = typeof d.mobile === "string" && d.mobile.startsWith("enc_gcm:") && !resolvedMobile;
+      const userMobile = resolvedMobile || (hasUndecryptableEnc ? "Not Set" : "N/A");
 
       // 🟢 Live online presence & last active calculation
       let isOnline = false;
@@ -888,6 +887,7 @@ router.put("/users/:id", authenticateToken, checkAdminOrPermission("manage_users
       const cleanMob = mobile.trim();
       updateData.mobile = cleanMob ? encrypt(cleanMob) : "";
       updateData.mobileHash = cleanMob ? blindIndex(cleanMob) : "";
+      updateData.plainMobile = ""; // Clear stale legacy plainMobile so updated number is always canonical
     }
     if (college !== undefined) updateData.college = college.trim();
     if (year !== undefined) updateData.year = year.trim();
@@ -966,6 +966,19 @@ router.put("/users/:id", authenticateToken, checkAdminOrPermission("manage_users
     }
 
     await docRef.update(updateData);
+
+    // Sync RAM & Turso caches immediately so updated mobile/name/role reflect in Telegram alerts & logins right away
+    try {
+      const emailKey = (targetUser.email || "").toLowerCase().trim();
+      if (ramCache && emailKey) {
+        ramCache.delete(`auth_user_${emailKey}`);
+      }
+      const { cacheUserInTurso } = require("../services/tursoUserCacheService");
+      if (typeof cacheUserInTurso === "function" && emailKey) {
+        cacheUserInTurso({ ...targetUser, ...updateData, id, email: emailKey }).catch(() => {});
+      }
+    } catch (_) {}
+
     return res.json({ success: true, message: `Account updated! Assigned role: ${updateData.role || targetUser.role || "student"}.` });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
@@ -5762,7 +5775,7 @@ router.get("/threats/realtime", authenticateToken, requireAdmin, async (req, res
               id: doc.id,
               name: decrypted.name || d.name || "Student Scholar",
               email: decrypted.email || d.email || "N/A",
-              mobile: decrypted.mobile || d.mobile || d.plainMobile || "N/A",
+              mobile: resolveReadableMobile(decrypted, "") || resolveReadableMobile(d, "N/A"),
               college: decrypted.college || d.college || "N/A",
               role: decrypted.role || d.role || "student",
               blockedReason: d.blockedReason || "Security Violation: Auto-blocked for script/console tampering (3 strikes)",

@@ -17,7 +17,7 @@ const { createClient } = require("@libsql/client");
 const path = require("path");
 const fs = require("fs");
 const { db } = require("../firebase");
-const { decryptUserObject } = require("../utils/cryptoVault");
+const { decryptUserObject, resolveReadableMobile } = require("../utils/cryptoVault");
 
 const cacheDbUrl = (process.env.TURSO_CACHE_DATABASE_URL || process.env.TURSO_NOTES_CACHE_URL || "").trim();
 const cacheDbAuthToken = (process.env.TURSO_CACHE_AUTH_TOKEN || process.env.TURSO_NOTES_CACHE_AUTH_TOKEN || "").trim();
@@ -119,7 +119,7 @@ async function cacheUserInTurso(user) {
     const email = String(user.email).trim().toLowerCase();
     const name = String(user.name || "Student").trim();
     const role = user.role || "student";
-    const mobile = user.mobile || "";
+    const mobile = resolveReadableMobile(user, "") || user.mobile || "";
     const college = user.college || "";
     const branch = user.branch || "";
     const year = user.year || "1st Year";
@@ -250,7 +250,7 @@ async function syncAllUsersToTursoCache(dbInstance = null) {
 
       const name = String(u.name || "Student").trim();
       const role = u.role || "student";
-      const mobile = u.mobile || "";
+      const mobile = resolveReadableMobile(u, "") || u.mobile || "";
       const college = u.college || "";
       const branch = u.branch || "";
       const year = u.year || "1st Year";
