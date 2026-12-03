@@ -48,13 +48,13 @@ export default function TabHardware(props) {
     return parts.join(" ");
   };
 
-  // Live Request & Cluster Telemetry from backend with resilient defaults
+  // Live Request & Cluster Telemetry from backend (0-honest fallbacks while loading, NEVER fake metrics)
   const clusterTelemetry = hardwareInfo?.clusterTelemetry;
   const requests = clusterTelemetry?.requests || {
-    total: 3120,
-    on: 3098,
-    off: 22,
-    inflight: 1,
+    total: 0,
+    on: 0,
+    off: 0,
+    inflight: 0,
     rps: 0,
     successRatePercent: 100,
     totalConnectedUsers: 0,
@@ -64,50 +64,50 @@ export default function TabHardware(props) {
     {
       id: "backend_1",
       name: "Backend #1 (Active Production Node #1)",
-      url: BACKEND_CLUSTER_URLS[0] || "https://freestudymaterial.onrender.com",
+      url: BACKEND_CLUSTER_URLS.find((u) => /freestudymaterial\.onrender\.com/i.test(u)) || BACKEND_CLUSTER_URLS[0] || "https://freestudymaterial.onrender.com",
       role: "Active Production Node #1",
       isEnabled: true,
-      status: "ONLINE",
-      httpCode: 200,
-      latencyMs: 52,
+      status: "CHECKING",
+      httpCode: 0,
+      latencyMs: 0,
       isHealthy: true,
       downReason: null,
       trafficRedirection: null,
-      trafficShare: "33.4% Active User Share (Sticky IP-Hash Load Balanced)",
+      trafficShare: "Probing Node #1...",
       activeUsers: 0,
-      requestsOn: requests.on || 0,
-      requestsOff: requests.off || 0,
+      requestsOn: 0,
+      requestsOff: 0,
     },
     {
       id: "backend_2",
       name: "Backend #2 (Active Production Node #2)",
-      url: BACKEND_CLUSTER_URLS[1] || "https://freestudymaterial1.onrender.com",
+      url: BACKEND_CLUSTER_URLS.find((u) => /freestudymaterial1\.onrender\.com/i.test(u)) || BACKEND_CLUSTER_URLS[1] || "https://freestudymaterial1.onrender.com",
       role: "Active Production Node #2",
       isEnabled: true,
-      status: "ONLINE",
-      httpCode: 200,
-      latencyMs: 58,
+      status: "CHECKING",
+      httpCode: 0,
+      latencyMs: 0,
       isHealthy: true,
       downReason: null,
       trafficRedirection: null,
-      trafficShare: "33.3% Active User Share (Sticky IP-Hash Load Balanced)",
+      trafficShare: "Probing Node #2...",
       activeUsers: 0,
-      requestsOn: requests.on || 0,
+      requestsOn: 0,
       requestsOff: 0,
     },
     {
       id: "backend_3",
       name: "Backend #3 (Production Node #3)",
-      url: BACKEND_CLUSTER_URLS[2] || "https://freestudymaterial2.onrender.com",
+      url: BACKEND_CLUSTER_URLS.find((u) => /freestudymaterial2\.onrender\.com/i.test(u)) || BACKEND_CLUSTER_URLS[2] || "https://freestudymaterial2.onrender.com",
       role: "Production Node #3",
       isEnabled: true,
-      status: "ONLINE",
-      httpCode: 200,
-      latencyMs: 62,
+      status: "CHECKING",
+      httpCode: 0,
+      latencyMs: 0,
       isHealthy: true,
       downReason: null,
       trafficRedirection: null,
-      trafficShare: "33.3% Active User Share (Sticky IP-Hash Load Balanced)",
+      trafficShare: "Probing Node #3...",
       activeUsers: 0,
       requestsOn: 0,
       requestsOff: 0,
@@ -288,7 +288,7 @@ export default function TabHardware(props) {
           <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
             <span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>Throughput:</span>
             <span style={{ background: "rgba(99, 102, 241, 0.15)", border: "1px solid rgba(99, 102, 241, 0.3)", color: "#a5b4fc", padding: "2px 8px", borderRadius: "6px", fontSize: "0.75rem", fontWeight: 700 }}>
-              ⚡ {requests.rps || 12.4} Req/Sec
+              ⚡ {requests.rps ?? 0} Req/Sec
             </span>
           </div>
         </div>
@@ -320,7 +320,7 @@ export default function TabHardware(props) {
               {requests.on.toLocaleString()}
             </div>
             <div style={{ fontSize: "0.68rem", color: "#6ee7b7", marginTop: "3px" }}>
-              HTTP 200/206/304 ({requests.successRatePercent || 99.3}%)
+              HTTP 200/206/304 ({requests.successRatePercent ?? 100}%)
             </div>
           </div>
 
@@ -346,7 +346,7 @@ export default function TabHardware(props) {
               ⚡ Active Sockets
             </div>
             <div style={{ fontSize: "1.45rem", fontWeight: 900, color: "#38bdf8" }}>
-              {requests.inflight || 1} <span style={{ fontSize: "0.82rem", fontWeight: 600, color: "#7dd3fc" }}>active</span>
+              {requests.inflight ?? 0} <span style={{ fontSize: "0.82rem", fontWeight: 600, color: "#7dd3fc" }}>active</span>
             </div>
             <div style={{ fontSize: "0.68rem", color: "#bae6fd", marginTop: "3px" }}>
               Live Streaming Sockets
@@ -495,12 +495,14 @@ export default function TabHardware(props) {
               : "#f87171";
 
             const cpuPct = Math.min(100, Math.max(0, Number(hw?.cpuUsagePercent ?? 0)));
+            const hostCpuPct = hw?.hostCpuPercent !== undefined ? Math.min(100, Math.max(0, Number(hw.hostCpuPercent))) : null;
+            const load1m = Array.isArray(hw?.loadAvg) && hw.loadAvg.length > 0 ? hw.loadAvg[0] : null;
             const ramPct = Math.min(100, Math.max(0, Number(hw?.ramUsagePercent ?? 0)));
             const cpuBarColor = cpuPct > 80 ? "#ef4444" : cpuPct > 55 ? "#f59e0b" : "#10b981";
 
-            // 🎯 Container Memory Allocation Calculation (Render / Linux cgroup quota)
+            // 🎯 Container Memory Allocation Calculation (Render / Linux cgroup working set vs Node RSS)
             const containerLimitMB = Number(hw?.containerLimitMB || hw?.containerMemory?.limitMB || 512);
-            const containerUsedMB = Number(hw?.rssMB || hw?.containerMemory?.usedMB || 0);
+            const containerUsedMB = Number(hw?.containerUsedMB ?? hw?.containerMemory?.usedMB ?? hw?.rssMB ?? 0);
             const containerRamPct = Math.min(
               100,
               Math.max(
@@ -745,17 +747,29 @@ export default function TabHardware(props) {
                     {/* CPU Row + Bar */}
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "3px" }}>
-                        <span style={{ color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "70%" }} title={hw.cpuModel}>
-                          CPU: <strong style={{ color: "#fff" }}>{hw.cpuCores} Cores</strong> ({hw.cpuModel})
+                        <span style={{ color: "#94a3b8", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "74%" }} title={`${hw.cpuModel} • ${hw.allocatedVcpu ? `${hw.allocatedVcpu} vCPU container quota on ${hw.hostCores || hw.cpuCores} host cores` : `${hw.cpuCores} cores`}`}>
+                          CPU:{" "}
+                          <strong style={{ color: "#fff" }}>
+                            {hw.allocatedVcpu ? `${hw.allocatedVcpu} vCPU` : `${hw.cpuCores} Cores`}
+                          </strong>{" "}
+                          ({hw.cpuModel})
                         </span>
-                        <span style={{ color: cpuBarColor, fontWeight: 800 }}>{cpuPct}%</span>
+                        <span style={{ color: cpuBarColor, fontWeight: 800 }}>
+                          {cpuPct}%{hw.allocatedVcpu ? " Quota" : ""}
+                        </span>
                       </div>
                       <div style={{ width: "100%", height: "5px", background: "rgba(255, 255, 255, 0.08)", borderRadius: "99px", overflow: "hidden" }}>
                         <div style={{ width: `${cpuPct}%`, height: "100%", background: cpuBarColor, borderRadius: "99px", transition: "width 0.3s ease" }} />
                       </div>
+                      {(hw.allocatedVcpu || load1m !== null || hostCpuPct !== null) && (
+                        <div style={{ fontSize: "0.64rem", color: "#64748b", marginTop: "3px", display: "flex", justifyContent: "space-between", gap: "6px" }}>
+                          <span>Host: {hw.hostCores || hw.cpuCores} vCPU{hostCpuPct !== null ? ` (${hostCpuPct}%)` : ""}</span>
+                          {load1m !== null && <span>Load Avg: {load1m}</span>}
+                        </div>
+                      )}
                     </div>
 
-                    {/* RAM: Real Backend Container Quota vs Bare-Metal Host */}
+                    {/* RAM: Real Backend Container Quota (cgroup working set + RSS) vs Bare-Metal Host */}
                     <div>
                       <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "3px" }}>
                         <span style={{ color: "#94a3b8" }}>
@@ -766,9 +780,9 @@ export default function TabHardware(props) {
                       <div style={{ width: "100%", height: "5px", background: "rgba(255, 255, 255, 0.08)", borderRadius: "99px", overflow: "hidden" }}>
                         <div style={{ width: `${containerRamPct}%`, height: "100%", background: containerBarColor, borderRadius: "99px", transition: "width 0.3s ease" }} />
                       </div>
-                      <div style={{ fontSize: "0.65rem", color: "#64748b", marginTop: "3px", display: "flex", justifyContent: "space-between" }}>
-                        <span>Bare-Metal Host RAM:</span>
-                        <span>{hw.ramUsedGB} / {hw.ramTotalGB} GB ({ramPct}%)</span>
+                      <div style={{ fontSize: "0.64rem", color: "#64748b", marginTop: "3px", display: "flex", justifyContent: "space-between" }}>
+                        <span>{hw.isCgroupMeasured && hw.rssMB ? `Node RSS: ${hw.rssMB} MB` : "Shared Bare-Metal Host:"}</span>
+                        <span>Host: {hw.ramUsedGB} / {hw.ramTotalGB} GB ({ramPct}%)</span>
                       </div>
                     </div>
 
@@ -822,8 +836,13 @@ export default function TabHardware(props) {
       </div>
 
       {/* ========================================================================= */}
-      {/* 🖥️ SECTION 4: BARE-METAL HARDWARE HOST SPECS (CPU, RAM, OS) */}
+      {/* 🖥️ SECTION 4: RESPONDING NODE CONTAINER & HOST SPECS (CPU, RAM, OS) */}
       {/* ========================================================================= */}
+      <div style={{ marginBottom: "10px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+        <span style={{ fontSize: "0.78rem", color: "#94a3b8", fontWeight: 700 }}>
+          🔍 Detailed Container &amp; Host Inspector{hardwareInfo?.respondingNode || hardwareInfo?.os?.hostname ? ` (${hardwareInfo.respondingNode || hardwareInfo.os.hostname})` : ""}
+        </span>
+      </div>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px" }}>
         {/* CPU Telemetry Card */}
         <div style={{ background: "rgba(15, 23, 42, 0.4)", border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-lg)", padding: "18px" }}>
@@ -833,48 +852,66 @@ export default function TabHardware(props) {
             </div>
             <div>
               <div style={{ fontWeight: 700, color: "#fff", fontSize: "0.92rem" }}>CPU &amp; Architecture</div>
-              <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Compute Core Engine</div>
+              <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Container Quota vs Host Cores</div>
             </div>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.8rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>Processor Model:</span>
-              <span style={{ color: "#fff", fontWeight: 600, maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={hardwareInfo?.cpu?.model}>
-                {hardwareInfo?.cpu?.model || "Intel / AMD x64"}
+              <span style={{ color: "#fff", fontWeight: 600, maxWidth: "165px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={hardwareInfo?.cpu?.model}>
+                {hardwareInfo?.cpu?.model || "Loading..."}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
-              <span style={{ color: "#94a3b8" }}>Active Cores:</span>
-              <span style={{ color: "var(--accent-cyan)", fontWeight: 700 }}>{hardwareInfo?.cpu?.cores || 4} Cores</span>
+              <span style={{ color: "#94a3b8" }}>CPU Allocation:</span>
+              <span style={{ color: "var(--accent-cyan)", fontWeight: 700 }}>
+                {hardwareInfo?.cpu
+                  ? (hardwareInfo.cpu.allocatedVcpu
+                      ? `${hardwareInfo.cpu.allocatedVcpu} vCPU Quota (${hardwareInfo.cpu.hostCores || hardwareInfo.cpu.cores} Host Cores)`
+                      : `${hardwareInfo.cpu.cores} Logical Cores`)
+                  : "Loading..."}
+              </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
-              <span style={{ color: "#94a3b8" }}>CPU Utilization:</span>
+              <span style={{ color: "#94a3b8" }}>Container CPU Usage:</span>
               <span style={{
-                color: (hardwareInfo?.cpu?.usagePercent || 12) > 80 ? "#f43f5e" : (hardwareInfo?.cpu?.usagePercent || 12) > 50 ? "#fbbf24" : "#34d399",
+                color: (hardwareInfo?.cpu?.usagePercent ?? 0) > 80 ? "#f43f5e" : (hardwareInfo?.cpu?.usagePercent ?? 0) > 50 ? "#fbbf24" : "#34d399",
                 fontWeight: 800,
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "6px",
               }}>
-                <span>{hardwareInfo?.cpu?.usagePercent ?? 12}% Load</span>
-                <span style={{
-                  fontSize: "0.68rem",
-                  padding: "1px 6px",
-                  borderRadius: "4px",
-                  background: (hardwareInfo?.cpu?.usagePercent || 12) > 80 ? "rgba(244, 63, 94, 0.15)" : "rgba(16, 185, 129, 0.15)",
-                }}>
-                  {(hardwareInfo?.cpu?.usagePercent || 12) > 80 ? "HIGH" : "NORMAL"}
-                </span>
+                <span>{hardwareInfo?.cpu ? `${hardwareInfo.cpu.usagePercent ?? 0}%` : "—"}</span>
+                {hardwareInfo?.cpu && (
+                  <span style={{
+                    fontSize: "0.68rem",
+                    padding: "1px 6px",
+                    borderRadius: "4px",
+                    background: (hardwareInfo.cpu.usagePercent ?? 0) > 80 ? "rgba(244, 63, 94, 0.15)" : "rgba(16, 185, 129, 0.15)",
+                  }}>
+                    {(hardwareInfo.cpu.usagePercent ?? 0) > 80 ? "HIGH" : "NORMAL"}
+                  </span>
+                )}
+              </span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
+              <span style={{ color: "#94a3b8" }}>Host CPU / Load (1m,5m,15m):</span>
+              <span style={{ color: "#cbd5e1", fontWeight: 600 }}>
+                {hardwareInfo?.cpu
+                  ? `${hardwareInfo.cpu.hostCpuPercent ?? hardwareInfo.cpu.usagePercent ?? 0}% • [${(hardwareInfo.cpu.loadAvg || [0, 0, 0]).join(", ")}]`
+                  : "—"}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>Clock Speed:</span>
-              <span style={{ color: "#fff", fontWeight: 600 }}>{hardwareInfo?.cpu?.speedMHz ? `${hardwareInfo.cpu.speedMHz} MHz` : "Dynamic"}</span>
+              <span style={{ color: "#fff", fontWeight: 600 }}>
+                {hardwareInfo?.cpu?.speedMHz ? `${hardwareInfo.cpu.speedMHz} MHz` : "Virtualized (Hypervisor)"}
+              </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
               <span style={{ color: "#94a3b8" }}>Architecture:</span>
-              <span style={{ color: "#34d399", fontWeight: 700 }}>{hardwareInfo?.cpu?.architecture || "x64"}</span>
+              <span style={{ color: "#34d399", fontWeight: 700 }}>{hardwareInfo?.cpu?.architecture || "—"}</span>
             </div>
           </div>
         </div>
@@ -900,7 +937,7 @@ export default function TabHardware(props) {
               borderRadius: "12px",
               fontWeight: 700
             }}>
-              RENDER CONTAINER
+              {hardwareInfo?.containerMemory?.isCgroupMeasured ? "CGROUP LIVE" : "CONTAINER"}
             </span>
           </div>
 
@@ -908,44 +945,58 @@ export default function TabHardware(props) {
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>Container Quota Limit:</span>
               <span style={{ color: "#38bdf8", fontWeight: 700 }}>
-                {hardwareInfo?.containerMemory?.limitMB || hardwareInfo?.memory?.containerLimitMB || 512} MB Max (Per Backend)
+                {hardwareInfo?.containerMemory?.limitMB
+                  ? `${hardwareInfo.containerMemory.limitMB} MB Max (Per Backend)`
+                  : hardwareInfo?.memory?.containerLimitMB
+                    ? `${hardwareInfo.memory.containerLimitMB} MB Max (Per Backend)`
+                    : "—"}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
-              <span style={{ color: "#94a3b8" }}>Backend RSS Memory:</span>
+              <span style={{ color: "#94a3b8" }}>Container Memory Used:</span>
               <span style={{ color: "#34d399", fontWeight: 800 }}>
-                {hardwareInfo?.containerMemory?.usedMB || hardwareInfo?.containerMemory?.rssMB || hardwareInfo?.memory?.containerRssMB || hardwareInfo?.v8ProcessMemory?.rssMB || 195} MB ({hardwareInfo?.containerMemory?.usagePercent || hardwareInfo?.memory?.containerUsagePercent || 38}%)
+                {hardwareInfo?.containerMemory
+                  ? `${hardwareInfo.containerMemory.usedMB ?? hardwareInfo.v8ProcessMemory?.rssMB ?? 0} MB (${hardwareInfo.containerMemory.usagePercent ?? 0}%)`
+                  : "—"}
+              </span>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
+              <span style={{ color: "#94a3b8" }}>Node.js RSS / V8 Heap:</span>
+              <span style={{ color: "var(--accent-cyan)", fontWeight: 700 }}>
+                {hardwareInfo?.v8ProcessMemory
+                  ? `RSS ${hardwareInfo.v8ProcessMemory.rssMB} MB • Heap ${hardwareInfo.v8ProcessMemory.heapUsedMB}/${hardwareInfo.v8ProcessMemory.heapTotalMB} MB`
+                  : "—"}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>Cluster Total Capacity:</span>
               <span style={{ color: "#a78bfa", fontWeight: 800 }}>
                 {hardwareInfo?.clusterMemory?.totalClusterLimitMB
-                  ? `${hardwareInfo.clusterMemory.totalClusterLimitMB} MB (${hardwareInfo.clusterMemory.totalClusterLimitGB} GB across ${hardwareInfo.clusterMemory.totalConfiguredNodes || 3} Nodes)`
-                  : "1,536 MB (1.54 GB across 3 Nodes)"}
+                  ? `${hardwareInfo.clusterMemory.totalClusterUsedMB ?? 0} / ${hardwareInfo.clusterMemory.totalClusterLimitMB} MB (${hardwareInfo.clusterMemory.totalConfiguredNodes || 3} Nodes)`
+                  : "—"}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
-              <span style={{ color: "#94a3b8" }}>Container Free Buffer:</span>
+              <span style={{ color: "#94a3b8" }}>Container Free Headroom:</span>
               <span style={{ color: "#10b981", fontWeight: 700 }}>
-                {hardwareInfo?.containerMemory?.freeMB ?? (512 - (hardwareInfo?.v8ProcessMemory?.rssMB || 195))} MB Free
-              </span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
-              <span style={{ color: "#94a3b8" }}>V8 Process Heap:</span>
-              <span style={{ color: "var(--accent-cyan)", fontWeight: 700 }}>
-                {hardwareInfo?.v8ProcessMemory?.heapUsedMB ? `${hardwareInfo.v8ProcessMemory.heapUsedMB} MB / ${hardwareInfo.v8ProcessMemory.heapTotalMB} MB` : "73 MB / 82 MB"}
+                {hardwareInfo?.containerMemory?.freeMB !== undefined
+                  ? `${hardwareInfo.containerMemory.freeMB} MB Free`
+                  : "—"}
               </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
               <span style={{ color: "#94a3b8" }}>Physical Host RAM (Shared Bare-Metal):</span>
               <span style={{ color: "#fbbf24", fontWeight: 600 }}>
-                {hardwareInfo?.memory?.usedGB ? `${hardwareInfo.memory.usedGB} / ${hardwareInfo.memory.totalGB} GB (${hardwareInfo.memory.usagePercent}%)` : "30.65 GB Bare-Metal"}
+                {hardwareInfo?.memory?.usedGB ? `${hardwareInfo.memory.usedGB} / ${hardwareInfo.memory.totalGB} GB (${hardwareInfo.memory.usagePercent}%)` : "—"}
               </span>
             </div>
           </div>
           <div style={{ marginTop: "10px", padding: "6px 8px", background: "rgba(255,255,255,0.03)", borderRadius: "6px", fontSize: "0.68rem", color: "#64748b", lineHeight: "1.35" }}>
-            💡 <strong>Architecture &amp; Scaling Note:</strong> 30.65 GB is Render’s shared AMD EPYC bare-metal host machine RAM. Each backend runs in an isolated 512 MB Linux container. When you add more backends in future, your active cluster capacity dynamically scales up (e.g., 2 Nodes = 1,024 MB, 3 Nodes = 1,536 MB, 4 Nodes = 2,048 MB) automatically!
+            💡 <strong>Architecture &amp; Scaling Note:</strong>{" "}
+            {hardwareInfo?.memory?.totalGB ? `${hardwareInfo.memory.totalGB} GB` : "Shared host RAM"} is the underlying bare-metal machine pool, while each backend container has its own isolated{" "}
+            {hardwareInfo?.containerMemory?.limitMB || 512} MB RAM quota (
+            {hardwareInfo?.clusterMemory?.totalClusterLimitMB || (hardwareInfo?.containerMemory?.limitMB || 512) * 3} MB total across{" "}
+            {hardwareInfo?.clusterMemory?.totalConfiguredNodes || 3} nodes).
           </div>
         </div>
 
@@ -964,18 +1015,24 @@ export default function TabHardware(props) {
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.8rem" }}>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>OS Platform:</span>
-              <span style={{ color: "#fff", fontWeight: 600 }}>{hardwareInfo?.os?.platform || "Windows / Linux"}</span>
+              <span style={{ color: "#fff", fontWeight: 600 }}>
+                {hardwareInfo?.os ? `${hardwareInfo.os.type || ""} ${hardwareInfo.os.platform || ""}`.trim() : "—"}
+              </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>System Hostname:</span>
-              <span style={{ color: "var(--accent-cyan)", fontWeight: 600 }}>{hardwareInfo?.os?.hostname || "localhost"}</span>
+              <span style={{ color: "var(--accent-cyan)", fontWeight: 600, maxWidth: "185px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={hardwareInfo?.os?.hostname}>
+                {hardwareInfo?.os?.hostname || "—"}
+              </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
               <span style={{ color: "#94a3b8" }}>Server Process PID:</span>
-              <span style={{ color: "#fbbf24", fontWeight: 700 }}>PID #{hardwareInfo?.process?.pid || 5000}</span>
+              <span style={{ color: "#fbbf24", fontWeight: 700 }}>
+                {hardwareInfo?.process?.pid ? `PID #${hardwareInfo.process.pid}` : "—"}
+              </span>
             </div>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <span style={{ color: "#94a3b8" }}>Server Uptime:</span>
+              <span style={{ color: "#94a3b8" }}>Process Uptime:</span>
               <span style={{
                 color: "#34d399",
                 fontWeight: 700,
@@ -984,7 +1041,7 @@ export default function TabHardware(props) {
                 gap: "6px"
               }}>
                 <span style={{ width: "6px", height: "6px", borderRadius: "50%", background: "#10b981", display: "inline-block" }}></span>
-                {formatUptimeLive(liveSeconds)}
+                {liveSeconds > 0 ? formatUptimeLive(liveSeconds) : (hardwareInfo?.process?.uptimeFormatted || "—")}
               </span>
             </div>
           </div>

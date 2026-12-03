@@ -654,18 +654,20 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
   const memoryGB = hasRealMem ? Number(specs.memoryGB) : 0;
   const memoryCapped = Boolean(specs.memoryCapped || (hasRealMem && memoryGB >= 8));
   const isMobile = typeof specs.isMobile === "boolean" ? specs.isMobile : /Android|iPhone|iPod|Mobile/i.test(ua);
-  const gpuRenderer = String(specs.gpuRenderer || user?.gpuRenderer || "").trim();
+  const { sanitizeGpuLabel, normalizeArchitectureLabel } = require("./studentSessionService");
+  const gpuRenderer = sanitizeGpuLabel(specs.gpuRenderer || user?.gpuRenderer || "");
+  const cleanArchitecture = normalizeArchitectureLabel(architecture);
   const browserQuotaGB = Number(specs.browserQuotaGB || 0);
   const browserUsageMB = Number(specs.browserUsageMB || 0);
 
   let ramStr = "";
   if (specs.memoryLabel && typeof specs.memoryLabel === "string" && specs.memoryLabel.trim()) {
-    ramStr = specs.memoryLabel.trim();
+    ramStr = specs.memoryLabel.trim().replace(/(\d+)\s*GB\+\s*RAM/i, "$1+ GB RAM");
   } else if (hasRealMem) {
-    ramStr = memoryCapped ? `${memoryGB} GB+ RAM (Browser Cap)` : `${memoryGB} GB RAM`;
+    ramStr = memoryCapped ? `${memoryGB}+ GB RAM (Browser Cap)` : `${memoryGB} GB RAM`;
   }
 
-  // Storage: prioritize real measured browser quota + honest estimated disk class
+  // Storage: prioritize honest estimated disk class, with browser cache quota appended cleanly
   let estStorage = "";
   if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim()) {
     estStorage = specs.realRomLabel.trim();
@@ -676,16 +678,16 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
   }
 
   let storage = "";
-  if (browserQuotaGB > 0) {
-    storage = `Browser Quota: ${browserQuotaGB} GB (${browserUsageMB} MB used)` + (estStorage ? ` • ${estStorage}` : "");
-  } else if (estStorage) {
-    storage = estStorage;
+  if (estStorage) {
+    storage = estStorage + (browserQuotaGB > 0 ? ` • Web Quota: ${browserQuotaGB} GB (${browserUsageMB} MB used)` : "");
+  } else if (browserQuotaGB > 0) {
+    storage = `Browser Quota: ${browserQuotaGB} GB (${browserUsageMB} MB used)`;
   }
 
   const hwParts = [];
   if (cores > 0) hwParts.push(`${cores} CPU Threads`);
   if (ramStr) hwParts.push(ramStr);
-  if (architecture) hwParts.push(architecture);
+  if (cleanArchitecture) hwParts.push(cleanArchitecture);
   const hardwareCapability =
     hwParts.length > 0
       ? hwParts.join(" • ")
@@ -712,7 +714,7 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
 
   return {
     deviceName,
-    os: os ? (architecture && !os.includes(architecture) ? `${os} (${architecture})` : os) : "",
+    os: os ? (cleanArchitecture && !os.includes(cleanArchitecture) ? `${os} • ${cleanArchitecture}` : os) : "",
     browser: browser ? (appMode ? `${browser} (${appMode})` : browser) : "",
     hardwareCapability,
     storage,

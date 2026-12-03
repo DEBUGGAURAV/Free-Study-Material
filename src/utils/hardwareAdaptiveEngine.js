@@ -98,7 +98,7 @@ export function detectClientHardwareProfile() {
   }
 
   const memoryLabel = hasDeviceMemory
-    ? (memoryCapped ? `${navigator.deviceMemory} GB+ RAM (Browser Cap)` : `${navigator.deviceMemory} GB RAM`)
+    ? (memoryCapped ? `${navigator.deviceMemory}+ GB RAM (Browser Cap)` : `${navigator.deviceMemory} GB RAM`)
     : isMac
     ? "Unified Memory (Browser Hidden)"
     : isIphone || isIpad
@@ -317,14 +317,16 @@ export function getEffectiveTechConfig(rawSettings = {}) {
  */
 export function getDisplayRom(specs) {
   if (!specs) return "128GB ROM";
-  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim()) {
+  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim() && !/Quota/i.test(specs.realRomLabel)) {
     return specs.realRomLabel.trim();
   }
   if (specs.realRomGB && Number(specs.realRomGB) >= 32) {
-    return `${specs.realRomGB}GB ROM`;
+    const isM = Boolean(specs.isMobile);
+    return `~${Number(specs.realRomGB) >= 1024 ? "1 TB" : `${specs.realRomGB} GB`} ${isM ? "ROM" : "SSD"} (Est.)`;
   }
   if (specs.romGB && Number(specs.romGB) >= 32) {
-    return `${specs.romGB}GB ROM`;
+    const isM = Boolean(specs.isMobile);
+    return `~${Number(specs.romGB) >= 1024 ? "1 TB" : `${specs.romGB} GB`} ${isM ? "ROM" : "SSD"} (Est.)`;
   }
   const isMob = Boolean(
     specs.isMobile ||

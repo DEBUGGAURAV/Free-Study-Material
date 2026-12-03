@@ -249,6 +249,29 @@ function extractGeoFromRequest(req) {
  * Normalize & preserve ALL rich client hardware, display, GPU, storage, network, battery, and geo fields.
  * Never strips client fields or fabricates fake RAM/mobile values.
  */
+function sanitizeGpuLabel(rawGpu = "") {
+  const s = String(rawGpu || "").trim();
+  if (!s) return "";
+  if (/^intel\s*\(\s*r?$/i.test(s)) return "Intel Graphics";
+  if (/^adreno\s*\(\s*t?m?$/i.test(s)) return "Adreno GPU";
+  if (/^radeon\s*\(\s*t?m?$/i.test(s)) return "AMD Radeon Graphics";
+  if (/^brave$/i.test(s)) return "Privacy-Masked GPU (Brave)";
+  return s
+    .replace(/\((?:R|TM)$/i, "")
+    .replace(/\((?:R|TM)\)/gi, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+}
+
+function normalizeArchitectureLabel(rawArch = "") {
+  const s = String(rawArch || "").trim();
+  if (!s) return "";
+  if (/^x86\s*\(64-bit\)$/i.test(s)) return "x64 (64-bit)";
+  if (/^arm\s*\(64-bit\)$/i.test(s)) return "ARM64";
+  return s.slice(0, 40);
+}
+
 function normalizeDeviceSpecs(rawSpecs = null, req = null) {
   const s = rawSpecs && typeof rawSpecs === "object" ? rawSpecs : {};
   const ua = String(req?.headers?.["user-agent"] || s.userAgent || "");
@@ -265,9 +288,10 @@ function normalizeDeviceSpecs(rawSpecs = null, req = null) {
   const cores = numOrNull(s.cores);
   const memoryGB = numOrNull(s.memoryGB);
   const memoryCapped = Boolean(s.memoryCapped || (memoryGB !== null && memoryGB >= 8));
+  const rawMemoryLabel = str(s.memoryLabel, 60).replace(/(\d+)\s*GB\+\s*RAM/i, "$1+ GB RAM").replace(/RAM\+\s*\(/i, "RAM (");
   const memoryLabel =
-    str(s.memoryLabel, 60) ||
-    (memoryGB !== null ? (memoryCapped ? `${memoryGB} GB+ RAM (Browser Cap)` : `${memoryGB} GB RAM`) : "");
+    rawMemoryLabel ||
+    (memoryGB !== null ? (memoryCapped ? `${memoryGB}+ GB RAM (Browser Cap)` : `${memoryGB} GB RAM`) : "");
 
   const isMobile =
     typeof s.isMobile === "boolean"
@@ -289,7 +313,7 @@ function normalizeDeviceSpecs(rawSpecs = null, req = null) {
     model: str(s.model, 80),
     os: str(s.os || parsed.os, 50),
     osVersion: str(s.osVersion, 32),
-    architecture: str(s.architecture, 40),
+    architecture: normalizeArchitectureLabel(str(s.architecture, 40)),
     bitness: str(s.bitness, 12),
     browser: str(s.browser || parsed.browser, 50),
     browserVersion: str(s.browserVersion, 24),
@@ -299,7 +323,7 @@ function normalizeDeviceSpecs(rawSpecs = null, req = null) {
     memoryGB,
     memoryCapped,
     memoryLabel,
-    gpuRenderer: str(s.gpuRenderer, 100),
+    gpuRenderer: sanitizeGpuLabel(s.gpuRenderer),
     gpuVendor: str(s.gpuVendor, 60),
     tier: str(s.tier || "mid", 24),
     label: str(s.label || s.deviceName || parsed.deviceName, 140),
@@ -1237,6 +1261,8 @@ module.exports = {
   extractClientIp,
   extractGeoFromRequest,
   normalizeDeviceSpecs,
+  sanitizeGpuLabel,
+  normalizeArchitectureLabel,
   pruneInactiveSessions,
   cleanRevokedSessions,
   recordActiveSession,

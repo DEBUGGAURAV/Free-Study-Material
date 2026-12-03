@@ -11,8 +11,9 @@
 
 const os = require("os");
 const crypto = require("crypto");
-const { getBackendClusterUrls } = require("../config/clusterConfig");
+const { getBackendClusterUrls, DEFAULT_CLUSTER_URLS } = require("../config/clusterConfig");
 const { JWT_SECRET } = require("../middleware/auth");
+const { collectServerHardwareSnapshot } = require("../utils/serverHardwareMetrics");
 const backendClusterUrls = getBackendClusterUrls();
 
 /**
@@ -48,45 +49,6 @@ function getCurrentServerHostname() {
   return os.hostname().toLowerCase();
 }
 
-function formatUptimeStr(sec) {
-  const safe = Math.max(0, Math.floor(Number(sec) || 0));
-  const d = Math.floor(safe / 86400);
-  const h = Math.floor((safe % 86400) / 3600);
-  const m = Math.floor((safe % 3600) / 60);
-  const s = safe % 60;
-  const parts = [];
-  if (d > 0) parts.push(`${d}d`);
-  if (h > 0) parts.push(`${h}h`);
-  if (m > 0) parts.push(`${m}m`);
-  parts.push(`${s}s`);
-  return parts.join(" ") || "0s";
-}
-
-// Track live CPU delta between samples for accurate current CPU %
-let prevCpuSample = null;
-function computeLiveCpuUsagePercent() {
-  const cpus = os.cpus() || [];
-  let idle = 0;
-  let total = 0;
-  for (const core of cpus) {
-    for (const type of Object.keys(core.times || {})) {
-      total += core.times[type];
-    }
-    idle += core.times?.idle || 0;
-  }
-
-  let pct = 12;
-  if (prevCpuSample && total > prevCpuSample.total) {
-    const deltaTotal = total - prevCpuSample.total;
-    const deltaIdle = idle - prevCpuSample.idle;
-    pct = Math.round(((deltaTotal - deltaIdle) / deltaTotal) * 100);
-  } else if (total > 0) {
-    pct = Math.round(((total - idle) / total) * 100);
-  }
-  prevCpuSample = { idle, total };
-  return Math.max(1, Math.min(pct, 100));
-}
-
 function createInitialNode(id, name, url, role, defaults = {}) {
   return {
     id,
@@ -120,41 +82,19 @@ function createInitialNode(id, name, url, role, defaults = {}) {
   };
 }
 
-const DEFAULT_CLUSTER_URLS = [
-  "https://freestudymaterial.onrender.com",
-  "https://freestudymaterial1.onrender.com",
-  "https://freestudymaterial2.onrender.com",
-];
-
-function getContainerMemoryLimitBytes() {
-  const fs = require("fs");
-  try {
-    if (fs.existsSync("/sys/fs/cgroup/memory.max")) {
-      const raw = fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8").trim();
-      if (raw && raw !== "max") {
-        const val = parseInt(raw, 10);
-        if (!isNaN(val) && val > 0 && val < 1099511627776) return val;
-      }
-    }
-  } catch (_) {}
-
-  try {
-    if (fs.existsSync("/sys/fs/cgroup/memory/memory.limit_in_bytes")) {
-      const raw = fs.readFileSync("/sys/fs/cgroup/memory/memory.limit_in_bytes", "utf8").trim();
-      if (raw) {
-        const val = parseInt(raw, 10);
-        if (!isNaN(val) && val > 0 && val < 1099511627776) return val;
-      }
-    }
-  } catch (_) {}
-
-  const envMb = parseInt(process.env.RAM_LIMIT_MB, 10);
-  if (!isNaN(envMb) && envMb > 0) return envMb * 1024 * 1024;
-  return 512 * 1024 * 1024; // 512 MB Render Free container default
-}
-
 function buildInitialClusterNodes() {
-  const urls = [...new Set([...(backendClusterUrls || []), ...DEFAULT_CLUSTER_URLS])].filter(Boolean);
+  const canonicalRank = new Map([
+    ["freestudymaterial.onrender.com", 0],
+    ["freestudymaterial1.onrender.com", 1],
+    ["freestudymaterial2.onrender.com", 2],
+  ]);
+  const urls = [...new Set([...(backendClusterUrls || []), ...DEFAULT_CLUSTER_URLS])]
+    .filter(Boolean)
+    .sort((a, b) => {
+      const ra = canonicalRank.has(normalizeHost(a)) ? canonicalRank.get(normalizeHost(a)) : 99;
+      const rb = canonicalRank.has(normalizeHost(b)) ? canonicalRank.get(normalizeHost(b)) : 99;
+      return ra - rb;
+    });
   const nodes = [];
   for (let i = 0; i < urls.length; i++) {
     const num = i + 1;
@@ -199,19 +139,17 @@ function pruneIdleUsers(now = Date.now()) {
   }
 }
 
-let cachedThisNodeRef = null;
 function getThisNode() {
-  if (cachedThisNodeRef) return cachedThisNodeRef;
   const host = getCurrentServerHostname();
-  cachedThisNodeRef =
+  return (
     clusterNodes.find((n) => n.url && host && normalizeHost(n.url) === host) ||
     clusterNodes.find((n) => n.url) ||
-    clusterNodes[0];
-  return cachedThisNodeRef;
+    clusterNodes[0]
+  );
 }
 
 /**
- * Returns live users, traffic, and bare-metal/container hardware specs for THIS backend node.
+ * Returns live users, traffic, and unified cgroup + bare-metal hardware specs for THIS backend node.
  */
 function getLocalNodeTelemetry() {
   const now = Date.now();
@@ -219,30 +157,7 @@ function getLocalNodeTelemetry() {
 
   const recent = liveRequestStats.recentTimestamps.filter((t) => now - t < 5000);
   const liveRps = Number((recent.length / 5).toFixed(1));
-
-  const cpus = os.cpus() || [];
-  const totalMemBytes = os.totalmem();
-  const freeMemBytes = os.freemem();
-  const usedMemBytes = Math.max(0, totalMemBytes - freeMemBytes);
-  const memUsagePercent = totalMemBytes > 0 ? Math.round((usedMemBytes / totalMemBytes) * 100) : 0;
-  const procMem = process.memoryUsage();
-  const procUptimeSec = Math.floor(process.uptime());
-  const loadAvg = os.loadavg ? os.loadavg() : [0, 0, 0];
-
-  const netInterfaces = os.networkInterfaces ? os.networkInterfaces() : {};
-  const activeNets = [];
-  for (const [ifName, addrs] of Object.entries(netInterfaces)) {
-    for (const addr of addrs || []) {
-      if (!addr.internal && addr.family === "IPv4") {
-        activeNets.push({ iface: ifName, address: addr.address });
-      }
-    }
-  }
-
-  const containerLimitBytes = getContainerMemoryLimitBytes();
-  const containerLimitMB = Math.round(containerLimitBytes / 1048576);
-  const procRssMB = Math.round(procMem.rss / 1048576);
-  const containerUsagePercent = Math.min(100, Math.round((procMem.rss / containerLimitBytes) * 100));
+  const hwSnapshot = collectServerHardwareSnapshot();
 
   let activeUsersList = [];
   try {
@@ -282,35 +197,49 @@ function getLocalNodeTelemetry() {
     totalRequests: liveRequestStats.total,
     timestamp: now,
     hardware: {
-      cpuModel: (cpus[0]?.model || "x64 Cloud CPU").trim(),
-      cpuCores: cpus.length || 1,
-      cpuSpeedMHz: cpus[0]?.speed || 0,
-      cpuUsagePercent: computeLiveCpuUsagePercent(),
-      loadAvg: loadAvg.map((v) => Number((v || 0).toFixed(2))),
-      arch: os.arch(),
-      containerLimitMB,
-      containerLimitBytes,
-      containerUsagePercent,
-      ramTotalMB: Math.round(totalMemBytes / 1048576),
-      ramUsedMB: Math.round(usedMemBytes / 1048576),
-      ramFreeMB: Math.round(freeMemBytes / 1048576),
-      ramTotalGB: (totalMemBytes / 1073741824).toFixed(2),
-      ramUsedGB: (usedMemBytes / 1073741824).toFixed(2),
-      ramFreeGB: (freeMemBytes / 1073741824).toFixed(2),
-      ramUsagePercent: memUsagePercent,
-      rssMB: procRssMB,
-      heapUsedMB: Math.round(procMem.heapUsed / 1048576),
-      heapTotalMB: Math.round(procMem.heapTotal / 1048576),
-      externalMB: Math.round((procMem.external || 0) / 1048576),
-      ramLimitMB: containerLimitMB,
-      osPlatform: `${os.type()} ${os.platform()}`,
-      osRelease: os.release(),
-      nodeVersion: process.version,
-      pid: process.pid,
-      port: process.env.PORT || 5000,
-      uptimeSeconds: procUptimeSec,
-      uptimeFormatted: formatUptimeStr(procUptimeSec),
-      networkInterfaces: activeNets,
+      cpuModel: hwSnapshot.cpu.model,
+      cpuCores: hwSnapshot.cpu.cores,
+      hostCores: hwSnapshot.cpu.hostCores,
+      allocatedVcpu: hwSnapshot.cpu.allocatedVcpu,
+      effectiveVcpu: hwSnapshot.cpu.effectiveVcpu,
+      isContainerCapped: hwSnapshot.cpu.isContainerCapped,
+      cpuSpeedMHz: hwSnapshot.cpu.speedMHz,
+      cpuUsagePercent: hwSnapshot.cpu.usagePercent,
+      containerCpuPercent: hwSnapshot.cpu.containerCpuPercent,
+      hostCpuPercent: hwSnapshot.cpu.hostCpuPercent,
+      processCpuPercent: hwSnapshot.cpu.processCpuPercent,
+      throttledCount: hwSnapshot.cpu.throttledCount,
+      throttledSeconds: hwSnapshot.cpu.throttledSeconds,
+      loadAvg: hwSnapshot.cpu.loadAvg,
+      arch: hwSnapshot.cpu.architecture,
+      containerLimitMB: hwSnapshot.containerMemory.limitMB,
+      containerLimitBytes: hwSnapshot.containerMemory.limitBytes,
+      containerUsedMB: hwSnapshot.containerMemory.usedMB,
+      cgroupUsedMB: hwSnapshot.containerMemory.cgroupUsedMB,
+      isCgroupMeasured: hwSnapshot.containerMemory.isCgroupMeasured,
+      containerFreeMB: hwSnapshot.containerMemory.freeMB,
+      containerUsagePercent: hwSnapshot.containerMemory.usagePercent,
+      ramTotalMB: hwSnapshot.hostMemory.totalMB,
+      ramUsedMB: hwSnapshot.hostMemory.usedMB,
+      ramFreeMB: hwSnapshot.hostMemory.freeMB,
+      ramTotalGB: hwSnapshot.hostMemory.totalGB,
+      ramUsedGB: hwSnapshot.hostMemory.usedGB,
+      ramFreeGB: hwSnapshot.hostMemory.freeGB,
+      ramUsagePercent: hwSnapshot.hostMemory.usagePercent,
+      rssMB: hwSnapshot.v8ProcessMemory.rssMB,
+      heapUsedMB: hwSnapshot.v8ProcessMemory.heapUsedMB,
+      heapTotalMB: hwSnapshot.v8ProcessMemory.heapTotalMB,
+      externalMB: hwSnapshot.v8ProcessMemory.externalMB,
+      ramLimitMB: hwSnapshot.containerMemory.limitMB,
+      osPlatform: `${hwSnapshot.os.type} ${hwSnapshot.os.platform}`,
+      osRelease: hwSnapshot.os.release,
+      hostUptimeFormatted: hwSnapshot.os.uptimeFormatted,
+      nodeVersion: hwSnapshot.process.nodeVersion,
+      pid: hwSnapshot.process.pid,
+      port: hwSnapshot.network.port,
+      uptimeSeconds: hwSnapshot.process.uptimeSeconds,
+      uptimeFormatted: hwSnapshot.process.uptimeFormatted,
+      networkInterfaces: hwSnapshot.network.interfaces,
     },
   };
 }
@@ -364,7 +293,7 @@ function requestTelemetryMiddleware(req, res, next) {
   }
 
   const thisNode = getThisNode();
-  thisNode.requestsOn++;
+  thisNode.totalRequests = (thisNode.totalRequests || 0) + 1;
 
   const onComplete = () => {
     res.removeListener("finish", onComplete);
@@ -372,9 +301,10 @@ function requestTelemetryMiddleware(req, res, next) {
     liveRequestStats.inflight = Math.max(0, liveRequestStats.inflight - 1);
     if (res.statusCode < 400) {
       liveRequestStats.on++;
+      thisNode.requestsOn = (thisNode.requestsOn || 0) + 1;
     } else {
       liveRequestStats.off++;
-      thisNode.requestsOff++;
+      thisNode.requestsOff = (thisNode.requestsOff || 0) + 1;
     }
   };
 
@@ -581,11 +511,22 @@ async function probeSingleNode(node, authHeader = "") {
                 hardware: {
                   cpuModel: h.cpu?.model || "Cloud x64 CPU",
                   cpuCores: Number(h.cpu?.cores || 1),
+                  hostCores: Number(h.cpu?.hostCores || h.cpu?.cores || 1),
+                  allocatedVcpu: h.cpu?.allocatedVcpu ?? null,
+                  effectiveVcpu: h.cpu?.effectiveVcpu ?? Number(h.cpu?.cores || 1),
+                  isContainerCapped: Boolean(h.cpu?.isContainerCapped),
                   cpuSpeedMHz: Number(h.cpu?.speedMHz || 0),
-                  cpuUsagePercent: Number(h.cpu?.usagePercent ?? 5),
+                  cpuUsagePercent: Number(h.cpu?.usagePercent ?? 0),
+                  containerCpuPercent: h.cpu?.containerCpuPercent ?? Number(h.cpu?.usagePercent ?? 0),
+                  hostCpuPercent: h.cpu?.hostCpuPercent ?? Number(h.cpu?.usagePercent ?? 0),
+                  processCpuPercent: h.cpu?.processCpuPercent ?? 0,
                   loadAvg: h.cpu?.loadAvg || [0, 0, 0],
                   arch: h.cpu?.architecture || h.os?.arch || "x64",
                   containerLimitMB: Number(h.containerMemory?.limitMB || h.memory?.containerLimitMB || 512),
+                  containerUsedMB: Number(h.containerMemory?.usedMB || h.v8ProcessMemory?.rssMB || 0),
+                  cgroupUsedMB: h.containerMemory?.cgroupUsedMB ?? null,
+                  isCgroupMeasured: Boolean(h.containerMemory?.isCgroupMeasured),
+                  containerFreeMB: h.containerMemory?.freeMB ?? null,
                   containerUsagePercent: Number(h.containerMemory?.usagePercent || h.memory?.containerUsagePercent || 0),
                   ramTotalGB: h.memory?.totalGB || "0",
                   ramUsedGB: h.memory?.usedGB || "0",
@@ -594,6 +535,7 @@ async function probeSingleNode(node, authHeader = "") {
                   heapUsedMB: Number(h.v8ProcessMemory?.heapUsedMB || 0),
                   heapTotalMB: Number(h.v8ProcessMemory?.heapTotalMB || 0),
                   osPlatform: `${h.os?.type || "Linux"} ${h.os?.platform || ""}`.trim(),
+                  osRelease: h.os?.release || "",
                   nodeVersion: h.process?.nodeVersion || "",
                   pid: h.process?.pid || 0,
                   uptimeSeconds: Number(h.process?.uptimeSeconds || 0),
@@ -1051,20 +993,20 @@ function getClusterTelemetry() {
   let totalClusterLimitMB = 0;
   let totalClusterUsedMB = 0;
   const configuredNodes = clusterNodes.filter((n) => n.url);
-  for (const n of configuredNodes) {
-    if (n.isEnabled) {
-      const nodeLimitMB = Number(n.hardware?.containerLimitMB || n.hardware?.ramLimitMB || 512);
-      const nodeUsedMB = Number(n.hardware?.rssMB || n.hardware?.usedMB || 0);
-      totalClusterLimitMB += nodeLimitMB;
-      totalClusterUsedMB += nodeUsedMB;
-    }
+  const enabledNodes = configuredNodes.filter((n) => n.isEnabled !== false);
+  for (const n of enabledNodes) {
+    const nodeLimitMB = Number(n.hardware?.containerLimitMB || n.hardware?.ramLimitMB || 512);
+    const nodeUsedMB = Number(n.hardware?.containerUsedMB ?? n.hardware?.rssMB ?? n.hardware?.usedMB ?? 0);
+    totalClusterLimitMB += nodeLimitMB;
+    totalClusterUsedMB += nodeUsedMB;
   }
   if (totalClusterLimitMB === 0) {
     const local = getLocalNodeTelemetry();
     totalClusterLimitMB = Number(local.hardware?.containerLimitMB || 512);
-    totalClusterUsedMB = Number(local.hardware?.rssMB || 0);
+    totalClusterUsedMB = Number(local.hardware?.containerUsedMB ?? local.hardware?.rssMB ?? 0);
   }
   const clusterMemPercent = totalClusterLimitMB > 0 ? Math.round((totalClusterUsedMB / totalClusterLimitMB) * 100) : 0;
+  const avgNodeLimitMB = enabledNodes.length > 0 ? Math.round(totalClusterLimitMB / enabledNodes.length) : totalClusterLimitMB;
 
   return {
     requests: {
@@ -1085,7 +1027,7 @@ function getClusterTelemetry() {
       totalClusterLimitGB: (totalClusterLimitMB / 1024).toFixed(2),
       totalClusterUsedMB,
       clusterUsagePercent: clusterMemPercent,
-      perNodeLimitMB: 512,
+      perNodeLimitMB: avgNodeLimitMB,
       hostTotalGB: (os.totalmem() / 1073741824).toFixed(2),
     },
     cluster: {

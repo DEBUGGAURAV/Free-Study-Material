@@ -482,7 +482,7 @@ export default function App() {
 
     // Sync full accurate hardware specs (OS, GPU, RAM, Quota, Network, Screen) once per session
     try {
-      const syncKey = `fsm_hw_synced_v2_${currentUser.id}`;
+      const syncKey = `fsm_hw_synced_v3_${currentUser.id}`;
       if (typeof sessionStorage !== "undefined" && !sessionStorage.getItem(syncKey)) {
         sessionStorage.setItem(syncKey, "1");
         setTimeout(() => {

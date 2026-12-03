@@ -1536,7 +1536,7 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                         {clientSpecs.brand || "Active Device"}{clientSpecs.model ? ` • ${clientSpecs.model}` : ""}
                       </div>
                       <div style={{ fontSize: "0.7rem", color: "#475569", fontWeight: 600 }}>
-                        {clientSpecs.os || "OS"}{clientSpecs.architecture ? ` (${clientSpecs.architecture})` : ""} • {clientSpecs.browserWithVer || clientSpecs.browser || "Browser"} • {clientSpecs.appMode || "Web Browser"}
+                        {clientSpecs.os || "OS"}{clientSpecs.architecture ? ` • ${clientSpecs.architecture}` : ""} • {clientSpecs.browserWithVer || clientSpecs.browser || "Browser"} • {clientSpecs.appMode || "Web Browser"}
                       </div>
                     </div>
                   </div>
@@ -1550,8 +1550,15 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                       padding: "3px 9px",
                       borderRadius: "6px",
                     }}
+                    title={
+                      storageInfo
+                        ? `Browser Storage Quota: ${(Number(storageInfo.quotaMB) / 1024).toFixed(1)} GB (${storageInfo.usedMB || 0} MB used)`
+                        : clientSpecs.browserQuotaGB > 0
+                          ? `Browser Storage Quota: ${clientSpecs.browserQuotaGB} GB`
+                          : ""
+                    }
                   >
-                    💾 {storageInfo ? `${(Number(storageInfo.quotaMB) / 1024).toFixed(1)} GB Quota` : (clientSpecs.browserQuotaGB > 0 ? `${clientSpecs.browserQuotaGB} GB Quota` : (clientSpecs.realRomLabel || "Calculating..."))}
+                    💾 {clientSpecs.realRomLabel || (clientSpecs.isMobile ? "~128 GB ROM (Est.)" : "~256 GB SSD (Est.)")}
                   </span>
                 </div>
 

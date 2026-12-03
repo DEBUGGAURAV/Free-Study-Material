@@ -30,6 +30,9 @@ const { telegramCircuitBreaker } = safeRequire("../utils/circuitBreaker");
 const { getWatchdogStats, getMemoryGuardStats } = safeRequire("../utils/selfHealingWatchdog");
 const { getThreatIntelligence, unjailIp, unjailDevice, unjailByIncident, clearAllJails, recordThreatIncident, jailSpecificIp, jailSpecificDevice, addPardonedIncident, syncActiveJailsFromTurso } = safeRequire("../middleware/ipJail");
 const { autoHealUserMobileIfNeeded, migrateAllUserMobiles } = safeRequire("../services/mobileVaultMigrationService");
+const { collectServerHardwareSnapshot } = require("../utils/serverHardwareMetrics");
+const { sanitizeGpuLabel, normalizeArchitectureLabel } = safeRequire("../services/studentSessionService");
+const path = require("path");
 
 
 
@@ -44,7 +47,6 @@ function getAdminPassword() {
   let pass = (process.env.ADMIN_PASSWORD || "").trim();
   try {
     const fs = require("fs");
-    const path = require("path");
     const envPath = path.resolve(process.cwd(), ".env");
     if (fs.existsSync(envPath)) {
       const content = fs.readFileSync(envPath, "utf8");
@@ -493,8 +495,13 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
             ...d.deviceSpecs,
             deviceName: d.deviceSpecs.deviceName || latestSession?.deviceName || d.deviceSpecs.label || "",
             os: d.deviceSpecs.os || latestSession?.os || "",
+            architecture: typeof normalizeArchitectureLabel === "function"
+              ? normalizeArchitectureLabel(d.deviceSpecs.architecture || "")
+              : (d.deviceSpecs.architecture || ""),
             browser: d.deviceSpecs.browser || latestSession?.browser || "",
-            gpuRenderer: d.deviceSpecs.gpuRenderer || latestSession?.gpuRenderer || "",
+            gpuRenderer: typeof sanitizeGpuLabel === "function"
+              ? sanitizeGpuLabel(d.deviceSpecs.gpuRenderer || latestSession?.gpuRenderer || "")
+              : (d.deviceSpecs.gpuRenderer || latestSession?.gpuRenderer || ""),
             ip: d.deviceSpecs.ip || d.lastIp || latestSession?.ipAddress || "",
             location: d.deviceSpecs.location || d.lastLocation || latestSession?.location || "",
           }
@@ -509,7 +516,9 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
             memoryGB: latestSession.memoryGB || null,
             romGB: latestSession.romGB || null,
             realRomLabel: latestSession.storage || "",
-            gpuRenderer: latestSession.gpuRenderer || "",
+            gpuRenderer: typeof sanitizeGpuLabel === "function"
+              ? sanitizeGpuLabel(latestSession.gpuRenderer || "")
+              : (latestSession.gpuRenderer || ""),
             isMobile: latestSession.deviceType === "mobile",
             ip: latestSession.ipAddress || d.lastIp || "",
             location: latestSession.location || d.lastLocation || "",
@@ -2459,7 +2468,7 @@ router.get("/cdn/stats", authenticateToken, checkAdminOrPermission("all"), async
 
   const isPurged = lastEdgePurgeTime > 0 && (Date.now() - lastEdgePurgeTime) < 30 * 60 * 1000;
   const fs = require("fs");
-  const path = require("path");
+  const { collectServerHardwareSnapshot } = require("../utils/serverHardwareMetrics");
   let notesRouter = null;
   try {
     notesRouter = require("./notes");
@@ -2959,7 +2968,6 @@ router.post("/cdn/purge/:noteId", authenticateToken, checkAdminOrPermission(["ma
    ========================================================================== */
 
 const fs = require("fs");
-const path = require("path");
 
 router.get("/system/hardware", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
   try {
@@ -2977,160 +2985,44 @@ router.get("/system/hardware", authenticateToken, checkAdminOrPermission("all"),
       } catch (_) {}
     }
 
-    const cpus = os.cpus() || [];
-    const cpuModel = cpus[0]?.model || "Unknown Processor";
-    const cpuSpeedMHz = cpus[0]?.speed || 0;
-    const cpuCores = cpus.length;
-    const cpuArch = os.arch();
-
-    // Real-time CPU Usage & Load Calculation
-    let totalIdle = 0;
-    let totalTick = 0;
-    cpus.forEach((core) => {
-      for (const type in core.times) {
-        totalTick += core.times[type];
-      }
-      totalIdle += core.times.idle;
-    });
-    const cpuUsagePercent = totalTick > 0 ? Math.max(1, Math.min(Math.round(((totalTick - totalIdle) / totalTick) * 100), 100)) : 12;
-    const loadAvg = os.loadavg() || [0.15, 0.18, 0.22];
-
-    const totalMemBytes = os.totalmem();
-    const freeMemBytes = os.freemem();
-    const usedMemBytes = totalMemBytes - freeMemBytes;
-    const memUsagePercent = Math.round((usedMemBytes / totalMemBytes) * 100);
-
-    const procMem = process.memoryUsage();
-    const sysUptimeSec = Math.floor(os.uptime());
-    const procUptimeSec = Math.floor(process.uptime());
-
-    const formatUptimeStr = (sec) => {
-      const d = Math.floor(sec / (3600 * 24));
-      const h = Math.floor((sec % (3600 * 24)) / 3600);
-      const m = Math.floor((sec % 3600) / 60);
-      const s = sec % 60;
-      const parts = [];
-      if (d > 0) parts.push(`${d}d`);
-      if (h > 0) parts.push(`${h}h`);
-      if (m > 0) parts.push(`${m}m`);
-      parts.push(`${s}s`);
-      return parts.join(" ") || "0s";
-    };
-
-    const netInterfaces = os.networkInterfaces();
-    const activeNets = [];
-    for (const [ifName, addrs] of Object.entries(netInterfaces)) {
-      for (const a of addrs || []) {
-        if (!a.internal && a.family === "IPv4") {
-          activeNets.push({ iface: ifName, address: a.address, netmask: a.netmask });
-        }
-      }
-    }
-
-    function getContainerMemoryLimitBytes() {
-      try {
-        if (fs.existsSync("/sys/fs/cgroup/memory.max")) {
-          const raw = fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8").trim();
-          if (raw && raw !== "max") {
-            const val = parseInt(raw, 10);
-            if (!isNaN(val) && val > 0 && val < 1099511627776) return val;
-          }
-        }
-      } catch (_) {}
-
-      try {
-        if (fs.existsSync("/sys/fs/cgroup/memory/memory.limit_in_bytes")) {
-          const raw = fs.readFileSync("/sys/fs/cgroup/memory/memory.limit_in_bytes", "utf8").trim();
-          if (raw) {
-            const val = parseInt(raw, 10);
-            if (!isNaN(val) && val > 0 && val < 1099511627776) return val;
-          }
-        }
-      } catch (_) {}
-
-      const envMb = parseInt(process.env.RAM_LIMIT_MB, 10);
-      if (!isNaN(envMb) && envMb > 0) return envMb * 1024 * 1024;
-      return 512 * 1024 * 1024;
-    }
-
-    const containerLimitBytes = getContainerMemoryLimitBytes();
-    const containerLimitMB = Math.round(containerLimitBytes / (1024 * 1024));
-    const procRssMB = Math.round(procMem.rss / (1024 * 1024));
-    const containerUsagePercent = Math.min(100, Math.round((procMem.rss / containerLimitBytes) * 100));
-
-    // Dynamic Cluster Telemetry & Multi-Backend RAM Aggregation
+    const hwSnap = collectServerHardwareSnapshot();
     const clusterTelem = getClusterTelemetry ? getClusterTelemetry() : null;
     const clusterMem = clusterTelem?.clusterMemory || {
       totalConfiguredNodes: 1,
       activeNodesCount: 1,
-      totalClusterLimitMB: containerLimitMB,
-      totalClusterLimitGB: (containerLimitMB / 1024).toFixed(2),
-      totalClusterUsedMB: procRssMB,
-      clusterUsagePercent: containerUsagePercent,
-      perNodeLimitMB: containerLimitMB,
-      hostTotalGB: (totalMemBytes / (1024 ** 3)).toFixed(2),
+      totalClusterLimitMB: hwSnap.containerMemory.limitMB,
+      totalClusterLimitGB: hwSnap.containerMemory.limitGB,
+      totalClusterUsedMB: hwSnap.containerMemory.usedMB,
+      clusterUsagePercent: hwSnap.containerMemory.usagePercent,
+      perNodeLimitMB: hwSnap.containerMemory.limitMB,
+      hostTotalGB: hwSnap.hostMemory.totalGB,
     };
+
+    const responderServiceName =
+      (process.env.RENDER_EXTERNAL_HOSTNAME || "").trim().toLowerCase() ||
+      process.env.RENDER_SERVICE_NAME ||
+      hwSnap.os.hostname;
 
     return res.json({
       success: true,
       hardware: {
-        cpu: {
-          model: cpuModel,
-          cores: cpuCores,
-          architecture: cpuArch,
-          speedMHz: cpuSpeedMHz,
-          usagePercent: cpuUsagePercent,
-          loadAvg: loadAvg.map((l) => Number(l.toFixed(2))),
-        },
-        containerMemory: {
-          limitBytes: containerLimitBytes,
-          limitMB: containerLimitMB,
-          limitGB: (containerLimitBytes / (1024 ** 3)).toFixed(2),
-          usedMB: procRssMB,
-          rssMB: procRssMB,
-          usagePercent: containerUsagePercent,
-          freeMB: Math.max(0, containerLimitMB - procRssMB),
-        },
+        respondingNode: responderServiceName,
+        cpu: hwSnap.cpu,
+        containerMemory: hwSnap.containerMemory,
         clusterMemory: clusterMem,
         memory: {
-          totalBytes: totalMemBytes,
-          freeBytes: freeMemBytes,
-          usedBytes: usedMemBytes,
-          totalGB: (totalMemBytes / (1024 ** 3)).toFixed(2),
-          freeGB: (freeMemBytes / (1024 ** 3)).toFixed(2),
-          usedGB: (usedMemBytes / (1024 ** 3)).toFixed(2),
-          usagePercent: memUsagePercent,
-          containerLimitMB,
-          containerUsagePercent,
+          ...hwSnap.hostMemory,
+          containerLimitMB: hwSnap.containerMemory.limitMB,
+          containerUsedMB: hwSnap.containerMemory.usedMB,
+          containerUsagePercent: hwSnap.containerMemory.usagePercent,
         },
-        v8ProcessMemory: {
-          rssMB: Math.round(procMem.rss / (1024 * 1024)),
-          heapTotalMB: Math.round(procMem.heapTotal / (1024 * 1024)),
-          heapUsedMB: Math.round(procMem.heapUsed / (1024 * 1024)),
-          externalMB: Math.round(procMem.external / (1024 * 1024)),
-        },
-        os: {
-          platform: os.platform(),
-          type: os.type(),
-          release: os.release(),
-          hostname: os.hostname(),
-          arch: cpuArch,
-          uptimeSeconds: sysUptimeSec,
-          uptimeFormatted: formatUptimeStr(sysUptimeSec),
-        },
-        process: {
-          pid: process.pid,
-          nodeVersion: process.version,
-          uptimeSeconds: procUptimeSec,
-          uptimeFormatted: formatUptimeStr(procUptimeSec),
-        },
-        network: {
-          interfaces: activeNets,
-          port: process.env.PORT || 5000,
-        },
+        v8ProcessMemory: hwSnap.v8ProcessMemory,
+        os: hwSnap.os,
+        process: hwSnap.process,
+        network: hwSnap.network,
         ramCache: ramCache.getStats(),
         ramGuard: getMemoryGuardStats ? getMemoryGuardStats() : null,
-        clusterTelemetry: getClusterTelemetry ? getClusterTelemetry() : null,
+        clusterTelemetry: clusterTelem,
       },
     });
   } catch (err) {
@@ -3714,21 +3606,23 @@ router.get("/upload-pipeline", authenticateToken, checkAdminOrPermission("all"),
 
 
 router.get("/system/memory", authenticateToken, checkAdminOrPermission("all"), (req, res) => {
-  const mem = process.memoryUsage();
-  const totalMem = os.totalmem();
-  const freeMem = os.freemem();
+  const hwSnap = collectServerHardwareSnapshot();
   return res.json({
     success: true,
     memory: {
-      rssMB: Math.round(mem.rss / 1024 / 1024),
-      heapTotalMB: Math.round(mem.heapTotal / 1024 / 1024),
-      heapUsedMB: Math.round(mem.heapUsed / 1024 / 1024),
-      externalMB: Math.round(mem.external / 1024 / 1024),
-      uptimeSeconds: Math.floor(process.uptime()),
-      systemTotalGB: (totalMem / (1024 ** 3)).toFixed(2),
-      systemUsedGB: ((totalMem - freeMem) / (1024 ** 3)).toFixed(2),
-      systemFreeGB: (freeMem / (1024 ** 3)).toFixed(2),
-      systemMemUsagePercent: Math.round(((totalMem - freeMem) / totalMem) * 100),
+      rssMB: hwSnap.v8ProcessMemory.rssMB,
+      heapTotalMB: hwSnap.v8ProcessMemory.heapTotalMB,
+      heapUsedMB: hwSnap.v8ProcessMemory.heapUsedMB,
+      externalMB: hwSnap.v8ProcessMemory.externalMB,
+      uptimeSeconds: hwSnap.process.uptimeSeconds,
+      containerLimitMB: hwSnap.containerMemory.limitMB,
+      containerUsedMB: hwSnap.containerMemory.usedMB,
+      containerUsagePercent: hwSnap.containerMemory.usagePercent,
+      isCgroupMeasured: hwSnap.containerMemory.isCgroupMeasured,
+      systemTotalGB: hwSnap.hostMemory.totalGB,
+      systemUsedGB: hwSnap.hostMemory.usedGB,
+      systemFreeGB: hwSnap.hostMemory.freeGB,
+      systemMemUsagePercent: hwSnap.hostMemory.usagePercent,
     },
     ramCache: ramCache.getStats(),
     ramGuard: getMemoryGuardStats ? getMemoryGuardStats() : null,
@@ -4242,7 +4136,7 @@ router.get("/cdn/files", authenticateToken, checkAdminOrPermission("all"), async
   try {
     const isPurged = lastEdgePurgeTime > 0 && (Date.now() - lastEdgePurgeTime) < 30 * 60 * 1000;
     const fs = require("fs");
-    const path = require("path");
+    const { collectServerHardwareSnapshot } = require("../utils/serverHardwareMetrics");
     let notesRouter = null;
     try {
       notesRouter = require("./notes");

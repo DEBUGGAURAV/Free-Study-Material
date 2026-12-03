@@ -4,6 +4,24 @@ const DEFAULT_CLUSTER_URLS = [
   "https://freestudymaterial2.onrender.com",
 ];
 
+const CANONICAL_NODE_ORDER = new Map([
+  ["freestudymaterial.onrender.com", 0],
+  ["freestudymaterial1.onrender.com", 1],
+  ["freestudymaterial2.onrender.com", 2],
+]);
+
+function sortCanonicalClusterUrls(urls = []) {
+  return [...urls].sort((a, b) => {
+    let hostA = "";
+    let hostB = "";
+    try { hostA = new URL(a).hostname.toLowerCase(); } catch {}
+    try { hostB = new URL(b).hostname.toLowerCase(); } catch {}
+    const rankA = CANONICAL_NODE_ORDER.has(hostA) ? CANONICAL_NODE_ORDER.get(hostA) : 99;
+    const rankB = CANONICAL_NODE_ORDER.has(hostB) ? CANONICAL_NODE_ORDER.get(hostB) : 99;
+    return rankA - rankB;
+  });
+}
+
 function normalizeOrigin(value) {
   try {
     const url = new URL(String(value || "").trim());
@@ -20,7 +38,9 @@ function getBackendClusterUrls() {
     .map(normalizeOrigin)
     .filter(Boolean);
 
-  if (configuredUrls.length >= 3) return [...new Set(configuredUrls)];
+  if (configuredUrls.length >= 3) {
+    return sortCanonicalClusterUrls([...new Set(configuredUrls)]);
+  }
 
   const fallbackUrl =
     process.env.CLIENT_URL ||
@@ -34,7 +54,7 @@ function getBackendClusterUrls() {
   const result = [];
   if (configuredUrls.length > 0) {
     result.push(...configuredUrls);
-  } else if (normalizedFallback) {
+  } else if (normalizedFallback && !normalizedFallback.includes("pages.dev")) {
     result.push(normalizedFallback);
   }
 
@@ -44,7 +64,7 @@ function getBackendClusterUrls() {
     }
   }
 
-  return result.length >= 3 ? result : DEFAULT_CLUSTER_URLS;
+  return sortCanonicalClusterUrls(result.length >= 3 ? [...new Set(result)] : DEFAULT_CLUSTER_URLS);
 }
 
 module.exports = { getBackendClusterUrls, DEFAULT_CLUSTER_URLS };

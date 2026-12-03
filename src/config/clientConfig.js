@@ -29,6 +29,11 @@ export const DEFAULT_CLUSTER_URLS = [
 ];
 
 export const BACKEND_CLUSTER_URLS = (() => {
+  const canonicalRank = new Map([
+    ["freestudymaterial.onrender.com", 0],
+    ["freestudymaterial1.onrender.com", 1],
+    ["freestudymaterial2.onrender.com", 2],
+  ]);
   const envUrls = (import.meta.env.VITE_BACKEND_CLUSTER_URLS || "")
     .split(",")
     .map((url) => {
@@ -47,7 +52,16 @@ export const BACKEND_CLUSTER_URLS = (() => {
       merged.push(def);
     }
   }
-  return merged.length > 0 ? merged : DEFAULT_CLUSTER_URLS;
+  const list = merged.length > 0 ? merged : DEFAULT_CLUSTER_URLS;
+  return [...list].sort((a, b) => {
+    let ha = "";
+    let hb = "";
+    try { ha = new URL(a).hostname.toLowerCase(); } catch {}
+    try { hb = new URL(b).hostname.toLowerCase(); } catch {}
+    const ra = canonicalRank.has(ha) ? canonicalRank.get(ha) : 99;
+    const rb = canonicalRank.has(hb) ? canonicalRank.get(hb) : 99;
+    return ra - rb;
+  });
 })();
 
 /**

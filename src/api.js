@@ -532,23 +532,41 @@ if (typeof window !== "undefined") {
   refreshStorageEstimate();
 }
 
-function cleanGpuRendererString(rawRenderer = "") {
+export function cleanGpuRendererString(rawRenderer = "") {
   if (!rawRenderer || typeof rawRenderer !== "string") return "";
   let s = rawRenderer.trim();
-  // Clean verbose ANGLE wrapper: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 (0x000025A2) Direct3D11 vs_5_0 ps_5_0, D3D11)"
-  const angleMatch = s.match(/^ANGLE\s*\(([^,]+),\s*([^,)]+)/i);
-  if (angleMatch) {
-    s = angleMatch[2].trim();
+  if (!s) return "";
+  if (/^brave$/i.test(s)) return "Privacy-Masked GPU (Brave)";
+
+  // Unwrap full outer ANGLE(...) safely without truncating on inner "(R)" or "(TM)"
+  if (/^ANGLE\s*\(/i.test(s)) {
+    const startIdx = s.indexOf("(");
+    const endIdx = s.lastIndexOf(")");
+    let inner = endIdx > startIdx ? s.slice(startIdx + 1, endIdx).trim() : s.slice(startIdx + 1).trim();
+    const firstComma = inner.indexOf(",");
+    if (firstComma !== -1) {
+      const afterVendor = inner.slice(firstComma + 1).trim();
+      if (afterVendor) inner = afterVendor;
+    }
+    s = inner;
   }
+
   s = s
+    .replace(/^ANGLE\s+Metal\s+Renderer:\s*/i, "")
+    .replace(/,\s*(D3D\d+|Direct3D\d*|OpenGL.*|Vulkan.*|Metal.*|Unspecified Version)$/i, "")
     .replace(/\s*\(0x[0-9a-fA-F]+\)/g, "")
     .replace(/\s*Direct3D\d+.*$/i, "")
-    .replace(/\s*OpenGL.*$/i, "")
+    .replace(/\s*OpenGL(?:\s+ES)?\s*[0-9.]*.*$/i, "")
     .replace(/\s*Vulkan.*$/i, "")
     .replace(/\s*vs_\d+_\d+.*$/i, "")
-    .replace(/\(R\)|\(TM\)|™|®/gi, "")
+    .replace(/\((?:R|TM)\)/gi, "")
+    .replace(/[™®]/g, "")
+    .replace(/\((?:R|TM)$/i, "")
     .replace(/\s+/g, " ")
     .trim();
+
+  if (/^intel$/i.test(s)) return "Intel Graphics";
+  if (/^adreno$/i.test(s)) return "Adreno GPU";
   return s.slice(0, 80);
 }
 
@@ -699,7 +717,7 @@ export function getClientDeviceSpecs(forceRefresh = false) {
     let memoryGB = rawMemoryGB;
     let memoryLabel = "";
     if (hasDeviceMemoryApi) {
-      memoryLabel = memoryCapped ? `${rawMemoryGB} GB+ RAM (Browser Cap)` : `${rawMemoryGB} GB RAM`;
+      memoryLabel = memoryCapped ? `${rawMemoryGB}+ GB RAM (Browser Cap)` : `${rawMemoryGB} GB RAM`;
     } else if (isMacDesktop) {
       memoryLabel = "Unified Memory (Hidden by Safari/Firefox)";
     } else if (isIphone || isIpad) {
@@ -889,10 +907,16 @@ export function getClientDeviceSpecs(forceRefresh = false) {
     } catch (_) {}
     const language = navigator.language || (Array.isArray(navigator.languages) ? navigator.languages[0] : "") || "";
 
-    // Architecture display
-    const architecture = chArch
-      ? (chBitness ? `${chArch} (${chBitness}-bit)` : chArch)
-      : (/Win64|x64|x86_64|WOW64/i.test(ua) ? "x86 (64-bit)" : (/aarch64|arm64/i.test(ua) ? "arm (64-bit)" : ""));
+    // Architecture display (avoid double nested parentheses)
+    const cleanArchName =
+      chArch.toLowerCase() === "x86" && chBitness === "64"
+        ? "x64"
+        : chArch.toLowerCase() === "arm" && chBitness === "64"
+          ? "ARM64"
+          : chArch;
+    const architecture = cleanArchName
+      ? (cleanArchName === "ARM64" ? "ARM64" : (chBitness ? `${cleanArchName} (${chBitness}-bit)` : cleanArchName))
+      : (/Win64|x64|x86_64|WOW64/i.test(ua) ? "x64 (64-bit)" : (/aarch64|arm64/i.test(ua) ? "ARM64" : ""));
 
     // 3. Assemble clear, accurate human device name
     let deviceName = "";
@@ -2138,7 +2162,7 @@ export const api = {
           for (const n of enriched) {
             if (n && n.url && n.isEnabled !== false) {
               totalClusterLimitMB += Number(n.hardware?.containerLimitMB || n.hardware?.ramLimitMB || 512);
-              totalClusterUsedMB += Number(n.hardware?.rssMB || 0);
+              totalClusterUsedMB += Number(n.hardware?.containerUsedMB ?? n.hardware?.rssMB ?? 0);
             }
           }
 
