@@ -1283,11 +1283,17 @@ router.get("/:id/access", downloadLimiter, authenticateToken, async (req, res) =
     // 🔒 Enforce Maintenance Mode even on Cloudflare Edge Cache HITs
     if (!callerIsAdmin) {
       try {
-        const { isMaintenanceActive } = require("../middleware/maintenance");
+        const { isMaintenanceActive, sendMaintenance503 } = require("../middleware/maintenance");
         if (typeof isMaintenanceActive === "function" && isMaintenanceActive()) {
+          if (typeof sendMaintenance503 === "function") {
+            return sendMaintenance503(res, "Platform is currently in scheduled maintenance mode.");
+          }
+          res.setHeader("X-FSM-Maintenance", "1");
+          res.setHeader("Cache-Control", "no-store");
           return res.status(503).json({
             success: false,
             maintenance: true,
+            maintenanceMode: true,
             message: "Platform is currently in scheduled maintenance mode.",
           });
         }
@@ -2002,6 +2008,26 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
 
     if (note.isVisible === false && !isAdminUser(requestingUser)) {
       return res.status(404).json({ success: false, message: "Note not found in cloud vault." });
+    }
+
+    // 🔒 STRICT MAINTENANCE MODE LOCKDOWN ON PDF STREAMING (Blocks BOTH online reading & downloads for non-admins!)
+    if (!isAdminUser(requestingUser)) {
+      try {
+        const { isMaintenanceActive, sendMaintenance503 } = require("../middleware/maintenance");
+        if (typeof isMaintenanceActive === "function" && isMaintenanceActive()) {
+          if (typeof sendMaintenance503 === "function") {
+            return sendMaintenance503(res, "Platform is currently in scheduled maintenance mode. Notes reading & downloads are temporarily paused.");
+          }
+          res.setHeader("X-FSM-Maintenance", "1");
+          res.setHeader("Cache-Control", "no-store");
+          return res.status(503).json({
+            success: false,
+            maintenance: true,
+            maintenanceMode: true,
+            message: "Platform is currently in scheduled maintenance mode. Notes reading & downloads are temporarily paused.",
+          });
+        }
+      } catch (_) {}
     }
 
     // 🛡️ ANTI-CONSOLE-COPY & ANTI-HOTLINKING SECURITY SHIELD: Block unauthorized third-party cross-site embeds

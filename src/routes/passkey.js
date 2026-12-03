@@ -19,7 +19,7 @@ const { JWT_SECRET, authenticateToken, setAuthCookie } = require("../middleware/
 const { getClientIp, authLimiter } = require("../middleware/rateLimit");
 const { decryptUserObject } = require("../utils/cryptoVault");
 const { sendTelegramAuthNotice } = require("../services/emailService");
-const { isMaintenanceActive } = require("../middleware/maintenance");
+const { isMaintenanceActive, sendMaintenance503 } = require("../middleware/maintenance");
 const { ramCache } = require("../utils/ramCache");
 const { getCachedUserByEmailFromTurso } = require("../services/tursoUserCacheService");
 const {
@@ -298,11 +298,10 @@ router.get("/register-options", authenticateToken, async (req, res) => {
 
     // 🔒 Maintenance Mode Guard: Only administrators can enroll or modify passkeys
     if (isMaintenanceActive() && !isAdmin) {
-      return res.status(503).json({
-        success: false,
-        maintenance: true,
-        message: "Passkey registration is paused during scheduled server maintenance. Only platform administrators are permitted.",
-      });
+      return sendMaintenance503(
+        res,
+        "Passkey registration is paused during scheduled server maintenance. Only platform administrators are permitted."
+      );
     }
 
     const userData = resolvedUser || userDoc.data() || {};
@@ -382,11 +381,10 @@ router.post("/register-verify", authenticateToken, async (req, res) => {
 
     // 🔒 Maintenance Mode Guard
     if (isMaintenanceActive() && !isAdmin) {
-      return res.status(503).json({
-        success: false,
-        maintenance: true,
-        message: "Passkey registration is paused during scheduled server maintenance. Only platform administrators are permitted.",
-      });
+      return sendMaintenance503(
+        res,
+        "Passkey registration is paused during scheduled server maintenance. Only platform administrators are permitted."
+      );
     }
 
     let challengeKey = `reg_${req.user.id}`;
@@ -941,11 +939,10 @@ router.post("/login-verify", authLimiter, async (req, res) => {
 
     // 🔒 Maintenance Mode Guard: Block student login; allow only platform administrators
     if (isMaintenanceActive() && !isMaintenancePermitted) {
-      return res.status(503).json({
-        success: false,
-        maintenance: true,
-        message: "Student authentication is paused during scheduled server maintenance. Only platform administrators are allowed.",
-      });
+      return sendMaintenance503(
+        res,
+        "Student authentication is paused during scheduled server maintenance. Only platform administrators are allowed."
+      );
     }
 
     // Ensure userRecord fields (like mobile) are always decrypted before JWT & Telegram notice

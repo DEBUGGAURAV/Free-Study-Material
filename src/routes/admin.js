@@ -322,9 +322,22 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
   try {
     if (!db) return res.json({ success: true, users: [], totalCount: 0 });
 
-    const { page = 1, limit = 10, search = "", status = "" } = req.query;
-    const pageNum = parseInt(page, 10) || 1;
-    const pageLimit = parseInt(limit, 10) || 10;
+    const {
+      page = 1,
+      limit = 10,
+      search = "",
+      status = "",
+      role = "",
+      downloadPerm = "",
+      branch = "",
+      year = "",
+      mobileStatus = "",
+      device = "",
+      authProvider = "",
+      sort = "newest",
+    } = req.query;
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const pageLimit = Math.min(500, Math.max(1, parseInt(limit, 10) || 10));
 
     let snap;
     try {
@@ -562,33 +575,164 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
       return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
     });
 
-    // 🟢 Calculate global presence counts BEFORE search & status filters so the badge always reflects true platform-wide online count!
+    // Helper predicates for consistent global facets & server-side filtering
+    const hasReadableMobileVal = (u) => {
+      const m = String(u?.mobile || "").trim();
+      if (!m || m.startsWith("enc_gcm:")) return false;
+      const low = m.toLowerCase();
+      return low !== "n/a" && low !== "not set" && low !== "none" && low !== "null";
+    };
+    const normalizeFacetVal = (v) => {
+      const s = String(v || "").trim();
+      if (!s) return "";
+      const low = s.toLowerCase();
+      if (low === "n/a" || low === "none" || low === "year n/a" || low === "general") return "";
+      return s;
+    };
+
+    // 🟢 Calculate global presence & filter facet counts BEFORE applying filters so badges & dropdowns reflect ALL platform users!
+    const totalAllUsers = users.length;
     const totalOnlineCount = users.filter((u) => u.isOnline).length;
     const totalRecentlyActiveCount = users.filter((u) => u.isOnline || u.isRecentlyActive).length;
+    const downloadAllowedCount = users.filter((u) => Boolean(u.canDownloadNotes)).length;
+    const downloadLockedCount = totalAllUsers - downloadAllowedCount;
+    const blockedCount = users.filter((u) => Boolean(u.isBlocked)).length;
+    const immuneCount = users.filter((u) => Boolean(u.neverPurge)).length;
+    const expiringCount = users.filter((u) => !u.neverPurge && (u.daysRemaining ?? 90) <= 30).length;
+    const missingMobileCount = users.filter((u) => !hasReadableMobileVal(u)).length;
+    const passkeyUsersCount = users.filter((u) => (Number(u.passkeysCount) || 0) > 0).length;
+    const mobileDeviceCount = users.filter((u) => Boolean(u.deviceSpecs?.isMobile)).length;
+    const desktopDeviceCount = users.filter((u) => Boolean(u.deviceSpecs && !u.deviceSpecs.isMobile)).length;
 
-    if (search && search.trim() !== "") {
-      const q = search.trim().toLowerCase();
+    const branchMap = new Map();
+    const yearMap = new Map();
+    for (const u of users) {
+      const br = normalizeFacetVal(u.branch);
+      if (br && !branchMap.has(br.toLowerCase())) branchMap.set(br.toLowerCase(), br);
+      const yr = normalizeFacetVal(u.year);
+      if (yr && !yearMap.has(yr.toLowerCase())) yearMap.set(yr.toLowerCase(), yr);
+    }
+    const facetBranches = Array.from(branchMap.values()).sort((a, b) => a.localeCompare(b));
+    const facetYears = Array.from(yearMap.values()).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    // 1. Expanded search across identity, academic, contact & network fields
+    if (search && String(search).trim() !== "") {
+      const q = String(search).trim().toLowerCase();
       users = users.filter((u) =>
         (u.name && u.name.toLowerCase().includes(q)) ||
         (u.email && u.email.toLowerCase().includes(q)) ||
         (u.mobile && u.mobile.toLowerCase().includes(q)) ||
-        (u.college && u.college.toLowerCase().includes(q))
+        (u.college && u.college.toLowerCase().includes(q)) ||
+        (u.branch && u.branch.toLowerCase().includes(q)) ||
+        (u.course && u.course.toLowerCase().includes(q)) ||
+        (u.year && u.year.toLowerCase().includes(q)) ||
+        (u.semester && String(u.semester).toLowerCase().includes(q)) ||
+        (u.rollNumber && String(u.rollNumber).toLowerCase().includes(q)) ||
+        (u.lastIp && String(u.lastIp).toLowerCase().includes(q)) ||
+        (u.lastLocation && String(u.lastLocation).toLowerCase().includes(q))
       );
     }
 
-    // Status query filter (supports online, recent, blocked, active, immune, expiring)
-    if (status === "online") {
+    // 2. Role filter (student, half_admin, admin, master)
+    const cleanRole = String(role || "").trim().toLowerCase();
+    if (cleanRole && cleanRole !== "all") {
+      if (cleanRole === "master") {
+        users = users.filter((u) => Boolean(u.isMainAdmin));
+      } else if (cleanRole === "admin") {
+        users = users.filter((u) => u.role === "admin");
+      } else if (cleanRole === "half_admin") {
+        users = users.filter((u) => u.role === "half_admin");
+      } else if (cleanRole === "student") {
+        users = users.filter((u) => u.role !== "admin" && u.role !== "half_admin" && !u.isMainAdmin);
+      }
+    }
+
+    // 3. Status query filter (online, recent, blocked, active, immune, expiring, download_allowed, download_locked)
+    const cleanStatus = String(status || "").trim().toLowerCase();
+    if (cleanStatus === "online") {
       users = users.filter((u) => u.isOnline);
-    } else if (status === "recent") {
+    } else if (cleanStatus === "recent") {
       users = users.filter((u) => u.isOnline || u.isRecentlyActive);
-    } else if (status === "blocked") {
+    } else if (cleanStatus === "blocked") {
       users = users.filter((u) => u.isBlocked);
-    } else if (status === "active") {
+    } else if (cleanStatus === "active") {
       users = users.filter((u) => !u.isBlocked);
-    } else if (status === "immune") {
+    } else if (cleanStatus === "immune") {
       users = users.filter((u) => u.neverPurge);
-    } else if (status === "expiring") {
+    } else if (cleanStatus === "expiring") {
       users = users.filter((u) => !u.neverPurge && (u.daysRemaining ?? 90) <= 30);
+    } else if (cleanStatus === "download_allowed") {
+      users = users.filter((u) => Boolean(u.canDownloadNotes));
+    } else if (cleanStatus === "download_locked") {
+      users = users.filter((u) => !u.canDownloadNotes);
+    }
+
+    // 4. Dedicated Download & Print permission filter (allowed | locked)
+    const cleanDownloadPerm = String(downloadPerm || "").trim().toLowerCase();
+    if (cleanDownloadPerm === "allowed") {
+      users = users.filter((u) => Boolean(u.canDownloadNotes));
+    } else if (cleanDownloadPerm === "locked") {
+      users = users.filter((u) => !u.canDownloadNotes);
+    }
+
+    // 5. Academic Branch & Year filters
+    const cleanBranch = String(branch || "").trim().toLowerCase();
+    if (cleanBranch && cleanBranch !== "all") {
+      users = users.filter((u) => String(u.branch || "").trim().toLowerCase() === cleanBranch);
+    }
+    const cleanYear = String(year || "").trim().toLowerCase();
+    if (cleanYear && cleanYear !== "all") {
+      users = users.filter((u) => String(u.year || "").trim().toLowerCase() === cleanYear);
+    }
+
+    // 6. Mobile number availability filter
+    const cleanMobileStatus = String(mobileStatus || "").trim().toLowerCase();
+    if (cleanMobileStatus === "has_mobile") {
+      users = users.filter((u) => hasReadableMobileVal(u));
+    } else if (cleanMobileStatus === "no_mobile") {
+      users = users.filter((u) => !hasReadableMobileVal(u));
+    }
+
+    // 7. Device category filter (mobile | desktop | unknown)
+    const cleanDevice = String(device || "").trim().toLowerCase();
+    if (cleanDevice === "mobile") {
+      users = users.filter((u) => Boolean(u.deviceSpecs?.isMobile));
+    } else if (cleanDevice === "desktop") {
+      users = users.filter((u) => Boolean(u.deviceSpecs && !u.deviceSpecs.isMobile));
+    } else if (cleanDevice === "unknown") {
+      users = users.filter((u) => !u.deviceSpecs);
+    }
+
+    // 8. Auth provider / Passkey security filter
+    const cleanAuth = String(authProvider || "").trim().toLowerCase();
+    if (cleanAuth === "google") {
+      users = users.filter((u) => String(u.authProvider || "").toLowerCase() === "google");
+    } else if (cleanAuth === "email") {
+      users = users.filter((u) => String(u.authProvider || "email").toLowerCase() !== "google");
+    } else if (cleanAuth === "passkey") {
+      users = users.filter((u) => (Number(u.passkeysCount) || 0) > 0);
+    }
+
+    // 9. Sort order (Master Admin stays pinned on default newest sort)
+    const cleanSort = String(sort || "newest").trim().toLowerCase();
+    if (cleanSort === "oldest") {
+      users.sort((a, b) => new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime());
+    } else if (cleanSort === "last_active") {
+      users.sort((a, b) => {
+        if (a.isOnline !== b.isOnline) return a.isOnline ? -1 : 1;
+        return (
+          new Date(b.lastActiveAt || b.lastLoginAt || 0).getTime() -
+          new Date(a.lastActiveAt || a.lastLoginAt || 0).getTime()
+        );
+      });
+    } else if (cleanSort === "name_asc") {
+      users.sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+    } else if (cleanSort === "expiring_soon") {
+      users.sort((a, b) => {
+        const aDays = a.neverPurge ? 999999 : (a.daysRemaining ?? 90);
+        const bDays = b.neverPurge ? 999999 : (b.daysRemaining ?? 90);
+        return aDays - bDays;
+      });
     }
 
     const totalCount = users.length;
@@ -599,8 +743,25 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
       success: true,
       users: paginatedUsers,
       totalCount,
+      totalAllUsers,
       onlineCount: totalOnlineCount,
       recentlyActiveCount: totalRecentlyActiveCount,
+      filterFacets: {
+        totalUsers: totalAllUsers,
+        onlineCount: totalOnlineCount,
+        recentlyActiveCount: totalRecentlyActiveCount,
+        downloadAllowedCount,
+        downloadLockedCount,
+        blockedCount,
+        immuneCount,
+        expiringCount,
+        missingMobileCount,
+        passkeyUsersCount,
+        mobileDeviceCount,
+        desktopDeviceCount,
+        branches: facetBranches,
+        years: facetYears,
+      },
       page: pageNum,
       totalPages: Math.ceil(totalCount / pageLimit),
     });
@@ -4927,7 +5088,13 @@ router.get("/tech-flags", (req, res) => {
   const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}-${flags.enablePdfBranding}-${flags.pdfBrandingSiteUrl}`;
   const etag = `W/"flags-${crypto.createHash("sha1").update(etagSeed).digest("hex").slice(0, 12)}"`;
   res.setHeader("ETag", etag);
-  res.setHeader("Cache-Control", "public, max-age=10, s-maxage=15, stale-while-revalidate=60");
+  // CRITICAL: Never allow Cloudflare Edge or browser proxy to serve stale maintenanceMode=false!
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+  if (isMaint) {
+    res.setHeader("X-Maintenance-Mode", "active");
+  }
   if (req.headers["if-none-match"] === etag) {
     return res.status(304).end();
   }
@@ -5016,13 +5183,14 @@ router.post("/maintenance/toggle", authenticateToken, checkAdminOrPermission("al
 
     applyTechSettings(techSettings);
 
-    // Broadcast maintenance state to all cluster servers
+    // Broadcast maintenance state to all 3 cluster servers (await completion so all nodes lock down in <1s)
+    let clusterSyncReport = [];
     try {
-      broadcastMaintenanceToCluster(techSettings, req);
+      clusterSyncReport = await broadcastMaintenanceToCluster(techSettings, req);
     } catch (_) {}
 
     // Instant Edge Cache Purge + Live SSE Broadcast so all students get maintenance update in <1s
-    purgeEdgeCatalogCache(["/api/admin/tech-flags"]);
+    purgeEdgeCatalogCache(["/api/admin/tech-flags", "/api/notes", "/api/notices"]);
     try {
       const { broadcastCatalogEvent } = require("../services/realtimeEventService");
       broadcastCatalogEvent({
@@ -5036,9 +5204,10 @@ router.post("/maintenance/toggle", authenticateToken, checkAdminOrPermission("al
     return res.json({
       success: true,
       maintenanceMode: techSettings.maintenanceMode,
+      clusterSync: clusterSyncReport,
       message: techSettings.maintenanceMode
-        ? "Maintenance Mode ACTIVATED. Public access paused while hosting remains active."
-        : "Maintenance Mode DEACTIVATED. Platform is now 100% live for all students.",
+        ? "Maintenance Mode ACTIVATED across all cluster nodes. Public access paused while hosting remains active."
+        : "Maintenance Mode DEACTIVATED across all cluster nodes. Platform is now 100% live for all students.",
       settings: techSettings,
     });
   } catch (err) {
@@ -5049,7 +5218,19 @@ router.post("/maintenance/toggle", authenticateToken, checkAdminOrPermission("al
 const CLUSTER_BACKENDS = [
   ...getBackendClusterUrls().reverse(),
 ];
-const CLUSTER_SYNC_SECRET = process.env.CLUSTER_SYNC_SECRET || "";
+const CLUSTER_SYNC_SECRET = (process.env.CLUSTER_SYNC_SECRET || "").trim();
+
+function getEffectiveClusterSyncSecret() {
+  if (CLUSTER_SYNC_SECRET) return CLUSTER_SYNC_SECRET;
+  if (typeof getClusterSyncSecret === "function") {
+    const derived = getClusterSyncSecret();
+    if (derived) return derived;
+  }
+  if (JWT_SECRET) {
+    return crypto.createHmac("sha256", String(JWT_SECRET)).update("fsm_cluster_sync_v1").digest("hex");
+  }
+  return "";
+}
 
 function isValidClusterSyncRequest(req, syncToken) {
   const supplied = req.headers["x-cluster-sync"] || syncToken || "";
@@ -5072,41 +5253,99 @@ function isValidClusterSyncRequest(req, syncToken) {
   });
 }
 
-function broadcastMaintenanceToCluster(payload, req = null) {
-  if (!CLUSTER_SYNC_SECRET) {
-    console.warn("[CLUSTER] CLUSTER_SYNC_SECRET is not configured; maintenance sync was skipped.");
-    return;
+async function broadcastMaintenanceToCluster(payload, req = null) {
+  const syncSecret = getEffectiveClusterSyncSecret();
+  if (!syncSecret) {
+    console.warn("[CLUSTER] No CLUSTER_SYNC_SECRET or JWT_SECRET available; maintenance sync skipped.");
+    return [];
   }
-  for (const origin of CLUSTER_BACKENDS) {
-    try {
-      fetch(`${origin}/api/admin/maintenance/sync`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Cluster-Sync": CLUSTER_SYNC_SECRET,
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(3500),
-      }).catch(() => {});
-    } catch (_) {}
-  }
+
+  // Normalize payload so receiver ALWAYS gets both canonical & legacy field names
+  const resolvedActive =
+    payload?.active !== undefined
+      ? Boolean(payload.active)
+      : payload?.maintenanceMode !== undefined
+        ? Boolean(payload.maintenanceMode)
+        : undefined;
+  const resolvedTitle = payload?.title ?? payload?.maintenanceTitle;
+  const resolvedMessage = payload?.message ?? payload?.maintenanceMessage;
+  const resolvedEstimatedEnd = payload?.estimatedEnd ?? payload?.maintenanceEstimatedEnd;
+
+  const normalizedPayload = {
+    ...payload,
+    ...(resolvedActive !== undefined ? { active: resolvedActive, maintenanceMode: resolvedActive } : {}),
+    ...(resolvedTitle !== undefined ? { title: resolvedTitle, maintenanceTitle: resolvedTitle } : {}),
+    ...(resolvedMessage !== undefined ? { message: resolvedMessage, maintenanceMessage: resolvedMessage } : {}),
+    ...(resolvedEstimatedEnd !== undefined
+      ? { estimatedEnd: resolvedEstimatedEnd, maintenanceEstimatedEnd: resolvedEstimatedEnd }
+      : {}),
+  };
+
+  const selfHost = (process.env.RENDER_EXTERNAL_HOSTNAME || "").toLowerCase().trim();
+  const results = await Promise.all(
+    CLUSTER_BACKENDS.map(async (origin) => {
+      if (selfHost && origin.toLowerCase().includes(selfHost)) {
+        return { origin, status: "local_applied" };
+      }
+      try {
+        const res = await fetch(`${origin}/api/admin/maintenance/sync`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Cluster-Sync": syncSecret,
+          },
+          body: JSON.stringify(normalizedPayload),
+          signal: AbortSignal.timeout(3500),
+        });
+        return { origin, status: res.ok ? "synced" : `http_${res.status}` };
+      } catch (err) {
+        return { origin, status: `error:${err?.name || "timeout"}` };
+      }
+    })
+  );
+  return results;
 }
 
 /**
  * POST /api/admin/maintenance/sync
- * Connects and synchronizes Server #3 (and all cluster nodes) with maintenance state
+ * Connects and synchronizes ALL cluster nodes (Node #1, #2, #3) with maintenance & tech controls state
  */
 router.post("/maintenance/sync", (req, res) => {
   try {
-    const { active, title, message, estimatedEnd, syncToken, enablePdfBranding, pdfBrandingSiteUrl } = req.body || {};
+    const body = req.body || {};
+    const {
+      active,
+      maintenanceMode,
+      title,
+      maintenanceTitle,
+      message,
+      maintenanceMessage,
+      estimatedEnd,
+      maintenanceEstimatedEnd,
+      allowNotesDownload,
+      downloadSchedule,
+      downloadDisabledReason,
+      syncToken,
+      enablePdfBranding,
+      pdfBrandingSiteUrl,
+    } = body;
+
     if (!isValidClusterSyncRequest(req, syncToken)) {
       return res.status(401).json({ success: false, message: "Unauthorized cluster sync" });
     }
 
-    if (active !== undefined) techSettings.maintenanceMode = Boolean(active);
-    if (title) techSettings.maintenanceTitle = title;
-    if (message) techSettings.maintenanceMessage = message;
-    if (estimatedEnd !== undefined) techSettings.maintenanceEstimatedEnd = estimatedEnd;
+    const nextActive = active !== undefined ? active : maintenanceMode;
+    const nextTitle = title || maintenanceTitle;
+    const nextMessage = message || maintenanceMessage;
+    const nextEstimatedEnd = estimatedEnd !== undefined ? estimatedEnd : maintenanceEstimatedEnd;
+
+    if (nextActive !== undefined) techSettings.maintenanceMode = Boolean(nextActive);
+    if (nextTitle) techSettings.maintenanceTitle = nextTitle;
+    if (nextMessage) techSettings.maintenanceMessage = nextMessage;
+    if (nextEstimatedEnd !== undefined) techSettings.maintenanceEstimatedEnd = nextEstimatedEnd;
+    if (allowNotesDownload !== undefined) techSettings.allowNotesDownload = Boolean(allowNotesDownload);
+    if (downloadSchedule !== undefined) techSettings.downloadSchedule = downloadSchedule;
+    if (downloadDisabledReason !== undefined) techSettings.downloadDisabledReason = downloadDisabledReason;
     if (enablePdfBranding !== undefined) techSettings.enablePdfBranding = Boolean(enablePdfBranding);
     if (pdfBrandingSiteUrl !== undefined) {
       techSettings.pdfBrandingSiteUrl = String(pdfBrandingSiteUrl || "").trim().slice(0, 120);
@@ -5127,8 +5366,9 @@ router.post("/maintenance/sync", (req, res) => {
 });
 
 function broadcastNodeToggleToCluster(nodeId, isEnabled, req = null) {
-  if (!CLUSTER_SYNC_SECRET) {
-    console.warn("[CLUSTER] CLUSTER_SYNC_SECRET is not configured; node-state sync was skipped.");
+  const syncSecret = getEffectiveClusterSyncSecret();
+  if (!syncSecret) {
+    console.warn("[CLUSTER] No CLUSTER_SYNC_SECRET or JWT_SECRET available; node-state sync was skipped.");
     return;
   }
   for (const origin of CLUSTER_BACKENDS) {
@@ -5137,7 +5377,7 @@ function broadcastNodeToggleToCluster(nodeId, isEnabled, req = null) {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-Cluster-Sync": CLUSTER_SYNC_SECRET,
+          "X-Cluster-Sync": syncSecret,
         },
         body: JSON.stringify({ nodeId, isEnabled }),
         signal: AbortSignal.timeout(3500),

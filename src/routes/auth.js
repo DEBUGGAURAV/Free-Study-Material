@@ -201,7 +201,7 @@ function isGmail(email) {
   return result.isValid;
 }
 
-const { isMaintenanceActive } = require("../middleware/maintenance");
+const { isMaintenanceActive, sendMaintenance503 } = require("../middleware/maintenance");
 
 /**
  * Maintenance Mode Guard:
@@ -209,11 +209,10 @@ const { isMaintenanceActive } = require("../middleware/maintenance");
  */
 function rejectIfMaintenanceActive(res, actionLabel = "This action") {
   if (isMaintenanceActive()) {
-    res.status(503).json({
-      success: false,
-      maintenance: true,
-      message: `${actionLabel} is temporarily paused while platform maintenance is active. Student operations are disabled. Only platform administrators are permitted.`,
-    });
+    sendMaintenance503(
+      res,
+      `${actionLabel} is temporarily paused while platform maintenance is active. Student operations are disabled. Only platform administrators are permitted.`
+    );
     return true;
   }
   return false;
@@ -1335,11 +1334,10 @@ router.post("/google", authLimiter, async (req, res) => {
       if (isMaintenanceActive()) {
         const isAdmin = verifiedEmail === MAIN_ADMIN_EMAIL || ADMIN_ALIASES.includes(verifiedEmail) || userData.role === "admin" || userData.role === "half_admin";
         if (!isAdmin) {
-          return res.status(503).json({
-            success: false,
-            maintenance: true,
-            message: "Platform is currently under scheduled maintenance. Student Google sign-in is paused. Only administrators are permitted.",
-          });
+          return sendMaintenance503(
+            res,
+            "Platform is currently under scheduled maintenance. Student Google sign-in is paused. Only administrators are permitted."
+          );
         }
       }
 
@@ -1444,11 +1442,10 @@ router.post("/google", authLimiter, async (req, res) => {
 
     // New User -> Prompt for Mobile Number & College to complete profile (NO OTP)
     if (isMaintenanceActive()) {
-      return res.status(503).json({
-        success: false,
-        maintenance: true,
-        message: "Student registration is temporarily paused during scheduled maintenance. Only platform administrators are permitted.",
-      });
+      return sendMaintenance503(
+        res,
+        "Student registration is temporarily paused during scheduled maintenance. Only platform administrators are permitted."
+      );
     }
 
     const signupToken = jwt.sign(
@@ -2035,11 +2032,10 @@ router.post("/login", authLimiter, async (req, res) => {
     if (isMaintenanceActive()) {
       const isAdminRole = isMainAdminAlias || (userRecord && (userRecord.role === "admin" || userRecord.role === "half_admin" || userRecord.email === MAIN_ADMIN_EMAIL));
       if (!isAdminRole) {
-        return res.status(503).json({
-          success: false,
-          maintenance: true,
-          message: "Platform is currently in maintenance mode. Student login is paused. Only platform administrators are permitted to sign in.",
-        });
+        return sendMaintenance503(
+          res,
+          "Platform is currently in maintenance mode. Student login is paused. Only platform administrators are permitted to sign in."
+        );
       }
     }
 

@@ -2005,14 +2005,9 @@ export default function App() {
   }, [showAllNotes, notes, sortBy]);
 
   const isAdminUser = currentUser?.role === "admin" || currentUser?.role === "half_admin" || isMasterAdminUser(currentUser);
-  const hasBypassParam =
-    typeof window !== "undefined" &&
-    (window.location.search.includes("admin_bypass") ||
-      window.location.search.includes("bypass") ||
-      (typeof sessionStorage !== "undefined" && Boolean(sessionStorage.getItem("admin_bypass"))));
 
-  // 🛠️ Full-Screen Maintenance Curtain: Site remains 100% hosted, public access paused, admin portal accessible
-  if (maintenanceState.active && !isAdminUser && !hasBypassParam) {
+  // 🛠️ Full-Screen Maintenance Curtain: Site remains 100% hosted, public access paused, only authenticated admins bypass
+  if (maintenanceState.active && !isAdminUser) {
     return (
       <div
         style={{

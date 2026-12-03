@@ -76,6 +76,27 @@ function isTrustedOrigin(origin) {
   return false;
 }
 
+/**
+ * Detects intentional HTTP 503 Maintenance Mode responses so Cloudflare NEVER treats
+ * maintenance lockdown as a dead server or fails over to another cluster node!
+ */
+async function isMaintenanceLockResponse(res) {
+  if (!res || res.status !== 503) return false;
+  if (res.headers.get("x-fsm-maintenance") === "1" || res.headers.get("x-maintenance-mode") === "active") {
+    return true;
+  }
+  const ct = (res.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("application/json")) {
+    try {
+      const data = await res.clone().json();
+      if (data && (data.maintenance === true || data.maintenanceMode === true)) {
+        return true;
+      }
+    } catch (_) {}
+  }
+  return false;
+}
+
 function timingSafeStringEqual(a, b) {
   if (!a || !b || typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
   let diff = 0;
@@ -244,7 +265,7 @@ export async function onRequest(context) {
               lastAuthDenyRes = accessRes;
               continue;
             }
-            if (accessRes.status >= 400 && accessRes.status < 500) {
+            if ((accessRes.status >= 400 && accessRes.status < 500) || (await isMaintenanceLockResponse(accessRes))) {
               const denyHeaders = new Headers(accessRes.headers);
               denyHeaders.set("Cache-Control", "no-store");
               if (reqOrigin && isTrustedOrigin(reqOrigin)) {
@@ -328,13 +349,13 @@ export async function onRequest(context) {
     } catch (_) {}
   }
 
-  // 1.2 ⚡ Zero-Load Edge Catalog Cache for Public Guest Reads (/api/notes, /api/notices, /api/admin/tech-flags)
+  // 1.2 ⚡ Zero-Load Edge Catalog Cache for Public Guest Reads (/api/notes, /api/notices)
+  // CRITICAL: /api/admin/tech-flags is intentionally EXCLUDED so maintenanceMode changes apply instantly!
   const PUBLIC_CATALOG_PATHS = new Set([
     "/api/notes",
     "/api/notices",
     "/api/notes/branches",
     "/api/notes/subjects",
-    "/api/admin/tech-flags",
   ]);
   const wantsCatalogPurge = (request.method === "PURGE" || url.searchParams.get("purge") === "1") && PUBLIC_CATALOG_PATHS.has(url.pathname) && Boolean(edgeCache);
   const authorizedCatalogPurge = wantsCatalogPurge && isAuthorizedCatalogPurge(request, env);
@@ -585,8 +606,21 @@ export async function onRequest(context) {
       }
 
       // If backend returns 502/503/504 (or suspended, or server down 520-526, or explicitly disabled by admin), auto-failover
-      // NOTE: Never treat 401/403/404 HTML responses as "server down" (prevents poisoning all healthy backends!)
+      // CRITICAL: Intentional HTTP 503 Maintenance Lockdown is NEVER "server down" — return immediately without failover!
       const contentType = (response.headers.get("content-type") || "").toLowerCase();
+      const isIntentionalMaintenance = await isMaintenanceLockResponse(response);
+      if (isIntentionalMaintenance) {
+        unhealthyOrigins.delete(origin);
+        const maintHeaders = new Headers(response.headers);
+        maintHeaders.set("Cache-Control", "no-store, no-cache, must-revalidate");
+        if (reqOrigin && isTrustedOrigin(reqOrigin)) {
+          maintHeaders.set("Access-Control-Allow-Origin", reqOrigin);
+          maintHeaders.set("Access-Control-Allow-Credentials", "true");
+        } else {
+          maintHeaders.set("Access-Control-Allow-Origin", "*");
+        }
+        return new Response(response.body, { status: 503, headers: maintHeaders });
+      }
       const isServerDown =
         (response.status >= 500 && response.status <= 504) ||
         (response.status >= 520 && response.status <= 526) ||

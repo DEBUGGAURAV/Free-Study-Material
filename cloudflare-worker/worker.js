@@ -48,6 +48,24 @@ function hasStrongSessionCredential(request) {
   return hasJwtBearer || hasSessionCookie;
 }
 
+// 🛡️ Detect intentional HTTP 503 Maintenance Lockdown so Worker NEVER fails over or serves cached PDFs!
+async function isMaintenanceLockResponse(res) {
+  if (!res || res.status !== 503) return false;
+  if (res.headers.get('x-fsm-maintenance') === '1' || res.headers.get('x-maintenance-mode') === 'active') {
+    return true;
+  }
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('application/json')) {
+    try {
+      const data = await res.clone().json();
+      if (data && (data.maintenance === true || data.maintenanceMode === true)) {
+        return true;
+      }
+    } catch (_) {}
+  }
+  return false;
+}
+
 // 🛡️ Prevent unauthenticated Cache-Busting DoS via public GET ?purge=1, PURGE, or DELETE
 function isAuthorizedPurgeRequest(request, env) {
   const configuredSecret = (env?.CF_WORKER_SECRET || '').trim();
@@ -470,11 +488,11 @@ export default {
                 accessVerified = true;
                 break;
               }
-              if (accessResponse.status >= 400 && accessResponse.status < 500) {
-                // Intentional denial (401/403/404) — NEVER mark origin down, return immediately!
+              if ((accessResponse.status >= 400 && accessResponse.status < 500) || (await isMaintenanceLockResponse(accessResponse))) {
+                // Intentional denial (401/403/404) OR 503 Maintenance Lockdown — NEVER mark origin down & NEVER serve cached PDF!
                 markOriginUp(accOrigin);
                 const headers = new Headers(accessResponse.headers);
-                headers.set('Cache-Control', 'no-store');
+                headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
                 applyCors(headers, request);
                 return new Response(accessResponse.body, {
                   status: accessResponse.status,
@@ -488,18 +506,16 @@ export default {
           }
 
           if (!accessVerified) {
-            // Fail closed on downloads or if all origin nodes are unreachable so locks/revocations are never bypassed
-            if (url.searchParams.get('download') === '1') {
-              const headers = new Headers({
-                'Content-Type': 'application/json',
-                'Cache-Control': 'no-store',
-              });
-              applyCors(headers, request);
-              return new Response(JSON.stringify({
-                success: false,
-                message: 'Could not verify download permission right now. Please retry in a moment.',
-              }), { status: 503, headers });
-            }
+            // CRITICAL: Fail closed on BOTH downloads AND online reading so maintenance/revocations can NEVER be bypassed via Edge Cache HIT!
+            const headers = new Headers({
+              'Content-Type': 'application/json',
+              'Cache-Control': 'no-store, no-cache, must-revalidate',
+            });
+            applyCors(headers, request);
+            return new Response(JSON.stringify({
+              success: false,
+              message: 'Could not verify document access permission right now. Please retry in a moment.',
+            }), { status: 503, headers });
           }
         }
 
@@ -597,9 +613,15 @@ export default {
           const cType = (res.headers.get('content-type') || '').toLowerCase();
           const routingHeader = res.headers.get('x-render-routing') || '';
 
-          // 🛡️ Intentional 4xx responses (403 Download Locked/Paused, 404 Not Found):
-          // NEVER mark a healthy Render node down. On 401, still check remaining updated nodes before denying
-          // in case a lagging node rejected a token accepted by newer cluster nodes!
+          // 🛡️ Intentional 4xx (403/404) OR 503 Maintenance Lockdown:
+          // NEVER mark a healthy Render node down and NEVER failover to another node on Maintenance Mode!
+          if (await isMaintenanceLockResponse(res)) {
+            markOriginUp(curOrigin);
+            const maintHeaders = new Headers(res.headers);
+            maintHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+            applyCors(maintHeaders, request);
+            return new Response(res.body, { status: 503, headers: maintHeaders });
+          }
           if (res.status === 403 || res.status === 404) {
             markOriginUp(curOrigin);
             originRes = res;
@@ -792,12 +814,12 @@ export default {
 
     // 4.5. ⚡ Zero-Load Edge Catalog Cache for Public Read-Only Endpoints (0 Render CPU & 0 DB Reads!)
     // Strictly skips caching whenever Authorization or session/admin cookies are present so Admin hidden notes never leak!
+    // CRITICAL: /api/admin/tech-flags is EXCLUDED so maintenanceMode changes apply instantaneously across all students!
     const PUBLIC_CATALOG_PATHS = new Set([
       '/api/notes',
       '/api/notices',
       '/api/notes/branches',
       '/api/notes/subjects',
-      '/api/admin/tech-flags',
     ]);
     if (PUBLIC_CATALOG_PATHS.has(url.pathname)) {
       const cache = caches.default;
@@ -913,6 +935,15 @@ export default {
         const originRes = await fetch(new Request(originReqUrl.toString(), request));
 
         const routingHeader = originRes.headers.get('x-render-routing') || '';
+        // CRITICAL: Never treat intentional 503 Maintenance Lockdown as a suspended/down origin!
+        if (await isMaintenanceLockResponse(originRes)) {
+          markOriginUp(origin);
+          const maintHeaders = new Headers(originRes.headers);
+          maintHeaders.set('Cache-Control', 'no-store, no-cache, must-revalidate');
+          applyCors(maintHeaders, request);
+          maintHeaders.set('X-Upstream-Origin', origin);
+          return new Response(originRes.body, { status: 503, headers: maintHeaders });
+        }
         const isSuspendedOrDown = (originRes.status >= 502 && originRes.status <= 504) || routingHeader.includes('suspend');
 
         if (isSuspendedOrDown) {
