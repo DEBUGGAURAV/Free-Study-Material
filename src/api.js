@@ -1897,7 +1897,15 @@ export const api = {
     if (params.page) query.append("page", params.page);
     if (params.limit) query.append("limit", params.limit);
     if (params.search) query.append("search", params.search);
-    if (params.status) query.append("status", params.status);
+    if (params.status && params.status !== "all") query.append("status", params.status);
+    if (params.role && params.role !== "all") query.append("role", params.role);
+    if (params.downloadPerm && params.downloadPerm !== "all") query.append("downloadPerm", params.downloadPerm);
+    if (params.branch && params.branch !== "all") query.append("branch", params.branch);
+    if (params.year && params.year !== "all") query.append("year", params.year);
+    if (params.mobileStatus && params.mobileStatus !== "all") query.append("mobileStatus", params.mobileStatus);
+    if (params.device && params.device !== "all") query.append("device", params.device);
+    if (params.authProvider && params.authProvider !== "all") query.append("authProvider", params.authProvider);
+    if (params.sort && params.sort !== "newest") query.append("sort", params.sort);
     const queryString = query.toString() ? `?${query.toString()}` : "";
     return request(`/admin/users${queryString}`);
   },

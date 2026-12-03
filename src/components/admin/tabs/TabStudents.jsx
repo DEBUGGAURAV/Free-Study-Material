@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Trash2, Eye, Edit3, UserCheck, UserX, Activity, Search, ChevronLeft, ChevronRight, RefreshCw, RotateCcw, Smartphone, Laptop, BookOpen, Shield, Sliders } from "lucide-react";
+import { Trash2, Eye, Edit3, UserCheck, UserX, Activity, Search, ChevronLeft, ChevronRight, RefreshCw, RotateCcw, Smartphone, Laptop, BookOpen, Shield, Sliders, X, Filter, Download, Lock } from "lucide-react";
 import { api } from "../../../api";
 import AdminSubModal from "../AdminSubModal";
 
@@ -69,11 +69,16 @@ export default function TabStudents(props) {
     isHalfAdmin,
     loadStudentActivities,
     setEditingStudent,
+    setStudentFilters,
     setStudentPage,
     setStudentSearch,
+    resetStudentFilters,
+    studentFilterFacets = null,
+    studentFilters = null,
     studentPage = 1,
     studentSearch = "",
     students = [],
+    studentsAllTotal = 0,
     studentsError,
     studentsLoading,
     studentsTotal = 0,
@@ -90,9 +95,70 @@ export default function TabStudents(props) {
   const [terminatingSessionId, setTerminatingSessionId] = useState(null);
   const [terminatingAll, setTerminatingAll] = useState(false);
 
-  // Filters state
-  const [roleFilter, setRoleFilter] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
+  // Filters state (synced server-side via AdminModal, with local fallback if standalone)
+  const [localFilters, setLocalFilters] = useState({
+    role: "all",
+    status: "all",
+    downloadPerm: "all",
+    branch: "all",
+    year: "all",
+    mobileStatus: "all",
+    device: "all",
+    authProvider: "all",
+    sort: "newest",
+  });
+  const activeFilters = studentFilters || localFilters;
+  const updateFilter = (key, value) => {
+    const applyNext = (prev) => ({ ...prev, [key]: value });
+    if (typeof setStudentFilters === "function") {
+      setStudentFilters(applyNext);
+    } else {
+      setLocalFilters(applyNext);
+    }
+    if (typeof setStudentPage === "function") {
+      setStudentPage(1);
+    }
+  };
+  const handleClearAllFilters = () => {
+    if (typeof resetStudentFilters === "function") {
+      resetStudentFilters();
+    } else {
+      setLocalFilters({
+        role: "all",
+        status: "all",
+        downloadPerm: "all",
+        branch: "all",
+        year: "all",
+        mobileStatus: "all",
+        device: "all",
+        authProvider: "all",
+        sort: "newest",
+      });
+      if (typeof setStudentSearch === "function") setStudentSearch("");
+      if (typeof setStudentPage === "function") setStudentPage(1);
+    }
+  };
+  const roleFilter = activeFilters.role || "all";
+  const statusFilter = activeFilters.status || "all";
+  const downloadPermFilter = activeFilters.downloadPerm || "all";
+  const branchFilter = activeFilters.branch || "all";
+  const yearFilter = activeFilters.year || "all";
+  const mobileStatusFilter = activeFilters.mobileStatus || "all";
+  const deviceFilter = activeFilters.device || "all";
+  const authProviderFilter = activeFilters.authProvider || "all";
+  const sortFilter = activeFilters.sort || "newest";
+  const activeFilterCount =
+    (String(studentSearch || "").trim() ? 1 : 0) +
+    (roleFilter !== "all" ? 1 : 0) +
+    (statusFilter !== "all" ? 1 : 0) +
+    (downloadPermFilter !== "all" ? 1 : 0) +
+    (branchFilter !== "all" ? 1 : 0) +
+    (yearFilter !== "all" ? 1 : 0) +
+    (mobileStatusFilter !== "all" ? 1 : 0) +
+    (deviceFilter !== "all" ? 1 : 0) +
+    (authProviderFilter !== "all" ? 1 : 0) +
+    (sortFilter !== "newest" ? 1 : 0);
+
   const [migratingMobiles, setMigratingMobiles] = useState(false);
   const [mobileVaultReport, setMobileVaultReport] = useState(null);
 
@@ -225,7 +291,14 @@ export default function TabStudents(props) {
     }
   };
 
-  // Filter students locally for role and status
+  const hasReadableMobile = (s) => {
+    const m = String(s?.mobile || "").trim();
+    if (!m || m.startsWith("enc_gcm:")) return false;
+    const low = m.toLowerCase();
+    return low !== "n/a" && low !== "not set" && low !== "none" && low !== "null";
+  };
+
+  // Client-side safety filter (mirrors server-side filtering seamlessly across all facets)
   const filteredStudents = (students || []).filter((s) => {
     if (roleFilter !== "all") {
       if (roleFilter === "master" && !isMasterAdminStudent(s)) return false;
@@ -240,12 +313,55 @@ export default function TabStudents(props) {
       if (statusFilter === "blocked" && !s.isBlocked) return false;
       if (statusFilter === "immune" && !s.neverPurge) return false;
       if (statusFilter === "expiring" && (s.neverPurge || (s.daysRemaining ?? 90) > 30)) return false;
+      if (statusFilter === "download_allowed" && !s.canDownloadNotes) return false;
+      if (statusFilter === "download_locked" && s.canDownloadNotes) return false;
     }
+    if (downloadPermFilter === "allowed" && !s.canDownloadNotes) return false;
+    if (downloadPermFilter === "locked" && s.canDownloadNotes) return false;
+    if (branchFilter !== "all" && String(s.branch || "").trim().toLowerCase() !== branchFilter.toLowerCase()) return false;
+    if (yearFilter !== "all" && String(s.year || "").trim().toLowerCase() !== yearFilter.toLowerCase()) return false;
+    if (mobileStatusFilter === "has_mobile" && !hasReadableMobile(s)) return false;
+    if (mobileStatusFilter === "no_mobile" && hasReadableMobile(s)) return false;
+    if (deviceFilter === "mobile" && !s.deviceSpecs?.isMobile) return false;
+    if (deviceFilter === "desktop" && (!s.deviceSpecs || s.deviceSpecs.isMobile)) return false;
+    if (deviceFilter === "unknown" && s.deviceSpecs) return false;
+    if (authProviderFilter === "google" && String(s.authProvider || "").toLowerCase() !== "google") return false;
+    if (authProviderFilter === "email" && String(s.authProvider || "email").toLowerCase() === "google") return false;
+    if (authProviderFilter === "passkey" && !(Number(s.passkeysCount) > 0)) return false;
     return true;
   });
 
-  // Realtime online users count (trust server global count even when 0)
+  // Realtime global facet counts (platform-wide from server, with page fallback)
   const onlineCount = typeof studentsOnlineCount === "number" ? studentsOnlineCount : (students || []).filter((s) => s.isOnline).length;
+  const downloadAllowedCount =
+    typeof studentFilterFacets?.downloadAllowedCount === "number"
+      ? studentFilterFacets.downloadAllowedCount
+      : (students || []).filter((s) => Boolean(s.canDownloadNotes)).length;
+  const downloadLockedCount =
+    typeof studentFilterFacets?.downloadLockedCount === "number"
+      ? studentFilterFacets.downloadLockedCount
+      : (students || []).filter((s) => !s.canDownloadNotes).length;
+  const blockedCount =
+    typeof studentFilterFacets?.blockedCount === "number"
+      ? studentFilterFacets.blockedCount
+      : (students || []).filter((s) => Boolean(s.isBlocked)).length;
+  const missingMobileCount =
+    typeof studentFilterFacets?.missingMobileCount === "number"
+      ? studentFilterFacets.missingMobileCount
+      : (students || []).filter((s) => !hasReadableMobile(s)).length;
+  const passkeyUsersCount =
+    typeof studentFilterFacets?.passkeyUsersCount === "number"
+      ? studentFilterFacets.passkeyUsersCount
+      : (students || []).filter((s) => Number(s.passkeysCount) > 0).length;
+  const branchOptions =
+    Array.isArray(studentFilterFacets?.branches) && studentFilterFacets.branches.length > 0
+      ? studentFilterFacets.branches
+      : Array.from(new Set((students || []).map((s) => String(s.branch || "").trim()).filter((b) => b && b.toLowerCase() !== "n/a"))).sort();
+  const yearOptions =
+    Array.isArray(studentFilterFacets?.years) && studentFilterFacets.years.length > 0
+      ? studentFilterFacets.years
+      : Array.from(new Set((students || []).map((s) => String(s.year || "").trim()).filter((y) => y && y.toLowerCase() !== "n/a" && y.toLowerCase() !== "year n/a"))).sort();
+  const platformTotalUsers = studentFilterFacets?.totalUsers || studentsAllTotal || studentsTotal || 0;
 
   // Export Students (CSV or JSON)
   const handleExportStudents = (format = "csv") => {
@@ -256,7 +372,7 @@ export default function TabStudents(props) {
     if (format === "csv") {
       const headers = [
         "Student ID", "Name", "Email", "Mobile", "College", "Branch",
-        "Year", "Semester", "Roll Number", "Role", "Status", "Immune",
+        "Year", "Semester", "Roll Number", "Role", "Download & Print", "Status", "Immune",
         "Device & OS", "CPU & RAM", "GPU", "Screen", "Device Storage", "Last IP & Location",
         "Inactivity Threshold", "Days Remaining", "Scheduled Purge Date",
         "Registered At", "Last Login At"
@@ -278,6 +394,7 @@ export default function TabStudents(props) {
         safeCsvCell(s.semester || ""),
         safeCsvCell(s.rollNumber || ""),
         safeCsvCell(s.role || "student"),
+        safeCsvCell(s.canDownloadNotes ? "Allowed" : "Locked"),
         safeCsvCell(s.isBlocked ? "Blocked" : "Active"),
         safeCsvCell(s.neverPurge ? "Yes" : "No"),
         safeCsvCell(s.deviceSpecs?.deviceName || s.deviceSpecs?.os || s.deviceSpecs?.label || ""),
@@ -320,94 +437,53 @@ export default function TabStudents(props) {
 
   return (
     <div>
-      {/* Top Search & Filter Bar */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px", gap: "10px", flexWrap: "wrap" }}>
-        <div style={{ display: "flex", gap: "8px", flex: 1, minWidth: "300px", flexWrap: "wrap" }}>
-          <div style={{ position: "relative", flex: 1, minWidth: "240px" }}>
-            <Search size={15} style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#38bdf8" }} />
+      {/* Top Search & Primary Actions Row */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", gap: "10px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", gap: "8px", flex: 1, minWidth: "280px", flexWrap: "wrap", alignItems: "center" }}>
+          <div style={{ position: "relative", flex: 1, minWidth: "250px" }}>
+            <Search size={15} style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "#0284c7" }} />
             <input
               type="text"
               className="form-input"
-              style={{ padding: "8px 12px 8px 34px", fontSize: "0.82rem" }}
-              placeholder="Search by name, email, roll number, college, branch, or mobile..."
+              style={{ padding: "8px 34px 8px 34px", fontSize: "0.82rem", width: "100%" }}
+              placeholder="Search name, email, mobile, roll no, college, branch, year, or IP..."
               value={studentSearch}
               onChange={(e) => {
                 setStudentSearch(e.target.value);
                 setStudentPage(1);
               }}
             />
+            {studentSearch && (
+              <button
+                type="button"
+                onClick={() => {
+                  setStudentSearch("");
+                  setStudentPage(1);
+                }}
+                style={{
+                  position: "absolute",
+                  right: "8px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "transparent",
+                  border: "none",
+                  color: "#64748b",
+                  cursor: "pointer",
+                  padding: "2px",
+                  display: "inline-flex",
+                  alignItems: "center",
+                }}
+                title="Clear search text"
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
-
-          {/* Role Filter */}
-          <select
-            className="form-input"
-            value={roleFilter}
-            onChange={(e) => setRoleFilter(e.target.value)}
-            style={{ width: "auto", fontSize: "0.8rem", padding: "8px 10px" }}
-          >
-            <option value="all">All Roles</option>
-            <option value="student">🎓 Students Only</option>
-            <option value="half_admin">⚡ Half Admins Only</option>
-            <option value="admin">👑 Full Admins Only</option>
-            <option value="master">👑 Master Admin Only</option>
-          </select>
-
-          {/* Status Filter */}
-          <select
-            className="form-input"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            style={{ width: "auto", fontSize: "0.8rem", padding: "8px 10px" }}
-          >
-            <option value="all">All Statuses</option>
-            <option value="online">🟢 Online Now (Active on Site)</option>
-            <option value="recent">🟡 Recently Active (&lt;15m)</option>
-            <option value="active">Active Accounts</option>
-            <option value="blocked">Blocked Accounts</option>
-            <option value="immune">🛡️ Immune (Never Purged)</option>
-            <option value="expiring">⏳ Expiring Soon (&lt;30d)</option>
-          </select>
-
-          {/* 🟢 Dedicated 1-Click Quick Filter: Online Users */}
-          <button
-            type="button"
-            onClick={() => setStatusFilter((prev) => (prev === "online" ? "all" : "online"))}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              padding: "7px 13px",
-              borderRadius: "20px",
-              fontSize: "0.8rem",
-              fontWeight: 700,
-              background: statusFilter === "online" ? "#10b981" : "#ecfdf5",
-              color: statusFilter === "online" ? "#ffffff" : "#047857",
-              border: `1.5px solid ${statusFilter === "online" ? "#10b981" : "#a7f3d0"}`,
-              cursor: "pointer",
-              boxShadow: statusFilter === "online" ? "0 2px 8px rgba(16, 185, 129, 0.35)" : "none",
-              transition: "all 0.15s ease",
-            }}
-            title="Click to view students currently active or online on the site"
-          >
-            <span
-              style={{
-                width: "8px",
-                height: "8px",
-                borderRadius: "50%",
-                background: statusFilter === "online" ? "#ffffff" : "#10b981",
-                boxShadow: "0 0 8px #10b981",
-                display: "inline-block",
-              }}
-            />
-            <span style={{ color: statusFilter === "online" ? "#ffffff" : "#047857", fontWeight: 700 }}>
-              Online ({onlineCount})
-            </span>
-          </button>
 
           {/* Refresh Button */}
           {typeof loadStudents === "function" && (
             <button
-              onClick={() => loadStudents(studentPage, studentSearch)}
+              onClick={() => loadStudents(studentPage, studentSearch, activeFilters)}
               className="btn-secondary"
               style={{ padding: "8px 12px", fontSize: "0.82rem", display: "inline-flex", alignItems: "center", gap: "5px" }}
               title="Refresh students list from server"
@@ -420,7 +496,7 @@ export default function TabStudents(props) {
 
         <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
           {/* Export Dropdown / Buttons */}
-          <div style={{ display: "inline-flex", borderRadius: "6px", overflow: "hidden", border: "1px solid rgba(255, 255, 255, 0.15)" }}>
+          <div style={{ display: "inline-flex", borderRadius: "6px", overflow: "hidden", border: "1px solid rgba(148, 163, 184, 0.35)" }}>
             <button
               onClick={() => handleExportStudents("csv")}
               className="btn-secondary"
@@ -432,7 +508,7 @@ export default function TabStudents(props) {
             <button
               onClick={() => handleExportStudents("json")}
               className="btn-secondary"
-              style={{ fontSize: "0.78rem", padding: "7px 10px", borderRadius: 0, borderLeft: "1px solid rgba(255, 255, 255, 0.1)", background: "rgba(255, 255, 255, 0.04)" }}
+              style={{ fontSize: "0.78rem", padding: "7px 10px", borderRadius: 0, borderLeft: "1px solid rgba(148, 163, 184, 0.25)", background: "rgba(255, 255, 255, 0.04)" }}
               title="Export currently filtered students to JSON"
             >
               JSON
@@ -450,7 +526,7 @@ export default function TabStudents(props) {
               }
             }}
             className="btn-secondary"
-            style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.8rem", padding: "7px 12px", border: "1px solid rgba(168, 85, 247, 0.4)", color: "#c084fc", background: "rgba(168, 85, 247, 0.1)" }}
+            style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.8rem", padding: "7px 12px", border: "1px solid rgba(168, 85, 247, 0.4)", color: "#7e22ce", background: "rgba(168, 85, 247, 0.08)" }}
             title="Zero Database Cost: Remote-purges IndexedDB & Service Worker caches on all student phones"
           >
             <RotateCcw size={13} />
@@ -470,8 +546,8 @@ export default function TabStudents(props) {
                 fontSize: "0.8rem",
                 padding: "7px 12px",
                 border: "1px solid rgba(16, 185, 129, 0.45)",
-                color: "#34d399",
-                background: "rgba(16, 185, 129, 0.12)",
+                color: "#047857",
+                background: "rgba(16, 185, 129, 0.1)",
                 cursor: migratingMobiles ? "wait" : "pointer",
                 fontWeight: 700,
               }}
@@ -492,6 +568,338 @@ export default function TabStudents(props) {
               <span>Move All to Vault</span>
             </button>
           )}
+        </div>
+      </div>
+
+      {/* Clear-Find Quick Filter Chips + Structured Multi-Facet Filter Bar */}
+      <div
+        style={{
+          marginBottom: "14px",
+          padding: "11px 13px",
+          borderRadius: "12px",
+          background: "rgba(248, 250, 252, 0.92)",
+          border: "1px solid #e2e8f0",
+          display: "flex",
+          flexDirection: "column",
+          gap: "10px",
+        }}
+      >
+        {/* Row A: 1-Click Quick-Find Pills with Platform-Wide Counts */}
+        <div style={{ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap" }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "0.73rem", fontWeight: 800, color: "#475569", marginRight: "2px", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+            <Filter size={12} color="#0284c7" /> Quick Find:
+          </span>
+
+          {/* 🟢 Online Users */}
+          <button
+            type="button"
+            onClick={() => updateFilter("status", statusFilter === "online" ? "all" : "online")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              padding: "5px 11px",
+              borderRadius: "20px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              background: statusFilter === "online" ? "#10b981" : "#ecfdf5",
+              color: statusFilter === "online" ? "#ffffff" : "#047857",
+              border: `1.5px solid ${statusFilter === "online" ? "#10b981" : "#a7f3d0"}`,
+              cursor: "pointer",
+              boxShadow: statusFilter === "online" ? "0 2px 8px rgba(16, 185, 129, 0.3)" : "none",
+              transition: "all 0.15s ease",
+            }}
+            title="Show students currently active / online on the site"
+          >
+            <span style={{ width: "7px", height: "7px", borderRadius: "50%", background: statusFilter === "online" ? "#ffffff" : "#10b981", display: "inline-block" }} />
+            <span>Online ({onlineCount})</span>
+          </button>
+
+          {/* 🔓 Download & Print Allowed (Dedicated 1-Click Filter) */}
+          <button
+            type="button"
+            onClick={() => updateFilter("downloadPerm", downloadPermFilter === "allowed" ? "all" : "allowed")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              padding: "5px 11px",
+              borderRadius: "20px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              background: downloadPermFilter === "allowed" ? "#0284c7" : "#f0f9ff",
+              color: downloadPermFilter === "allowed" ? "#ffffff" : "#0369a1",
+              border: `1.5px solid ${downloadPermFilter === "allowed" ? "#0284c7" : "#7dd3fc"}`,
+              cursor: "pointer",
+              boxShadow: downloadPermFilter === "allowed" ? "0 2px 8px rgba(2, 132, 199, 0.3)" : "none",
+              transition: "all 0.15s ease",
+            }}
+            title="Find all students granted per-student Download & Print permission"
+          >
+            <Download size={12} />
+            <span>🔓 Download &amp; Print Allowed ({downloadAllowedCount})</span>
+          </button>
+
+          {/* 🔒 Download & Print Locked (Read-Only) */}
+          <button
+            type="button"
+            onClick={() => updateFilter("downloadPerm", downloadPermFilter === "locked" ? "all" : "locked")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              padding: "5px 11px",
+              borderRadius: "20px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              background: downloadPermFilter === "locked" ? "#d97706" : "#fffbeb",
+              color: downloadPermFilter === "locked" ? "#ffffff" : "#b45309",
+              border: `1.5px solid ${downloadPermFilter === "locked" ? "#d97706" : "#fde68a"}`,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+            }}
+            title="Find all students in Read-Only mode (Download & Print locked)"
+          >
+            <Lock size={12} />
+            <span>🔒 Read-Only / Locked ({downloadLockedCount})</span>
+          </button>
+
+          {/* 🚫 Blocked Accounts */}
+          <button
+            type="button"
+            onClick={() => updateFilter("status", statusFilter === "blocked" ? "all" : "blocked")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              padding: "5px 11px",
+              borderRadius: "20px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              background: statusFilter === "blocked" ? "#dc2626" : "#fef2f2",
+              color: statusFilter === "blocked" ? "#ffffff" : "#b91c1c",
+              border: `1.5px solid ${statusFilter === "blocked" ? "#dc2626" : "#fecaca"}`,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+            }}
+            title="Show blocked accounts"
+          >
+            <span>🚫 Blocked ({blockedCount})</span>
+          </button>
+
+          {/* 📞 Missing Mobile */}
+          <button
+            type="button"
+            onClick={() => updateFilter("mobileStatus", mobileStatusFilter === "no_mobile" ? "all" : "no_mobile")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              padding: "5px 11px",
+              borderRadius: "20px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              background: mobileStatusFilter === "no_mobile" ? "#7c3aed" : "#f5f3ff",
+              color: mobileStatusFilter === "no_mobile" ? "#ffffff" : "#6d28d9",
+              border: `1.5px solid ${mobileStatusFilter === "no_mobile" ? "#7c3aed" : "#ddd6fe"}`,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+            }}
+            title="Find accounts without a readable mobile number"
+          >
+            <span>📞 Missing Mobile ({missingMobileCount})</span>
+          </button>
+
+          {/* 🔐 Passkey Users */}
+          <button
+            type="button"
+            onClick={() => updateFilter("authProvider", authProviderFilter === "passkey" ? "all" : "passkey")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              padding: "5px 11px",
+              borderRadius: "20px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              background: authProviderFilter === "passkey" ? "#0f766e" : "#f0fdfa",
+              color: authProviderFilter === "passkey" ? "#ffffff" : "#0f766e",
+              border: `1.5px solid ${authProviderFilter === "passkey" ? "#0f766e" : "#99f6e4"}`,
+              cursor: "pointer",
+              transition: "all 0.15s ease",
+            }}
+            title="Find users with FIDO2 biometric passkeys registered"
+          >
+            <span>🔐 Passkeys ({passkeyUsersCount})</span>
+          </button>
+
+          {/* Match Summary & Clear All Button */}
+          <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "0.74rem", fontWeight: 700, color: "#475569" }}>
+              {activeFilterCount > 0
+                ? `Found ${studentsTotal} of ${platformTotalUsers} students`
+                : `Total ${platformTotalUsers} students`}
+            </span>
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "4px 10px",
+                  borderRadius: "16px",
+                  fontSize: "0.74rem",
+                  fontWeight: 800,
+                  background: "#fee2e2",
+                  color: "#b91c1c",
+                  border: "1px solid #fca5a5",
+                  cursor: "pointer",
+                }}
+                title="Reset all active search and dropdown filters"
+              >
+                <X size={12} />
+                <span>Clear Filters ({activeFilterCount})</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row B: Structured Multi-Facet Dropdown Filters for Clear Finding */}
+        <div style={{ display: "flex", gap: "7px", flexWrap: "wrap", alignItems: "center" }}>
+          {/* Role Filter */}
+          <select
+            className="form-input"
+            value={roleFilter}
+            onChange={(e) => updateFilter("role", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: roleFilter !== "all" ? 700 : 500, borderColor: roleFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by user role"
+          >
+            <option value="all">All Roles</option>
+            <option value="student">🎓 Students Only</option>
+            <option value="half_admin">⚡ Half Admins Only</option>
+            <option value="admin">👑 Full Admins Only</option>
+            <option value="master">👑 Master Admin Only</option>
+          </select>
+
+          {/* Status Filter */}
+          <select
+            className="form-input"
+            value={statusFilter}
+            onChange={(e) => updateFilter("status", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: statusFilter !== "all" ? 700 : 500, borderColor: statusFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by account status & activity"
+          >
+            <option value="all">All Statuses</option>
+            <option value="online">🟢 Online Now (Active on Site)</option>
+            <option value="recent">🟡 Recently Active (&lt;15m)</option>
+            <option value="active">✅ Active Accounts</option>
+            <option value="blocked">🚫 Blocked Accounts</option>
+            <option value="immune">🛡️ Immune (Never Purged)</option>
+            <option value="expiring">⏳ Expiring Soon (&lt;30d)</option>
+          </select>
+
+          {/* Download & Print Permission Filter */}
+          <select
+            className="form-input"
+            value={downloadPermFilter}
+            onChange={(e) => updateFilter("downloadPerm", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: downloadPermFilter !== "all" ? 700 : 500, borderColor: downloadPermFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by per-student Download & Print permission"
+          >
+            <option value="all">All Download &amp; Print</option>
+            <option value="allowed">🔓 Download &amp; Print Allowed ({downloadAllowedCount})</option>
+            <option value="locked">🔒 Download &amp; Print Locked ({downloadLockedCount})</option>
+          </select>
+
+          {/* Branch Filter */}
+          <select
+            className="form-input"
+            value={branchFilter}
+            onChange={(e) => updateFilter("branch", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: branchFilter !== "all" ? 700 : 500, borderColor: branchFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by academic branch"
+          >
+            <option value="all">All Branches</option>
+            {branchOptions.map((br) => (
+              <option key={br} value={br}>
+                📚 {br}
+              </option>
+            ))}
+          </select>
+
+          {/* Year Filter */}
+          <select
+            className="form-input"
+            value={yearFilter}
+            onChange={(e) => updateFilter("year", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: yearFilter !== "all" ? 700 : 500, borderColor: yearFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by academic year"
+          >
+            <option value="all">All Years</option>
+            {yearOptions.map((yr) => (
+              <option key={yr} value={yr}>
+                🎓 {yr}
+              </option>
+            ))}
+          </select>
+
+          {/* Mobile Filter */}
+          <select
+            className="form-input"
+            value={mobileStatusFilter}
+            onChange={(e) => updateFilter("mobileStatus", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: mobileStatusFilter !== "all" ? 700 : 500, borderColor: mobileStatusFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by mobile number status"
+          >
+            <option value="all">All Mobiles</option>
+            <option value="has_mobile">📞 Mobile Available</option>
+            <option value="no_mobile">⚠️ Missing Mobile ({missingMobileCount})</option>
+          </select>
+
+          {/* Device Type Filter */}
+          <select
+            className="form-input"
+            value={deviceFilter}
+            onChange={(e) => updateFilter("device", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: deviceFilter !== "all" ? 700 : 500, borderColor: deviceFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by student device type"
+          >
+            <option value="all">All Devices</option>
+            <option value="mobile">📱 Mobile{typeof studentFilterFacets?.mobileDeviceCount === "number" ? ` (${studentFilterFacets.mobileDeviceCount})` : ""}</option>
+            <option value="desktop">💻 Desktop{typeof studentFilterFacets?.desktopDeviceCount === "number" ? ` (${studentFilterFacets.desktopDeviceCount})` : ""}</option>
+            <option value="unknown">❓ Not Synced</option>
+          </select>
+
+          {/* Login / Security Method Filter */}
+          <select
+            className="form-input"
+            value={authProviderFilter}
+            onChange={(e) => updateFilter("authProvider", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: authProviderFilter !== "all" ? 700 : 500, borderColor: authProviderFilter !== "all" ? "#0284c7" : undefined }}
+            title="Filter by login method or FIDO2 passkey"
+          >
+            <option value="all">All Logins</option>
+            <option value="google">🔵 Google Sign-In</option>
+            <option value="email">📧 Email / Password</option>
+            <option value="passkey">🔐 Has Passkey ({passkeyUsersCount})</option>
+          </select>
+
+          {/* Sort Order */}
+          <select
+            className="form-input"
+            value={sortFilter}
+            onChange={(e) => updateFilter("sort", e.target.value)}
+            style={{ width: "auto", fontSize: "0.78rem", padding: "6px 10px", fontWeight: sortFilter !== "newest" ? 700 : 500, borderColor: sortFilter !== "newest" ? "#0284c7" : undefined }}
+            title="Sort student list"
+          >
+            <option value="newest">Sort: Newest First</option>
+            <option value="last_active">Sort: Recently Active</option>
+            <option value="name_asc">Sort: Name (A → Z)</option>
+            <option value="expiring_soon">Sort: Expiring Soonest</option>
+            <option value="oldest">Sort: Oldest First</option>
+          </select>
         </div>
       </div>
 
@@ -661,7 +1069,20 @@ export default function TabStudents(props) {
             ) : filteredStudents.length === 0 ? (
               <tr>
                 <td colSpan={6} style={{ padding: "40px", textAlign: "center", color: "var(--text-dim)" }}>
-                  No students found matching your search or filters.
+                  <div style={{ marginBottom: activeFilterCount > 0 ? "10px" : 0 }}>
+                    No students found matching your search or filters.
+                  </div>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllFilters}
+                      className="btn-secondary"
+                      style={{ padding: "6px 14px", fontSize: "0.78rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "5px" }}
+                    >
+                      <X size={13} />
+                      <span>Clear All Filters ({activeFilterCount})</span>
+                    </button>
+                  )}
                 </td>
               </tr>
             ) : (
@@ -871,6 +1292,45 @@ export default function TabStudents(props) {
                         ? "⚡ HALF ADMIN"
                         : "🎓 STUDENT"}
                     </span>
+                    <div style={{ marginTop: "5px" }}>
+                      {student.canDownloadNotes ? (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "3px",
+                            padding: "2px 7px",
+                            borderRadius: "5px",
+                            fontSize: "0.67rem",
+                            fontWeight: 800,
+                            background: "#ecfdf5",
+                            color: "#047857",
+                            border: "1px solid #a7f3d0",
+                          }}
+                          title="Special per-student Download & Print access granted"
+                        >
+                          🔓 Download &amp; Print
+                        </span>
+                      ) : (
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "3px",
+                            padding: "2px 7px",
+                            borderRadius: "5px",
+                            fontSize: "0.66rem",
+                            fontWeight: 600,
+                            background: "#f8fafc",
+                            color: "#64748b",
+                            border: "1px solid #e2e8f0",
+                          }}
+                          title="Read-Only mode when global downloads are paused"
+                        >
+                          🔒 Read-Only
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td style={{ padding: "12px 16px" }}>
                     {student.isBlocked ? (

@@ -365,11 +365,25 @@ export default function AdminModal({
   };
 
   // Student Registry
+  const DEFAULT_STUDENT_FILTERS = {
+    role: "all",
+    status: "all",
+    downloadPerm: "all",
+    branch: "all",
+    year: "all",
+    mobileStatus: "all",
+    device: "all",
+    authProvider: "all",
+    sort: "newest",
+  };
   const [students, setStudents] = useState([]);
   const [studentsTotal, setStudentsTotal] = useState(0);
+  const [studentsAllTotal, setStudentsAllTotal] = useState(0);
   const [studentsOnlineCount, setStudentsOnlineCount] = useState(0);
+  const [studentFilterFacets, setStudentFilterFacets] = useState(null);
   const [studentPage, setStudentPage] = useState(1);
   const [studentSearch, setStudentSearch] = useState("");
+  const [studentFilters, setStudentFilters] = useState(DEFAULT_STUDENT_FILTERS);
   const [studentsLoading, setStudentsLoading] = useState(false);
   const [studentsError, setStudentsError] = useState(null);
   const [editingStudent, setEditingStudent] = useState(null);
@@ -544,7 +558,7 @@ export default function AdminModal({
       if (activeTab === "notes") {
         loadStats();
       } else if (activeTab === "students") {
-        loadStudents(studentPage, studentSearch);
+        loadStudents(studentPage, studentSearch, studentFilters);
       } else if (activeTab === "hardware") {
         loadHardwareInfo(true, true);
         const hwTimer = setInterval(() => loadHardwareInfo(false, false), 3000);
@@ -582,7 +596,7 @@ export default function AdminModal({
         loadTursoAudits();
       }
     }
-  }, [isOpen, isAdminOrManager, activeTab, studentPage, studentSearch, selectedCollection]);
+  }, [isOpen, isAdminOrManager, activeTab, studentPage, studentSearch, studentFilters, selectedCollection]);
 
   // Telemetry Loaders
   const loadStats = async () => {
@@ -706,14 +720,41 @@ export default function AdminModal({
     }
   };
 
-  const loadStudents = async (page = studentPage, search = studentSearch, status = "") => {
+  const loadStudents = async (page = studentPage, search = studentSearch, filtersOrStatus = studentFilters) => {
     try {
       setStudentsLoading(true);
       setStudentsError(null);
-      const res = await api.getUsers({ page, limit: 10, search, status });
+      const activeFilters =
+        typeof filtersOrStatus === "string"
+          ? { ...studentFilters, status: filtersOrStatus || studentFilters.status }
+          : { ...studentFilters, ...(filtersOrStatus || {}) };
+      const res = await api.getUsers({
+        page,
+        limit: 10,
+        search,
+        status: activeFilters.status,
+        role: activeFilters.role,
+        downloadPerm: activeFilters.downloadPerm,
+        branch: activeFilters.branch,
+        year: activeFilters.year,
+        mobileStatus: activeFilters.mobileStatus,
+        device: activeFilters.device,
+        authProvider: activeFilters.authProvider,
+        sort: activeFilters.sort,
+      });
       setStudents(res?.users || []);
       setStudentsTotal(res?.totalCount || 0);
+      if (typeof res?.totalAllUsers === "number") {
+        setStudentsAllTotal(res.totalAllUsers);
+      } else if (typeof res?.filterFacets?.totalUsers === "number") {
+        setStudentsAllTotal(res.filterFacets.totalUsers);
+      } else if (!search && activeFilters.role === "all" && activeFilters.status === "all" && activeFilters.downloadPerm === "all") {
+        setStudentsAllTotal(res?.totalCount || 0);
+      }
       setStudentsOnlineCount(res?.onlineCount ?? 0);
+      if (res?.filterFacets) {
+        setStudentFilterFacets(res.filterFacets);
+      }
     } catch (err) {
       let rawMsg = err.message || "Failed to load student registry";
       if (typeof rawMsg === "string" && (rawMsg.includes("<") || rawMsg.includes("Suspended") || rawMsg.includes("DOCTYPE") || rawMsg.includes("html"))) {
@@ -723,6 +764,12 @@ export default function AdminModal({
     } finally {
       setStudentsLoading(false);
     }
+  };
+
+  const resetStudentFilters = () => {
+    setStudentSearch("");
+    setStudentFilters(DEFAULT_STUDENT_FILTERS);
+    setStudentPage(1);
   };
 
   const loadRecycleBinItems = async () => {
@@ -2837,6 +2884,8 @@ export default function AdminModal({
     setShowCreatePodModal,
     setShowDeleteAllModal,
     setShowNoticeEditor,
+    resetStudentFilters,
+    setStudentFilters,
     setStudentPage,
     setStudentSearch,
     setTechActionMsg,
@@ -2855,9 +2904,12 @@ export default function AdminModal({
     softwareLoading,
     ssdDiskStats,
     stats,
+    studentFilterFacets,
+    studentFilters,
     studentPage,
     studentSearch,
     students,
+    studentsAllTotal,
     studentsError,
     studentsLoading,
     studentsTotal,
@@ -2889,7 +2941,7 @@ export default function AdminModal({
 
   const getTabBadgeText = (tabId) => {
     if (tabId === "notes") return `${notes.filter((n) => !deletedNoteIds.has(n.id)).length}`;
-    if (tabId === "students") return `${studentsTotal || stats?.totalStudents || 0}`;
+    if (tabId === "students") return `${studentsAllTotal || studentsTotal || stats?.totalStudents || 0}`;
     if (tabId === "hardware") return "Live";
     if (tabId === "pipeline") {
       return `${uploadPipelines.filter((p) => p.status === "processing" || (p.currentStage && p.currentStage < 6)).length}`;
