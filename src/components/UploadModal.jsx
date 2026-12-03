@@ -605,20 +605,20 @@ export default function UploadModal({
   if (!isOpen) return null;
 
   return (
-    <div className="modal-overlay" onClick={resetForm}>
+    <div className="modal-overlay upload-modal-overlay" onClick={resetForm}>
       <div
-        className="modal-box"
+        className="modal-box upload-modal-box"
         style={{ maxWidth: isBulkMode ? "780px" : "580px" }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="modal-header">
           <div>
-            <h2 style={{ margin: 0, fontSize: "1.2rem", display: "flex", alignItems: "center", gap: "8px" }}>
+            <h2 style={{ margin: 0, fontSize: "1.15rem", display: "flex", alignItems: "center", gap: "8px" }}>
               <UploadCloud size={22} color="#3b82f6" />
               {isBulkMode ? `Bulk Note Uploader (${bulkItems.length} Files)` : "Upload Academic Notes"}
             </h2>
-            <p style={{ margin: "2px 0 0", fontSize: "0.78rem", color: "#94a3b8" }}>
+            <p style={{ margin: "2px 0 0", fontSize: "0.76rem", color: "#94a3b8" }}>
               Drop 1 or multiple PDFs — Page-1 Auto-Metadata fills Title, Subject, Branch &amp; Semester
             </p>
           </div>
@@ -627,33 +627,33 @@ export default function UploadModal({
           </button>
         </div>
 
-        <div className="modal-body" style={{ padding: "20px", maxHeight: "82vh", overflowY: "auto" }}>
-          {error && (
-            <div
-              className="alert-banner error"
-              style={{ marginBottom: "14px", display: "flex", alignItems: "center", gap: "8px" }}
-            >
-              <AlertCircle size={18} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          {successData ? (
-            <div style={{ textAlign: "center", padding: "30px 10px" }}>
-              <CheckCircle2 size={54} color="#10b981" style={{ marginBottom: "12px" }} />
-              <h3 style={{ margin: "0 0 8px", fontSize: "1.25rem", color: "#10b981" }}>
-                Upload Queued in {successData.elapsed}s!
-              </h3>
-              <p style={{ margin: "0 0 18px", color: "#94a3b8", fontSize: "0.9rem" }}>
-                "{successData.title}" is now processing asynchronously via background cloud workers.
-              </p>
-              <button type="button" className="btn-primary" onClick={resetForm}>
-                Done &amp; Return
-              </button>
-            </div>
-          ) : isBulkMode ? (
-            /* ================= BULK QUEUE MODE UI ================= */
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+        {successData ? (
+          <div className="modal-body" style={{ textAlign: "center", padding: "30px 20px" }}>
+            <CheckCircle2 size={54} color="#10b981" style={{ marginBottom: "12px" }} />
+            <h3 style={{ margin: "0 0 8px", fontSize: "1.25rem", color: "#10b981" }}>
+              Upload Queued in {successData.elapsed}s!
+            </h3>
+            <p style={{ margin: "0 0 18px", color: "#94a3b8", fontSize: "0.9rem" }}>
+              "{successData.title}" is now processing asynchronously via background cloud workers.
+            </p>
+            <button type="button" className="btn-primary" onClick={resetForm}>
+              Done &amp; Return
+            </button>
+          </div>
+        ) : isBulkMode ? (
+          /* ================= BULK QUEUE MODE UI ================= */
+          <>
+            <div className="modal-body">
+              {error && (
+                <div
+                  className="alert-banner error"
+                  style={{ marginBottom: "14px", display: "flex", alignItems: "center", gap: "8px" }}
+                >
+                  <AlertCircle size={18} />
+                  <span>{error}</span>
+                </div>
+              )}
+              <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
               {/* Top Bulk Controls & Batch Override */}
               <div
                 style={{
@@ -826,7 +826,7 @@ export default function UploadModal({
                       </div>
                     </div>
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 0.7fr 0.7fr 0.85fr", gap: "8px" }}>
+                    <div className="upload-bulk-grid">
                       <input
                         type="text"
                         className="form-control"
@@ -893,45 +893,57 @@ export default function UploadModal({
                   </div>
                 ))}
               </div>
+            </div>
+            </div>
 
-              {/* Bulk Footer Buttons */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", paddingTop: "6px" }}>
-                <span style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
-                  Ready: {bulkItems.filter((i) => i.status === "ready" || i.status === "error").length} • Completed: {bulkItems.filter((i) => i.status === "done").length}
-                </span>
-                <div style={{ display: "flex", gap: "10px" }}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={resetForm}
-                    disabled={bulkUploading}
-                  >
-                    {bulkItems.every((i) => i.status === "done") ? "Done & Close" : "Cancel"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleBulkUploadAll}
-                    disabled={
-                      bulkUploading ||
-                      bulkItems.some((i) => i.analyzing) ||
-                      bulkItems.every((i) => i.status === "done")
-                    }
-                    className="btn-primary"
-                    style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-                  >
-                    <Files size={16} />
-                    {bulkUploading
-                      ? "Uploading Queue..."
-                      : bulkItems.some((i) => i.status === "error")
-                      ? "Retry Failed & Pending"
-                      : `Upload All (${bulkItems.filter((i) => i.status !== "done").length})`}
-                  </button>
-                </div>
+            {/* Pinned Bulk Footer Buttons (Always visible on Mobile & Desktop) */}
+            <div className="upload-modal-footer">
+              <span className="upload-modal-footer-meta" style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
+                Ready: {bulkItems.filter((i) => i.status === "ready" || i.status === "error").length} • Completed: {bulkItems.filter((i) => i.status === "done").length}
+              </span>
+              <div className="upload-modal-footer-actions" style={{ display: "flex", gap: "10px", marginLeft: "auto" }}>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={resetForm}
+                  disabled={bulkUploading}
+                >
+                  {bulkItems.every((i) => i.status === "done") ? "Done & Close" : "Cancel"}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkUploadAll}
+                  disabled={
+                    bulkUploading ||
+                    bulkItems.some((i) => i.analyzing) ||
+                    bulkItems.every((i) => i.status === "done")
+                  }
+                  className="btn-primary"
+                  style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+                >
+                  <Files size={16} />
+                  {bulkUploading
+                    ? "Uploading Queue..."
+                    : bulkItems.some((i) => i.status === "error")
+                    ? "Retry Failed & Pending"
+                    : `Upload All (${bulkItems.filter((i) => i.status !== "done").length})`}
+                </button>
               </div>
             </div>
+          </>
           ) : (
             /* ================= SINGLE FILE MODE UI ================= */
-            <form onSubmit={handleSubmit}>
+            <form onSubmit={handleSubmit} className="upload-modal-form">
+              <div className="modal-body">
+                {error && (
+                  <div
+                    className="alert-banner error"
+                    style={{ marginBottom: "14px", display: "flex", alignItems: "center", gap: "8px" }}
+                  >
+                    <AlertCircle size={18} />
+                    <span>{error}</span>
+                  </div>
+                )}
               {/* Drag & Drop Area (Accepts 1 or Multiple PDFs) */}
               <div
                 className={`upload-dropzone ${isDragging ? "dragging" : ""} ${file ? "has-file" : ""}`}
@@ -1250,17 +1262,22 @@ export default function UploadModal({
                 />
               </div>
 
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
-                <button type="button" className="btn-secondary" onClick={resetForm} disabled={loading}>
-                  Cancel
-                </button>
-                <button type="submit" className="btn-primary" disabled={loading || !file}>
-                  {loading ? "Uploading..." : "Upload Notes"}
-                </button>
+              </div>
+
+              {/* Pinned Single Upload Footer (Always visible on Mobile & Desktop above keyboard/dock) */}
+              <div className="upload-modal-footer">
+                <div className="upload-modal-footer-actions" style={{ display: "flex", gap: "10px", marginLeft: "auto" }}>
+                  <button type="button" className="btn-secondary" onClick={resetForm} disabled={loading}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-primary" disabled={loading || !file}>
+                    <UploadCloud size={16} />
+                    <span>{loading ? `Uploading (${uploadProgress.percent || 0}%)...` : "Upload Notes"}</span>
+                  </button>
+                </div>
               </div>
             </form>
           )}
-        </div>
       </div>
     </div>
   );

@@ -8466,6 +8466,178 @@ html[data-theme="sepia"],
   color: #2d2013 !important;
 }
 
+/* ============================================================================
+   13. UPLOAD MODAL & MOBILE OVERLAY SAFE LAYOUT (Never Clip/Hide Upload CTA)
+   ============================================================================ */
+body:has(.modal-overlay) .mobile-floating-island-dock {
+  display: none !important;
+}
+
+.modal-overlay.upload-modal-overlay {
+  z-index: 1350 !important;
+  padding: clamp(6px, 2vw, 18px);
+}
+
+.modal-box,
+.upload-modal-box {
+  margin: auto;
+  width: 100%;
+  max-width: min(580px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  background: var(--bg-surface, #ffffff);
+  color: var(--text-main, #0f172a);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: var(--radius-lg, 18px);
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  animation: scaleUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.modal-box .modal-header {
+  flex-shrink: 0;
+  margin-bottom: 0;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.upload-modal-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modal-box .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 16px 20px;
+}
+
+.upload-modal-footer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 20px calc(12px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  background: var(--bg-surface, #ffffff);
+  z-index: 5;
+}
+
+[data-theme="dark"] .upload-modal-footer,
+.dark-theme .upload-modal-footer {
+  background: #0f172a !important;
+  border-top-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+[data-theme="sepia"] .upload-modal-footer,
+.sepia-theme .upload-modal-footer {
+  background: #fbf5e8 !important;
+  border-top-color: rgba(161, 120, 65, 0.26) !important;
+}
+
+.upload-dropzone {
+  border: 2px dashed rgba(99, 102, 241, 0.42);
+  border-radius: 14px;
+  padding: 20px 14px;
+  text-align: center;
+  cursor: pointer;
+  background: rgba(99, 102, 241, 0.04);
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.15s ease;
+}
+
+.upload-dropzone.dragging {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+}
+
+.upload-dropzone.has-file {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.07);
+}
+
+.upload-bulk-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.7fr 0.7fr 0.85fr;
+  gap: 8px;
+}
+
+@media (max-width: 640px) {
+  .modal-overlay.upload-modal-overlay {
+    padding: 6px !important;
+    align-items: center !important;
+  }
+
+  .modal-box,
+  .upload-modal-box {
+    max-width: calc(100vw - 12px) !important;
+    max-height: calc(100dvh - 12px) !important;
+    border-radius: 14px !important;
+  }
+
+  .modal-box .modal-header {
+    padding: 12px 14px 10px !important;
+  }
+
+  .modal-box .modal-body {
+    padding: 12px 14px !important;
+  }
+
+  .upload-dropzone {
+    padding: 14px 10px !important;
+  }
+
+  .form-row-2 {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+
+  .upload-bulk-grid {
+    grid-template-columns: 1fr 1fr !important;
+  }
+
+  .upload-bulk-grid > input:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .upload-modal-footer {
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px)) !important;
+    flex-wrap: wrap;
+  }
+
+  .upload-modal-footer-meta {
+    display: none;
+  }
+
+  .upload-modal-footer-actions {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+  }
+
+  .upload-modal-footer-actions .btn-primary {
+    flex: 1 1 auto;
+    justify-content: center;
+    min-height: 42px;
+    font-size: 0.88rem !important;
+    padding: 10px 16px !important;
+  }
+
+  .upload-modal-footer-actions .btn-secondary {
+    min-height: 42px;
+    padding: 10px 14px !important;
+    font-size: 0.84rem !important;
+  }
+}
+
 /* =========================================================================
    NOTES SKELETON SHIMMER & PROGRESSIVE PAGINATION FOOTER (Mobile-Smooth)
    ========================================================================= */
