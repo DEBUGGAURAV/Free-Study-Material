@@ -306,12 +306,16 @@ export default function App() {
   const [selectedCourse, setSelectedCourse] = useState("All Courses");
   const [selectedYear, setSelectedYear] = useState("All Years");
   const [selectedBranch, setSelectedBranch] = useState("All");
-  const [showAllNotes, setShowAllNotes] = useState(false);
+  const NOTES_PAGE_SIZE = 18;
+  const [visibleNotesCount, setVisibleNotesCount] = useState(NOTES_PAGE_SIZE);
+  const loadMoreSentinelRef = useRef(null);
   const [viewMode, setViewMode] = useState("grid"); // 'grid' or 'table'
   const [sortBy, setSortBy] = useState("recent"); // 'recent' | 'popular' | 'size' | 'title'
 
   // Modals
   const [isUploadOpen, setIsUploadOpen] = useState(false);
+  const [uploadPrefill, setUploadPrefill] = useState(null);
+  const loggedZeroSearchesRef = useRef(new Set());
   const [isNoticeBoardOpen, setIsNoticeBoardOpen] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [authInitialTab, setAuthInitialTab] = useState("signin");
@@ -1533,7 +1537,7 @@ export default function App() {
             );
           }
           setNotes(finalNotes);
-          setShowAllNotes(true);
+          setVisibleNotesCount(NOTES_PAGE_SIZE);
         } catch (_) {
           if (active) setNotes([]);
         }
@@ -1845,6 +1849,49 @@ export default function App() {
     }
   };
 
+  // 📊 Track 0-Result Searches (Missing Notes Demand for Admin Analytics Studio)
+  useEffect(() => {
+    const rawQuery = String(deferredSearchTerm || "").trim();
+    if (rawQuery.length < 3) return;
+    if (!hasLocalCatalogReady() && allCatalogNotesRef.current.length === 0) return;
+    if (loading || notes.length > 0) return;
+
+    const dedupKey = `${rawQuery.toLowerCase()}|${selectedBranch}|${selectedCourse}|${selectedYear}`;
+    if (loggedZeroSearchesRef.current.has(dedupKey)) return;
+
+    const timer = setTimeout(() => {
+      if (loggedZeroSearchesRef.current.size > 80) loggedZeroSearchesRef.current.clear();
+      loggedZeroSearchesRef.current.add(dedupKey);
+      api.logZeroResultSearch({
+        query: rawQuery,
+        branch: selectedBranch,
+        course: selectedCourse,
+        year: selectedYear,
+      });
+    }, 1500);
+
+    return () => clearTimeout(timer);
+  }, [deferredSearchTerm, notes.length, loading, selectedBranch, selectedCourse, selectedYear]);
+
+  // 📤 Deep-link support for pre-filled Upload Modal (?uploadKeyword=...)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      const kw = (sp.get("uploadKeyword") || "").trim();
+      if (kw) {
+        const branch = (sp.get("uploadBranch") || "").trim();
+        setUploadPrefill({ title: kw, subject: kw, branch: branch && branch !== "All" ? branch : "" });
+        setIsUploadOpen(true);
+        sp.delete("uploadKeyword");
+        sp.delete("uploadBranch");
+        const cleanQuery = sp.toString();
+        const nextUrl = `${window.location.pathname}${cleanQuery ? `?${cleanQuery}` : ""}${window.location.hash || ""}`;
+        window.history.replaceState({}, "", nextUrl);
+      }
+    } catch (_) {}
+  }, []);
+
   const handleUploadQueued = (noteId, title) => {
     setActiveJob({ noteId, title });
     fetchNotes();
@@ -1988,21 +2035,46 @@ export default function App() {
     }
   };
 
-  // Rule: Display initial 15 notes, keep rest hidden until user clicks "Show All Notes"
-  // ⚡ Memoized displayed notes: Eliminates redundant slice and filter loops on re-renders (100% Client-Side Sort, 0 Server Load)
-  const displayedNotes = useMemo(() => {
-    let list = showAllNotes ? [...notes] : notes.slice(0, 15);
-    list = list.filter(Boolean);
+  // ⚡ Progressive Pagination + Full-Catalog Sort (Never renders 1000+ DOM nodes at once on mobile!)
+  useEffect(() => {
+    setVisibleNotesCount(NOTES_PAGE_SIZE);
+  }, [selectedCourse, selectedYear, selectedBranch, deferredSearchTerm, sortBy, showOnlyOffline]);
 
+  const sortedNotes = useMemo(() => {
+    const list = (notes || []).filter(Boolean);
     if (sortBy === "popular") {
-      list.sort((a, b) => (b.downloadsCount || 0) - (a.downloadsCount || 0));
-    } else if (sortBy === "size") {
-      list.sort((a, b) => (a.compressedSize || a.fileSize || 0) - (b.compressedSize || b.fileSize || 0));
-    } else if (sortBy === "title") {
-      list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
+      return [...list].sort((a, b) => (b.downloadsCount || 0) - (a.downloadsCount || 0));
+    }
+    if (sortBy === "size") {
+      return [...list].sort((a, b) => (a.compressedSize || a.fileSize || 0) - (b.compressedSize || b.fileSize || 0));
+    }
+    if (sortBy === "title") {
+      return [...list].sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
     }
     return list;
-  }, [showAllNotes, notes, sortBy]);
+  }, [notes, sortBy]);
+
+  const displayedNotes = useMemo(
+    () => sortedNotes.slice(0, visibleNotesCount),
+    [sortedNotes, visibleNotesCount]
+  );
+
+  useEffect(() => {
+    if (loading || sortedNotes.length <= visibleNotesCount) return;
+    const target = loadMoreSentinelRef.current;
+    if (!target || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE));
+        }
+      },
+      { rootMargin: "320px 0px" }
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [loading, sortedNotes.length, visibleNotesCount]);
 
   const isAdminUser = currentUser?.role === "admin" || currentUser?.role === "half_admin" || isMasterAdminUser(currentUser);
 
@@ -3030,15 +3102,43 @@ export default function App() {
               }}
             />
 
-            {/* Notes View (Grid or Compact List) */}
+            {/* Notes View (Grid or Compact List with Instant Shimmer Skeletons) */}
             {loading ? (
-              <div style={{ textAlign: "center", padding: "60px 0" }}>
-                <div className="spinner" style={{ width: "32px", height: "32px", margin: "0 auto 16px" }}></div>
-                <p style={{ color: "var(--text-muted)", fontSize: "0.9rem" }}>
-                  Connecting to Local Server & loading notes...
-                </p>
-              </div>
-            ) : notes.length > 0 ? (
+              viewMode === "grid" ? (
+                <div className="notes-grid" aria-busy="true" aria-label="Loading study notes">
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <div key={idx} className="note-skeleton-card">
+                      <div className="skeleton-row-badges">
+                        <span className="skeleton-block skeleton-pill" />
+                        <span className="skeleton-block skeleton-pill short" />
+                      </div>
+                      <div className="skeleton-block skeleton-title" />
+                      <div className="skeleton-block skeleton-title half" />
+                      <div className="skeleton-block skeleton-subject" />
+                      <div className="skeleton-specs-box">
+                        <span className="skeleton-block skeleton-spec" />
+                        <span className="skeleton-block skeleton-spec" />
+                        <span className="skeleton-block skeleton-spec" />
+                      </div>
+                      <div className="skeleton-actions-row">
+                        <span className="skeleton-block skeleton-btn" />
+                        <span className="skeleton-block skeleton-btn" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="note-skeleton-table" aria-busy="true">
+                  {Array.from({ length: 6 }).map((_, idx) => (
+                    <div key={idx} className="note-skeleton-table-row">
+                      <span className="skeleton-block skeleton-title" style={{ width: "44%" }} />
+                      <span className="skeleton-block skeleton-pill" style={{ width: "20%" }} />
+                      <span className="skeleton-block skeleton-pill short" style={{ width: "12%" }} />
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : sortedNotes.length > 0 ? (
               <>
                 {viewMode === "grid" ? (
                   <div className="notes-grid">
@@ -3149,26 +3249,63 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Show 15 notes rule: Expand / Collapse Button */}
-                {notes.length > 15 && (
-                  <div style={{ textAlign: "center", marginTop: "32px" }}>
-                    <button
-                      className="btn-secondary"
-                      style={{ padding: "12px 28px", fontSize: "0.9rem", fontWeight: 600 }}
-                      onClick={() => setShowAllNotes((prev) => !prev)}
-                    >
-                      {showAllNotes ? (
+                {/* Progressive Scroll Pagination + Load More / Collapse Controls (Zero 1000-node DOM freeze) */}
+                {sortedNotes.length > NOTES_PAGE_SIZE && (
+                  <div ref={loadMoreSentinelRef} className="notes-pagination-footer">
+                    <div className="notes-pagination-meta">
+                      <span>
+                        Showing <strong>{displayedNotes.length}</strong> of <strong>{sortedNotes.length}</strong> study materials
+                      </span>
+                      <div className="notes-pagination-bar">
+                        <div
+                          className="notes-pagination-fill"
+                          style={{ width: `${Math.min(100, Math.round((displayedNotes.length / sortedNotes.length) * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="notes-pagination-actions">
+                      {displayedNotes.length < sortedNotes.length && (
                         <>
-                          <span>Show Less (Only 15 Notes)</span>
-                          <ChevronUp size={16} />
-                        </>
-                      ) : (
-                        <>
-                          <span>Show All {notes.length} Notes (Showing 15 of {notes.length})</span>
-                          <ChevronDown size={16} />
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: "10px 22px", fontSize: "0.88rem", fontWeight: 700 }}
+                            onClick={() =>
+                              setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE))
+                            }
+                          >
+                            <span>
+                              Load {Math.min(NOTES_PAGE_SIZE, sortedNotes.length - displayedNotes.length)} More Notes
+                            </span>
+                            <ChevronDown size={16} />
+                          </button>
+                          {sortedNotes.length - displayedNotes.length <= 120 && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: "10px 18px", fontSize: "0.84rem", fontWeight: 600 }}
+                              onClick={() => setVisibleNotesCount(sortedNotes.length)}
+                            >
+                              <span>Show All ({sortedNotes.length})</span>
+                            </button>
+                          )}
                         </>
                       )}
-                    </button>
+                      {displayedNotes.length > NOTES_PAGE_SIZE && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "10px 18px", fontSize: "0.84rem", fontWeight: 600 }}
+                          onClick={() => {
+                            setVisibleNotesCount(NOTES_PAGE_SIZE);
+                            document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                          }}
+                        >
+                          <span>Collapse to {NOTES_PAGE_SIZE}</span>
+                          <ChevronUp size={16} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </>
@@ -3335,7 +3472,11 @@ export default function App() {
         {isUploadOpen && (
           <UploadModal
             isOpen={isUploadOpen}
-            onClose={() => setIsUploadOpen(false)}
+            initialPrefill={uploadPrefill}
+            onClose={() => {
+              setIsUploadOpen(false);
+              setUploadPrefill(null);
+            }}
             onUploadQueued={handleUploadQueued}
             existingBranches={branches}
           />

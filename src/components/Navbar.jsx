@@ -18,6 +18,7 @@ import {
   Flame,
   HardDrive,
   Sun,
+  BookOpen,
   Moon,
 } from "lucide-react";
 import { SITE_NAME, SITE_TAGLINE } from "../config/clientConfig";
@@ -67,48 +68,67 @@ export default function Navbar({
   const [isSpotlightOpen, setIsSpotlightOpen] = useState(false);
   const [contributionTier, setContributionTier] = useState(() => getCampusContributionTier());
 
-  // ☀️ / 🌙 Universal Day & Night Theme State (Syncs across devices & reader)
-  const [isDark, setIsDark] = useState(() => {
-    if (typeof window === "undefined") return false;
+  // ☀️ / 📖 / 🌙 Universal Day, Eye-Comfort Sepia & Night Theme State (Syncs across devices & reader)
+  const [themeMode, setThemeMode] = useState(() => {
+    if (typeof window === "undefined") return "light";
     try {
-      return localStorage.getItem("fsm_theme") === "dark";
+      const saved = localStorage.getItem("fsm_theme");
+      return saved === "dark" || saved === "sepia" ? saved : "light";
     } catch (_) {
-      return false;
+      return "light";
     }
   });
+  const isDark = themeMode === "dark";
+  const isSepia = themeMode === "sepia";
   const [isThemeRotating, setIsThemeRotating] = useState(false);
 
-  const applyThemeToDom = (dark) => {
+  const applyThemeToDom = (mode) => {
     if (typeof document === "undefined") return;
-    const themeStr = dark ? "dark" : "light";
+    const themeStr = mode === "dark" || mode === "sepia" ? mode : "light";
     document.documentElement.setAttribute("data-theme", themeStr);
     document.body.setAttribute("data-theme", themeStr);
-    if (dark) {
+    document.documentElement.classList.remove("dark-theme", "sepia-theme");
+    document.body.classList.remove("dark-theme", "sepia-theme");
+    if (themeStr === "dark") {
       document.documentElement.classList.add("dark-theme");
       document.body.classList.add("dark-theme");
-    } else {
-      document.documentElement.classList.remove("dark-theme");
-      document.body.classList.remove("dark-theme");
+    } else if (themeStr === "sepia") {
+      document.documentElement.classList.add("sepia-theme");
+      document.body.classList.add("sepia-theme");
     }
     const metaThemeColor = document.querySelector('meta[name="theme-color"]');
     if (metaThemeColor) {
-      metaThemeColor.setAttribute("content", dark ? "#090d16" : "#f5f8ff");
+      metaThemeColor.setAttribute(
+        "content",
+        themeStr === "dark" ? "#090d16" : themeStr === "sepia" ? "#f5ebd6" : "#f5f8ff"
+      );
     }
   };
 
   useEffect(() => {
-    applyThemeToDom(isDark);
-  }, [isDark]);
+    applyThemeToDom(themeMode);
+  }, [themeMode]);
+
+  useEffect(() => {
+    const onExternalThemeChange = (e) => {
+      const extTheme = e?.detail?.theme;
+      if (extTheme === "light" || extTheme === "sepia" || extTheme === "dark") {
+        setThemeMode((prev) => (prev === extTheme ? prev : extTheme));
+      }
+    };
+    window.addEventListener("fsm_theme_change", onExternalThemeChange);
+    return () => window.removeEventListener("fsm_theme_change", onExternalThemeChange);
+  }, []);
 
   const toggleTheme = () => {
     setIsThemeRotating(true);
-    const nextDark = !isDark;
-    setIsDark(nextDark);
+    const nextTheme = themeMode === "light" ? "sepia" : themeMode === "sepia" ? "dark" : "light";
+    setThemeMode(nextTheme);
     try {
-      localStorage.setItem("fsm_theme", nextDark ? "dark" : "light");
-      applyThemeToDom(nextDark);
+      localStorage.setItem("fsm_theme", nextTheme);
+      applyThemeToDom(nextTheme);
       playPop();
-      window.dispatchEvent(new CustomEvent("fsm_theme_change", { detail: { theme: nextDark ? "dark" : "light" } }));
+      window.dispatchEvent(new CustomEvent("fsm_theme_change", { detail: { theme: nextTheme } }));
     } catch (_) {}
     setTimeout(() => setIsThemeRotating(false), 600);
   };
@@ -396,16 +416,24 @@ export default function Navbar({
                 <span>Revise</span>
               </button>
 
-              {/* ☀️ / 🌙 Day & Night Universal Theme Toggle (Beside Revise button) */}
+              {/* ☀️ / 📖 / 🌙 Day, Eye-Comfort Sepia & Night Theme Toggle (Beside Revise button) */}
               <button
                 type="button"
                 className={`btn-theme-toggle mobile-theme-toggle ${isThemeRotating ? "theme-icon-rotate" : ""}`}
                 onClick={toggleTheme}
-                title={isDark ? "Switch to Day Mode (☀️ Light Workspace)" : "Switch to Night Mode (🌙 Dark OLED)"}
-                aria-label={isDark ? "Switch to Day Mode" : "Switch to Night Mode"}
+                title={
+                  isDark
+                    ? "Night Mode Active — Tap for Day Light Mode (☀️)"
+                    : isSepia
+                    ? "Eye-Comfort Sepia Active — Tap for Night Dark Mode (🌙)"
+                    : "Day Mode Active — Tap for Eye-Comfort Sepia (📖)"
+                }
+                aria-label="Cycle study theme (Day, Eye-Comfort Sepia, Night Dark)"
               >
                 {isDark ? (
                   <Moon size={15} className="theme-icon moon-icon" strokeWidth={2.4} />
+                ) : isSepia ? (
+                  <BookOpen size={15} className="theme-icon sepia-icon" strokeWidth={2.4} style={{ color: "#b45309" }} />
                 ) : (
                   <Sun size={15} className="theme-icon sun-icon" strokeWidth={2.4} />
                 )}
@@ -453,16 +481,24 @@ export default function Navbar({
 
           {/* Right Section (Desktop): Core Publish, Admin & User Identity */}
           <div className="nav-core-right">
-            {/* ☀️ / 🌙 Desktop Day-Night Theme Toggle (Rotates 360° on Click) */}
+            {/* ☀️ / 📖 / 🌙 Desktop Day-Sepia-Night Study Theme Toggle (Cycles cleanly & syncs PDF Reader) */}
             <button
               type="button"
               className={`btn-theme-toggle desktop-theme-toggle ${isThemeRotating ? "theme-icon-rotate" : ""}`}
               onClick={toggleTheme}
-              title={isDark ? "Switch to Day Mode (☀️ Light Workspace)" : "Switch to Night Mode (🌙 Dark OLED)"}
-              aria-label={isDark ? "Switch to Day Mode" : "Switch to Night Mode"}
+              title={
+                isDark
+                  ? "Night Mode Active — Click for Day Light Mode (☀️)"
+                  : isSepia
+                  ? "Eye-Comfort Sepia Active — Click for Night Dark Mode (🌙)"
+                  : "Day Mode Active — Click for Eye-Comfort Sepia (📖)"
+              }
+              aria-label="Cycle study theme (Day, Eye-Comfort Sepia, Night Dark)"
             >
               {isDark ? (
                 <Moon size={16} className="theme-icon moon-icon" strokeWidth={2.4} />
+              ) : isSepia ? (
+                <BookOpen size={16} className="theme-icon sepia-icon" strokeWidth={2.4} style={{ color: "#b45309" }} />
               ) : (
                 <Sun size={16} className="theme-icon sun-icon" strokeWidth={2.4} />
               )}

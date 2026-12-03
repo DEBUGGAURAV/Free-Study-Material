@@ -60,9 +60,13 @@
               return;
             }
           }
-          if (localStorage.getItem("fsm_theme") === "dark") {
-            document.documentElement.setAttribute("data-theme", "dark");
+          var savedTheme = localStorage.getItem("fsm_theme");
+          if (savedTheme === "dark" || savedTheme === "sepia") {
+            document.documentElement.setAttribute("data-theme", savedTheme);
+            document.documentElement.classList.add(savedTheme + "-theme");
             var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute("content", savedTheme === "dark" ? "#090d16" : "#f5ebd6");
+          }
             if (m) m.setAttribute("content", "#090d16");
           }
         } catch (_) {}

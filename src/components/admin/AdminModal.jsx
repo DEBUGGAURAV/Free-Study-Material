@@ -15,6 +15,8 @@ import AdminSubModal from "./AdminSubModal";
 
 // Modular Tab Components (Code-split via React.lazy for faster Admin Studio startup)
 const TabNotes = lazy(() => import("./tabs/TabNotes"));
+const TabAnalytics = lazy(() => import("./tabs/TabAnalytics"));
+const UploadModal = lazy(() => import("../UploadModal"));
 const TabStudents = lazy(() => import("./tabs/TabStudents"));
 const TabHardware = lazy(() => import("./tabs/TabHardware"));
 const TabSoftware = lazy(() => import("./tabs/TabSoftware"));
@@ -204,6 +206,7 @@ export default function AdminModal({
   // Dashboard Modules Catalog (Clean, Unnumbered & Grouped by Function with Dedicated Lucide Vector Icons)
   const DASHBOARD_TABS = [
     { id: "notes", group: "Core Workspace", accent: "#38bdf8", icon: BookOpen, label: "Notes Vault", title: "Notes Vault & Academic Catalog", desc: "Manage study materials, syllabus units, OCR tags & student access permissions" },
+    { id: "analytics", group: "Core Workspace", accent: "#6366f1", icon: Activity, label: "Demand Analytics", title: "Notes Demand & Usage Analytics", desc: "0-result search tracker, most viewed/downloaded & dead notes audit" },
     { id: "students", group: "Core Workspace", accent: "#818cf8", icon: Users, label: "Student Registry", title: "Student Registry & Directory", desc: "Directory of enrolled learners, academic branches, verification & roles" },
     { id: "help_desk", group: "Core Workspace", accent: "#34d399", icon: HelpCircle, label: "Support Desk", title: "Help & Support Tickets Desk", desc: "Resolve student inquiries, exam help queries & academic feedback" },
     { id: "notices_board", group: "Core Workspace", accent: "#fbbf24", icon: Bell, label: "Notice Board & Alerts", title: "Global Notice Board & Broadcast Studio", desc: "Publish priority announcements, exam schedules & real-time student alerts" },
@@ -340,6 +343,8 @@ export default function AdminModal({
   const [pipelineSummary, setPipelineSummary] = useState(null);
   const [pipelineLoading, setPipelineLoading] = useState(false);
   const [previewNoteInAdmin, setPreviewNoteInAdmin] = useState(null);
+  const [adminUploadOpen, setAdminUploadOpen] = useState(false);
+  const [adminUploadPrefill, setAdminUploadPrefill] = useState(null);
 
   // Database Studio
   const [dbOverview, setDbOverview] = useState(null);
@@ -2838,6 +2843,10 @@ export default function AdminModal({
     noteDownloadFilter,
     noteOverrides,
     notes,
+    onOpenUploadWithPrefill: (prefill = {}) => {
+      setAdminUploadPrefill(prefill || {});
+      setAdminUploadOpen(true);
+    },
     pipelineLoading,
     pipelineSummary,
     purgeStudentDays,
@@ -3896,6 +3905,7 @@ export default function AdminModal({
           </div>
           <Suspense fallback={<AdminModuleFallback />}>
             {activeTab === "notes" && <TabNotes {...tabProps} />}
+            {activeTab === "analytics" && <TabAnalytics {...tabProps} />}
             {activeTab === "students" && <TabStudents {...tabProps} />}
             {activeTab === "hardware" && <TabHardware {...tabProps} />}
             {activeTab === "software" && <TabSoftware {...tabProps} />}
@@ -3934,6 +3944,22 @@ export default function AdminModal({
             )}
           </Suspense>
         </div>
+
+        {/* SUB-MODAL 0: Admin Single / Bulk PDF Upload Overlay (Prefillable from Analytics 0-Result Keywords) */}
+        {adminUploadOpen && (
+          <Suspense fallback={null}>
+            <UploadModal
+              isOpen={adminUploadOpen}
+              initialPrefill={adminUploadPrefill}
+              onClose={() => {
+                setAdminUploadOpen(false);
+                setAdminUploadPrefill(null);
+              }}
+              onUploadQueued={() => onRefreshNotes?.()}
+              existingBranches={branches}
+            />
+          </Suspense>
+        )}
 
         {/* SUB-MODAL 1: Mozilla PDF Reader Document Preview Overlay */}
         {previewNoteInAdmin && (

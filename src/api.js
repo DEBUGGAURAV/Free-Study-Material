@@ -2840,4 +2840,26 @@ export const api = {
     const token = getAuthToken() || "";
     return `/api/ai/admin/purge-history/export?format=${encodeURIComponent(format)}&search=${encodeURIComponent(search)}${token ? `&token=${encodeURIComponent(token)}` : ""}`;
   },
+  // 📊 Zero-Result Search Demand Tracking & Notes Insights Analytics
+  logZeroResultSearch: ({ query, branch = "All", course = "All", year = "All" } = {}) =>
+    request("/notes/analytics/zero-search", {
+      method: "POST",
+      body: JSON.stringify({ query, branch, course, year }),
+    }).catch(() => ({ success: false })),
+  getNotesAnalyticsInsights: (deadDays = 14, limit = 25) =>
+    request(`/admin/analytics/notes-insights?deadDays=${encodeURIComponent(deadDays)}&limit=${encodeURIComponent(limit)}`),
+  clearZeroResultQuery: (queryKey) =>
+    request(`/admin/analytics/zero-search/${encodeURIComponent(queryKey)}`, {
+      method: "DELETE",
+    }),
+  clearAllZeroResultQueries: () =>
+    request("/admin/analytics/zero-search/clear", {
+      method: "POST",
+    }),
+  // 🤖 Smart Page-1 Auto-Metadata Detection for Single / Bulk PDF Upload
+  detectUploadMetadata: ({ filename = "", firstPageText = "", existingBranches = [] } = {}) =>
+    request("/upload/detect-metadata", {
+      method: "POST",
+      body: JSON.stringify({ filename, firstPageText, existingBranches }),
+    }),
 };

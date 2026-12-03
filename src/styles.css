@@ -8190,5 +8190,431 @@ body.dark-theme [style*="color: #334155"],
   color: #f8fafc !important;
 }
 
+/* ============================================================================
+   12. EYE-COMFORT SEPIA READING THEME ([data-theme="sepia"] / .sepia-theme)
+   Warm parchment contrast for extended study sessions without eye strain.
+   ============================================================================ */
+:root[data-theme="sepia"],
+html[data-theme="sepia"],
+[data-theme="sepia"],
+.sepia-theme {
+  --bg-primary: #f5ebd6;
+  --bg-surface: #fbf5e8;
+  --bg-glass-card: rgba(251, 245, 232, 0.94);
+  --text-main: #2d2013;
+  --text-muted: #5c4938;
+  --text-dim: #7c6650;
+  --border-subtle: rgba(146, 110, 62, 0.24);
+  --border-highlight: rgba(180, 120, 44, 0.42);
+  --shadow-card: 0 8px 24px rgba(101, 67, 33, 0.08);
+  --shadow-card-hover: 0 14px 32px rgba(101, 67, 33, 0.14);
+  --card-theme-border: rgba(161, 120, 65, 0.25);
+  --card-theme-shadow: 0 6px 20px rgba(92, 64, 30, 0.08);
+  color-scheme: light;
+}
+
+[data-theme="sepia"] body,
+.sepia-theme body,
+[data-theme="sepia"] .app-shell,
+.sepia-theme .app-shell,
+[data-theme="sepia"] .app-container,
+.sepia-theme .app-container {
+  background: #f5ebd6 !important;
+  color: #2d2013 !important;
+}
+
+[data-theme="sepia"] .navbar-wrapper,
+.sepia-theme .navbar-wrapper,
+[data-theme="sepia"] .navbar-content,
+.sepia-theme .navbar-content {
+  background: rgba(248, 239, 217, 0.94) !important;
+  border-color: rgba(161, 120, 65, 0.25) !important;
+  box-shadow: 0 4px 20px rgba(92, 64, 30, 0.08) !important;
+}
+
+[data-theme="sepia"] .brand-title,
+.sepia-theme .brand-title,
+[data-theme="sepia"] .library-heading-text,
+.sepia-theme .library-heading-text,
+[data-theme="sepia"] .hero-title,
+.sepia-theme .hero-title {
+  color: #2d2013 !important;
+}
+
+[data-theme="sepia"] .brand-status-tag,
+.sepia-theme .brand-status-tag,
+[data-theme="sepia"] .library-heading p,
+.sepia-theme .library-heading p,
+[data-theme="sepia"] .hero-subtitle,
+.sepia-theme .hero-subtitle {
+  color: #6b533b !important;
+}
+
+[data-theme="sepia"] .btn-theme-toggle,
+.sepia-theme .btn-theme-toggle {
+  background: #fef3c7 !important;
+  border-color: #d97706 !important;
+  color: #92400e !important;
+}
+
+[data-theme="sepia"] .nav-spotlight-capsule,
+.sepia-theme .nav-spotlight-capsule,
+[data-theme="sepia"] .mobile-second-row .mobile-search-pill,
+.sepia-theme .mobile-second-row .mobile-search-pill {
+  background: #fbf5e8 !important;
+  border-color: rgba(161, 120, 65, 0.3) !important;
+  color: #4a3520 !important;
+}
+
+[data-theme="sepia"] .nav-spotlight-placeholder,
+.sepia-theme .nav-spotlight-placeholder,
+[data-theme="sepia"] .mobile-second-row .mobile-search-pill-text,
+.sepia-theme .mobile-second-row .mobile-search-pill-text {
+  color: #6b533b !important;
+}
+
+[data-theme="sepia"] .nav-spotlight-kbd,
+.sepia-theme .nav-spotlight-kbd {
+  background: #efe2c8 !important;
+  border-color: rgba(161, 120, 65, 0.3) !important;
+  color: #5c4938 !important;
+}
+
+[data-theme="sepia"] .launchpad-pill,
+.sepia-theme .launchpad-pill,
+[data-theme="sepia"] .btn-auth-signin,
+.sepia-theme .btn-auth-signin,
+[data-theme="sepia"] .btn-secondary,
+.sepia-theme .btn-secondary {
+  background: #fbf5e8 !important;
+  border-color: rgba(161, 120, 65, 0.28) !important;
+  color: #3e2b18 !important;
+}
+
+[data-theme="sepia"] .launchpad-pill:hover,
+.sepia-theme .launchpad-pill:hover,
+[data-theme="sepia"] .btn-secondary:hover,
+.sepia-theme .btn-secondary:hover {
+  background: #f2e4c7 !important;
+}
+
+[data-theme="sepia"] .notice-ticker,
+.sepia-theme .notice-ticker,
+[data-theme="sepia"] .student-security-banner,
+.sepia-theme .student-security-banner {
+  background: #fbf3de !important;
+  border-color: rgba(180, 120, 44, 0.28) !important;
+  color: #4a3520 !important;
+}
+
+[data-theme="sepia"] .control-bar-wrapper,
+.sepia-theme .control-bar-wrapper,
+[data-theme="sepia"] .visitor-access-card,
+.sepia-theme .visitor-access-card,
+[data-theme="sepia"] .visitor-preview-card,
+.sepia-theme .visitor-preview-card,
+[data-theme="sepia"] .vault-benefit-card,
+.sepia-theme .vault-benefit-card {
+  background: #fbf5e8 !important;
+  border-color: rgba(161, 120, 65, 0.26) !important;
+  color: #2d2013 !important;
+}
+
+[data-theme="sepia"] .library-search-input,
+.sepia-theme .library-search-input,
+[data-theme="sepia"] .search-wrapper .search-input,
+.sepia-theme .search-wrapper .search-input,
+[data-theme="sepia"] input:not([type="checkbox"]):not([type="radio"]):not(.admin-modal-container input),
+.sepia-theme input:not([type="checkbox"]):not([type="radio"]):not(.admin-modal-container input),
+[data-theme="sepia"] textarea:not(.admin-modal-container textarea),
+.sepia-theme textarea:not(.admin-modal-container textarea),
+[data-theme="sepia"] select:not(.admin-modal-container select),
+.sepia-theme select:not(.admin-modal-container select),
+[data-theme="sepia"] .cat-dropdown,
+.sepia-theme .cat-dropdown {
+  background: #fdf9f0 !important;
+  border-color: rgba(161, 120, 65, 0.32) !important;
+  color: #2d2013 !important;
+}
+
+[data-theme="sepia"] .library-search-input::placeholder,
+.sepia-theme .library-search-input::placeholder,
+[data-theme="sepia"] .search-wrapper .search-input::placeholder,
+.sepia-theme .search-wrapper .search-input::placeholder {
+  color: #8b7359 !important;
+}
+
+[data-theme="sepia"] .filter-tab,
+.sepia-theme .filter-tab,
+[data-theme="sepia"] .cat-chip,
+.sepia-theme .cat-chip,
+[data-theme="sepia"] .branch-chip,
+.sepia-theme .branch-chip,
+[data-theme="sepia"] .quick-find-pill,
+.sepia-theme .quick-find-pill {
+  background: #f3e7cf !important;
+  border-color: rgba(161, 120, 65, 0.26) !important;
+  color: #4a3520 !important;
+}
+
+[data-theme="sepia"] .filter-tab.active,
+.sepia-theme .filter-tab.active,
+[data-theme="sepia"] .cat-chip.active,
+.sepia-theme .cat-chip.active,
+[data-theme="sepia"] .branch-chip.active,
+.sepia-theme .branch-chip.active,
+[data-theme="sepia"] .quick-find-pill.active,
+.sepia-theme .quick-find-pill.active {
+  background: linear-gradient(135deg, #b45309, #92400e) !important;
+  border-color: #92400e !important;
+  color: #fffbeb !important;
+}
+
+[data-theme="sepia"] .note-card,
+.sepia-theme .note-card,
+[data-theme="sepia"] .command-center-card,
+.sepia-theme .command-center-card,
+[data-theme="sepia"] .telemetry-tile,
+.sepia-theme .telemetry-tile,
+[data-theme="sepia"] .tinder-interactive-card,
+.sepia-theme .tinder-interactive-card,
+[data-theme="sepia"] .tinder-under-card,
+.sepia-theme .tinder-under-card,
+[data-theme="sepia"] .ai-study-flashcard,
+.sepia-theme .ai-study-flashcard,
+[data-theme="sepia"] .search-rescue-hub,
+.sepia-theme .search-rescue-hub,
+[data-theme="sepia"] .rescue-card,
+.sepia-theme .rescue-card {
+  background: #fbf5e8 !important;
+  border-color: rgba(161, 120, 65, 0.25) !important;
+  box-shadow: 0 8px 24px rgba(92, 64, 30, 0.08) !important;
+  color: #2d2013 !important;
+}
+
+[data-theme="sepia"] .note-showcase-box,
+.sepia-theme .note-showcase-box,
+[data-theme="sepia"] .note-specs-hud,
+.sepia-theme .note-specs-hud,
+[data-theme="sepia"] .pomo-ambient-box,
+.sepia-theme .pomo-ambient-box {
+  background: #f4ead4 !important;
+  border-color: rgba(161, 120, 65, 0.24) !important;
+}
+
+[data-theme="sepia"] .note-card .note-title,
+.sepia-theme .note-card .note-title,
+[data-theme="sepia"] .command-center-card h3,
+.sepia-theme .command-center-card h3,
+[data-theme="sepia"] .command-center-card h4,
+.sepia-theme .command-center-card h4,
+[data-theme="sepia"] .rescue-hub-title,
+.sepia-theme .rescue-hub-title {
+  color: #2d2013 !important;
+}
+
+[data-theme="sepia"] .note-card .note-desc,
+.sepia-theme .note-card .note-desc,
+[data-theme="sepia"] .note-card .note-author,
+.sepia-theme .note-card .note-author,
+[data-theme="sepia"] .note-specs-label,
+.sepia-theme .note-specs-label,
+[data-theme="sepia"] .rescue-hub-desc,
+.sepia-theme .rescue-hub-desc {
+  color: #5c4938 !important;
+}
+
+[data-theme="sepia"] .tech-pill,
+.sepia-theme .tech-pill,
+[data-theme="sepia"] .note-badges-row .pill-course,
+.sepia-theme .note-badges-row .pill-course,
+[data-theme="sepia"] .showcase-preview-cta,
+.sepia-theme .showcase-preview-cta {
+  background: #f0e1c4 !important;
+  border-color: rgba(161, 120, 65, 0.28) !important;
+  color: #5a3817 !important;
+}
+
+[data-theme="sepia"] .btn-action-read,
+.sepia-theme .btn-action-read {
+  background: #f2e4c7 !important;
+  border-color: rgba(180, 120, 44, 0.35) !important;
+  color: #78350f !important;
+}
+
+[data-theme="sepia"] .btn-action-read:hover,
+.sepia-theme .btn-action-read:hover {
+  background: #ead4aa !important;
+}
+
+[data-theme="sepia"] .modal-content:not(.admin-modal-container),
+.sepia-theme .modal-content:not(.admin-modal-container),
+[data-theme="sepia"] .modal-box:not(.admin-modal-container),
+.sepia-theme .modal-box:not(.admin-modal-container),
+[data-theme="sepia"] .white-modal-surface,
+.sepia-theme .white-modal-surface,
+[data-theme="sepia"] .profile-modal-card,
+.sepia-theme .profile-modal-card,
+[data-theme="sepia"] .help-center-modal-content,
+.sepia-theme .help-center-modal-content,
+[data-theme="sepia"] .notice-board-modal-content,
+.sepia-theme .notice-board-modal-content,
+[data-theme="sepia"] .scm-window,
+.sepia-theme .scm-window {
+  background: #fbf5e8 !important;
+  border-color: rgba(161, 120, 65, 0.3) !important;
+  color: #2d2013 !important;
+}
+
+/* =========================================================================
+   NOTES SKELETON SHIMMER & PROGRESSIVE PAGINATION FOOTER (Mobile-Smooth)
+   ========================================================================= */
+@keyframes fsmSkeletonShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.note-skeleton-card {
+  border-radius: 18px;
+  padding: 14px;
+  border: 1px solid #e2e8f1;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 290px;
+  box-shadow: 0 10px 25px -20px rgba(15, 23, 42, 0.25);
+}
+
+[data-theme="dark"] .note-skeleton-card,
+.dark-theme .note-skeleton-card {
+  background: rgba(15, 23, 42, 0.9);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="sepia"] .note-skeleton-card,
+.sepia-theme .note-skeleton-card {
+  background: #fbf5e8;
+  border-color: rgba(161, 120, 65, 0.24);
+}
+
+.skeleton-block {
+  display: block;
+  border-radius: 8px;
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.16) 25%, rgba(148, 163, 184, 0.3) 50%, rgba(148, 163, 184, 0.16) 75%);
+  background-size: 200% 100%;
+  animation: fsmSkeletonShimmer 1.35s ease-in-out infinite;
+}
+
+.skeleton-row-badges {
+  display: flex;
+  gap: 8px;
+}
+
+.skeleton-pill {
+  height: 22px;
+  width: 78px;
+  border-radius: 999px;
+}
+
+.skeleton-pill.short {
+  width: 58px;
+}
+
+.skeleton-title {
+  height: 18px;
+  width: 92%;
+}
+
+.skeleton-title.half {
+  width: 64%;
+}
+
+.skeleton-subject {
+  height: 32px;
+  width: 100%;
+  border-radius: 10px;
+}
+
+.skeleton-specs-box {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-top: auto;
+}
+
+.skeleton-spec {
+  height: 36px;
+}
+
+.skeleton-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.skeleton-btn {
+  height: 38px;
+  border-radius: 10px;
+}
+
+.note-skeleton-table {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-glass-card);
+}
+
+.note-skeleton-table-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 6px;
+}
+
+.notes-pagination-footer {
+  margin-top: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.notes-pagination-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: var(--text-dim);
+}
+
+.notes-pagination-bar {
+  width: min(260px, 75vw);
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  overflow: hidden;
+}
+
+.notes-pagination-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #4361ee, #06b6d4);
+  transition: width 0.25s ease;
+}
+
+.notes-pagination-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+
 
 

@@ -8,11 +8,12 @@
       }
       (function() {
         try {
-          if (localStorage.getItem('fsm_theme') === 'dark') {
-            document.documentElement.setAttribute('data-theme', 'dark');
-            document.documentElement.classList.add('dark-theme');
+          var savedTheme = localStorage.getItem('fsm_theme');
+          if (savedTheme === 'dark' || savedTheme === 'sepia') {
+            document.documentElement.setAttribute('data-theme', savedTheme);
+            document.documentElement.classList.add(savedTheme + '-theme');
             var meta = document.querySelector('meta[name="theme-color"]');
-            if (meta) meta.setAttribute('content', '#090d16');
+            if (meta) meta.setAttribute('content', savedTheme === 'dark' ? '#090d16' : '#f5ebd6');
           }
         } catch (_) {}
       })();

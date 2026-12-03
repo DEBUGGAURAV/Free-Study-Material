@@ -39,6 +39,8 @@ const SLUG_TO_TAB = {
   ai_engine: "ai_engine",
   ai: "ai_engine",
   activities: "activities",
+  analytics: "analytics",
+  demand: "analytics",
 };
 
 const TAB_TO_SLUG = {
@@ -59,6 +61,7 @@ const TAB_TO_SLUG = {
   tech_nexus: "tech-nexus",
   ai_engine: "ai-engine",
   activities: "activities",
+  analytics: "analytics",
 };
 
 const TAB_PAGE_TITLES = {
@@ -79,6 +82,7 @@ const TAB_PAGE_TITLES = {
   tech_nexus: "Next-Gen Tech Nexus — Admin Studio",
   ai_engine: "AI Studio — Admin Studio",
   activities: "Student Activities — Admin Studio",
+  analytics: "Notes Demand & Analytics — Admin Studio",
 };
 
 function parseAdminTabFromPath(pathname) {

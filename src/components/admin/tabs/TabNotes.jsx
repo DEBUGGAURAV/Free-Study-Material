@@ -177,6 +177,34 @@ export default function TabNotes(props) {
             </button>
           </div>
 
+          <button
+            type="button"
+            onClick={() => props.setActiveTab?.("analytics")}
+            className="adm-btn-pill"
+            style={{
+              background: "#eef2ff",
+              borderColor: "#c7d2fe",
+              color: "#4338ca",
+            }}
+            title="View 0-Result Searches, Top Viewed & Dead Notes"
+          >
+            <span>📊 Demand &amp; Views</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => props.onOpenUploadWithPrefill?.({})}
+            className="adm-btn-pill"
+            style={{
+              background: "#ecfdf5",
+              borderColor: "#a7f3d0",
+              color: "#047857",
+            }}
+            title="Upload Single or Bulk PDF Notes with Auto-Metadata Detection"
+          >
+            <span>📤 Bulk Upload</span>
+          </button>
+
           {!isHalfAdmin && (
             <button
               type="button"

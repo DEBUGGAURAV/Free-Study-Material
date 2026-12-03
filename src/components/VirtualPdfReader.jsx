@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import pdfWorker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { X, Moon, Sun, Search, ChevronLeft, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Download, Printer, FileText, AlertCircle, Sparkles, RefreshCw, Volume2, VolumeX, Users, Bot, Send, Mic, MicOff, Scissors, Smartphone, Zap, QrCode, MessageSquare, Copy, Check, Bookmark, Highlighter, Timer, Play, Pause, RotateCcw, Trash2, Share2, HelpCircle } from "lucide-react";
+import { X, Moon, Sun, BookOpen, Search, ChevronLeft, ChevronRight, ChevronDown, ZoomIn, ZoomOut, Download, Printer, FileText, AlertCircle, Sparkles, RefreshCw, Volume2, VolumeX, Users, Bot, Send, Mic, MicOff, Scissors, Smartphone, Zap, QrCode, MessageSquare, Copy, Check, Bookmark, Highlighter, Timer, Play, Pause, RotateCcw, Trash2, Share2, HelpCircle } from "lucide-react";
 import { useTechFlags } from "../utils/techFlagsStore";
 import { shareOrDownloadRevisionCard } from "../utils/revisionCardCanvas";
 import QRCode from "qrcode";
@@ -61,6 +61,7 @@ function ContinuousPage({
   pdfDoc,
   scale,
   nightMode,
+  sepiaMode = false,
   isEcoMode,
   scrollContainerRef,
   onInView,
@@ -336,9 +337,9 @@ function ContinuousPage({
       style={{
         margin: "0 auto 12px auto",
         position: "relative",
-        boxShadow: rendered ? (nightMode ? "0 8px 32px rgba(0,0,0,0.8)" : "0 8px 24px rgba(0,0,0,0.15)") : "none",
+        boxShadow: rendered ? (nightMode ? "0 8px 32px rgba(0,0,0,0.8)" : sepiaMode ? "0 8px 28px rgba(101, 67, 33, 0.22)" : "0 8px 24px rgba(0,0,0,0.15)") : "none",
         borderRadius: "4px",
-        background: nightMode ? "#0b0f19" : (rendered ? "#ffffff" : "transparent"),
+        background: nightMode ? "#0b0f19" : sepiaMode ? (rendered ? "#faf0dc" : "transparent") : (rendered ? "#ffffff" : "transparent"),
         width: pageDimensions ? `${pageDimensions.width}px` : "100%",
         maxWidth: "100%",
         minHeight: pageDimensions ? `${pageDimensions.height}px` : (rendered ? "400px" : "80px"),
@@ -354,7 +355,7 @@ function ContinuousPage({
         ref={canvasRef}
         style={{
           display: rendered ? "block" : "none",
-          filter: nightMode ? "invert(0.9) hue-rotate(180deg) contrast(1.05)" : "none",
+          filter: nightMode ? "invert(0.9) hue-rotate(180deg) contrast(1.05)" : sepiaMode ? "sepia(0.32) contrast(0.97) brightness(0.96)" : "none",
           transition: "filter 0.2s ease",
           borderRadius: "4px",
           maxWidth: "100%",
@@ -723,14 +724,54 @@ export default function VirtualPdfReader({
   const [isMobileHubOpen, setIsMobileHubOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pageRendering, setPageRendering] = useState(false);
-  const [nightMode, setNightMode] = useState(() => {
-    if (typeof window === "undefined") return false;
+  const [readingTheme, setReadingTheme] = useState(() => {
+    if (typeof window === "undefined") return "light";
     try {
-      return localStorage.getItem("fsm_theme") === "dark";
+      const saved = localStorage.getItem("fsm_theme");
+      return saved === "dark" || saved === "sepia" ? saved : "light";
     } catch (_) {
-      return false;
+      return "light";
     }
-  }); // Inherits universal theme or defaults to clean White Mode
+  }); // Synchronized 3-mode reading theme: "light" | "sepia" | "dark"
+  const nightMode = readingTheme === "dark";
+  const sepiaMode = readingTheme === "sepia";
+  const setNightMode = useCallback((updater) => {
+    setReadingTheme((prev) => {
+      const prevIsDark = prev === "dark";
+      const nextIsDark = typeof updater === "function" ? updater(prevIsDark) : Boolean(updater);
+      return nextIsDark ? "dark" : "light";
+    });
+  }, []);
+  const cycleReadingTheme = useCallback(() => {
+    setReadingTheme((prev) => {
+      const next = prev === "light" ? "sepia" : prev === "sepia" ? "dark" : "light";
+      try {
+        localStorage.setItem("fsm_theme", next);
+        if (next === "light") {
+          document.documentElement.removeAttribute("data-theme");
+          document.documentElement.classList.remove("dark-theme", "sepia-theme");
+        } else {
+          document.documentElement.setAttribute("data-theme", next);
+          document.documentElement.classList.toggle("dark-theme", next === "dark");
+          document.documentElement.classList.toggle("sepia-theme", next === "sepia");
+        }
+        window.dispatchEvent(new CustomEvent("fsm_theme_change", { detail: { theme: next } }));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onThemeSync = (e) => {
+      const next = e?.detail?.theme;
+      if (next === "light" || next === "sepia" || next === "dark") {
+        setReadingTheme(next);
+      }
+    };
+    window.addEventListener("fsm_theme_change", onThemeSync);
+    return () => window.removeEventListener("fsm_theme_change", onThemeSync);
+  }, []);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [error, setError] = useState(null);
   const [reloadTrigger, setReloadTrigger] = useState(0);
@@ -4079,8 +4120,8 @@ export default function VirtualPdfReader({
         display: "flex",
         flexDirection: "column",
         height: "100%",
-        background: nightMode ? "#090d16" : "#f1f5f9",
-        color: nightMode ? "#f8fafc" : "#0f172a",
+        background: nightMode ? "#090d16" : sepiaMode ? "#e8dcc4" : "#f1f5f9",
+        color: nightMode ? "#f8fafc" : sepiaMode ? "#2d2013" : "#0f172a",
         borderRadius: "var(--radius-lg)",
         overflow: "hidden",
         position: "relative",
@@ -4140,8 +4181,8 @@ export default function VirtualPdfReader({
         style={{
           display: "flex",
           flexDirection: "column",
-          background: nightMode ? "rgba(15, 23, 42, 0.96)" : "rgba(255, 255, 255, 0.98)",
-          borderBottom: nightMode ? "1px solid rgba(255, 255, 255, 0.08)" : "1px solid rgba(0, 0, 0, 0.08)",
+          background: nightMode ? "rgba(15, 23, 42, 0.96)" : sepiaMode ? "rgba(248, 239, 217, 0.96)" : "rgba(255, 255, 255, 0.98)",
+          borderBottom: nightMode ? "1px solid rgba(255, 255, 255, 0.08)" : sepiaMode ? "1px solid rgba(161, 120, 65, 0.25)" : "1px solid rgba(0, 0, 0, 0.08)",
           backdropFilter: "blur(16px)",
           zIndex: 40,
           flexShrink: 0,
@@ -4590,24 +4631,24 @@ export default function VirtualPdfReader({
               <span>{isMobileScreen ? "Tools" : (showToolsDrawer ? "Tools ▲" : "Tools ▼")}</span>
             </button>
 
-            {/* 🌙 Night Mode Toggle */}
+            {/* ☀️ / 📖 / 🌙 3-Mode Reading Theme Toggle */}
             <button
               type="button"
-              onClick={() => setNightMode((prev) => !prev)}
+              onClick={cycleReadingTheme}
               style={{
                 padding: isMobileScreen ? "4px 7px" : "4px 8px",
                 borderRadius: "6px",
                 fontSize: "0.72rem",
-                background: nightMode ? "rgba(99, 102, 241, 0.18)" : "#fef3c7",
-                color: nightMode ? "#818cf8" : "#d97706",
-                border: `1px solid ${nightMode ? "rgba(99, 102, 241, 0.35)" : "#f59e0b"}`,
+                background: nightMode ? "rgba(99, 102, 241, 0.18)" : sepiaMode ? "#fef3c7" : "#f8fafc",
+                color: nightMode ? "#818cf8" : sepiaMode ? "#92400e" : "#475569",
+                border: `1px solid ${nightMode ? "rgba(99, 102, 241, 0.35)" : sepiaMode ? "#d97706" : "#cbd5e1"}`,
                 cursor: "pointer",
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "4px",
                 flexShrink: 0,
               }}
-              title={nightMode ? "Switch to Day Mode" : "Switch to Night Mode"}
+              title={nightMode ? "Dark Mode (click for Light)" : sepiaMode ? "Eye-Comfort Sepia (click for Dark)" : "Light Mode (click for Sepia)"}
             >
               {nightMode ? <Moon size={13} /> : <Sun size={13} />}
             </button>
@@ -6737,12 +6778,12 @@ export default function VirtualPdfReader({
                 <div style={{ width: "1px", height: "16px", background: nightMode ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)" }} />
                 <button
                   type="button"
-                  onClick={() => setNightMode((n) => !n)}
+                  onClick={cycleReadingTheme}
                   className="btn-secondary"
                   style={{ padding: "4px 8px", fontSize: "0.74rem", cursor: "pointer" }}
-                  title="Toggle Night Mode"
+                  title="Cycle Reading Theme: Light / Eye-Comfort Sepia / Dark"
                 >
-                  {nightMode ? "☀️ Light" : "🌙 Dark"}
+                  {nightMode ? "🌙 Dark" : sepiaMode ? "📖 Sepia" : "☀️ Light"}
                 </button>
                 <div style={{ width: "1px", height: "16px", background: nightMode ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)" }} />
                 <div style={{ display: "inline-flex", alignItems: "center", borderRadius: "6px", overflow: "hidden", border: isSpeaking ? "1px solid #ef4444" : (nightMode ? "1px solid rgba(255, 255, 255, 0.14)" : "1px solid #cbd5e1") }}>
@@ -6897,7 +6938,7 @@ export default function VirtualPdfReader({
                   flexDirection: "column",
                   alignItems: "center",
                   WebkitOverflowScrolling: "touch",
-                  background: nightMode ? "#060911" : "#e2e8f0",
+                  background: nightMode ? "#060911" : sepiaMode ? "#e4d5b7" : "#e2e8f0",
                 }}
               >
                 {Array.from({ length: numPages || 0 }, (_, i) => i + 1).map((pNum) => (
@@ -6908,6 +6949,7 @@ export default function VirtualPdfReader({
                     pdfDoc={pdfDoc}
                     scale={scale}
                     nightMode={nightMode}
+                    sepiaMode={sepiaMode}
                     isEcoMode={isEcoMode}
                     scrollContainerRef={mainScrollRef}
                     onInView={(p) => setCurrentPage(p)}
@@ -6931,7 +6973,7 @@ export default function VirtualPdfReader({
               maxWidth: "460px",
               width: "90%",
               padding: "32px 26px",
-              background: nightMode ? "rgba(15, 23, 42, 0.92)" : "rgba(255, 255, 255, 0.96)",
+              background: nightMode ? "rgba(15, 23, 42, 0.92)" : sepiaMode ? "rgba(248, 239, 217, 0.96)" : "rgba(255, 255, 255, 0.96)",
               border: "1px solid rgba(6, 182, 212, 0.35)",
               borderRadius: "18px",
               backdropFilter: "blur(20px)",
@@ -7345,6 +7387,7 @@ export default function VirtualPdfReader({
                   pdfDoc={pdfDoc}
                   scale={scale}
                   nightMode={nightMode}
+                  sepiaMode={sepiaMode}
                   isEcoMode={isEcoMode}
                   scrollContainerRef={mainScrollRef}
                   onInView={(p) => setCurrentPage(p)}
@@ -7361,9 +7404,9 @@ export default function VirtualPdfReader({
                 margin: "auto",
                 padding: isTouchOrMobileDevice ? "4px" : "12px",
                 borderRadius: "16px",
-                background: nightMode ? "rgba(255, 255, 255, 0.02)" : "rgba(255, 255, 255, 0.6)",
-                border: nightMode ? "1px solid rgba(255, 255, 255, 0.08)" : "1px solid rgba(226, 232, 240, 0.85)",
-                boxShadow: nightMode ? "0 20px 60px rgba(0, 0, 0, 0.8)" : "0 20px 50px rgba(15, 23, 42, 0.08)",
+                background: nightMode ? "rgba(255, 255, 255, 0.02)" : sepiaMode ? "rgba(251, 245, 232, 0.78)" : "rgba(255, 255, 255, 0.6)",
+                border: nightMode ? "1px solid rgba(255, 255, 255, 0.08)" : sepiaMode ? "1px solid rgba(161, 120, 65, 0.28)" : "1px solid rgba(226, 232, 240, 0.85)",
+                boxShadow: nightMode ? "0 20px 60px rgba(0, 0, 0, 0.8)" : sepiaMode ? "0 20px 50px rgba(92, 64, 30, 0.14)" : "0 20px 50px rgba(15, 23, 42, 0.08)",
                 transition: "all 0.3s ease",
               }}
             >
@@ -7372,9 +7415,9 @@ export default function VirtualPdfReader({
               ref={canvasRef}
               style={{
                 display: "block",
-                boxShadow: nightMode ? "0 4px 24px rgba(0,0,0,0.7)" : "0 4px 18px rgba(0,0,0,0.08)",
+                boxShadow: nightMode ? "0 4px 24px rgba(0,0,0,0.7)" : sepiaMode ? "0 4px 20px rgba(92, 64, 30, 0.18)" : "0 4px 18px rgba(0,0,0,0.08)",
                 borderRadius: "8px",
-                filter: nightMode ? "invert(0.9) hue-rotate(180deg) contrast(1.05)" : "none",
+                filter: nightMode ? "invert(0.9) hue-rotate(180deg) contrast(1.05)" : sepiaMode ? "sepia(0.32) contrast(0.97) brightness(0.96)" : "none",
                 transition: "filter 0.2s ease",
               }}
             />
@@ -8275,7 +8318,7 @@ export default function VirtualPdfReader({
           gap: isTouchOrMobileDevice ? "4px" : "6px",
           padding: isTouchOrMobileDevice ? "5px 10px" : "6px 14px",
           borderRadius: "9999px",
-          background: nightMode ? "rgba(15, 23, 42, 0.92)" : "rgba(255, 255, 255, 0.96)",
+          background: nightMode ? "rgba(15, 23, 42, 0.92)" : sepiaMode ? "rgba(248, 239, 217, 0.96)" : "rgba(255, 255, 255, 0.96)",
           backdropFilter: "blur(20px)",
           WebkitBackdropFilter: "blur(20px)",
           border: nightMode ? "1px solid rgba(255, 255, 255, 0.16)" : "1.5px solid #cbd5e1",
@@ -8474,14 +8517,14 @@ export default function VirtualPdfReader({
           {!isTouchOrMobileDevice && <span>{isCurrentPageBookmarked ? "Saved" : "Save"}</span>}
         </button>
 
-        {/* ☀️ / 🌙 Night Mode Toggle */}
+        {/* ☀️ / 📖 / 🌙 3-Mode Reading Theme Toggle */}
         <button
           type="button"
-          onClick={() => setNightMode((prev) => !prev)}
+          onClick={cycleReadingTheme}
           style={{
-            background: nightMode ? "rgba(255, 255, 255, 0.08)" : "#f8fafc",
-            border: nightMode ? "1px solid rgba(255, 255, 255, 0.12)" : "1px solid #e2e8f0",
-            color: nightMode ? "#facc15" : "#6366f1",
+            background: nightMode ? "rgba(255, 255, 255, 0.08)" : sepiaMode ? "#fef3c7" : "#f8fafc",
+            border: nightMode ? "1px solid rgba(255, 255, 255, 0.12)" : sepiaMode ? "1px solid #d97706" : "1px solid #e2e8f0",
+            color: nightMode ? "#facc15" : sepiaMode ? "#b45309" : "#6366f1",
             padding: "4px 7px",
             borderRadius: "999px",
             cursor: "pointer",
@@ -8490,9 +8533,9 @@ export default function VirtualPdfReader({
             justifyContent: "center",
             transition: "all 0.25s ease",
           }}
-          title={nightMode ? "Switch to Day Mode (☀️)" : "Switch to Night Mode (🌙)"}
+          title={nightMode ? "Night Mode -> Switch to Light (☀️)" : sepiaMode ? "Eye-Comfort Sepia -> Switch to Night (🌙)" : "Light Mode -> Switch to Sepia (📖)"}
         >
-          {nightMode ? <Sun size={14} style={{ transition: "transform 0.4s ease" }} /> : <Moon size={14} style={{ transition: "transform 0.4s ease" }} />}
+          {nightMode ? <Moon size={14} style={{ transition: "transform 0.4s ease" }} /> : sepiaMode ? <BookOpen size={14} style={{ transition: "transform 0.4s ease" }} /> : <Sun size={14} style={{ transition: "transform 0.4s ease" }} />}
         </button>
 
         {/* Vertical Divider */}

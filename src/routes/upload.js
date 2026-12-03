@@ -19,6 +19,13 @@ const { ramCache, invalidateAllCache } = require("../utils/ramCache");
 const { sendTelegramAuthNotice } = require("../services/emailService");
 const { upsertNoteToTurso } = require("../services/tursoService");
 const { getSiteUrl, rememberActiveSiteUrl } = require("../config/siteConfig");
+const { parseAcademicMetadata } = require("../utils/academicMetadataRules.cjs");
+const {
+  queryNvidiaText,
+  queryGitHubModels,
+  queryOpenRouter,
+  isProviderConfigured,
+} = require("../services/unifiedAiProviders");
 
 // Ensure temp directory exists
 const tempDir = path.join(__dirname, "../../temp");
@@ -419,6 +426,86 @@ router.get("/status/:id", (req, res) => {
   }
 
   return res.json(status);
+});
+
+/**
+ * POST /api/upload/detect-metadata
+ * Reads PDF filename + Page-1 extracted text to return clean Title, Subject, Branch, Course, Year & Description.
+ * Uses free LLM providers when configured, always falling back safely to deterministic parser rules.
+ */
+router.post("/detect-metadata", authenticateToken, requireAuth, async (req, res) => {
+  try {
+    const filename = String(req.body?.filename || "").slice(0, 180);
+    const firstPageText = String(req.body?.firstPageText || "").slice(0, 2200);
+    const existingBranches = Array.isArray(req.body?.existingBranches)
+      ? req.body.existingBranches.slice(0, 40).map((b) => String(b).trim()).filter(Boolean)
+      : [];
+
+    const fallback = parseAcademicMetadata({ filename, firstPageText, existingBranches });
+
+    // Skip slow external LLM call if there is no text beyond filename and local parser is already confident
+    if (firstPageText.trim().length < 30 && fallback.confidence === "high") {
+      return res.json({ success: true, metadata: fallback, source: "smart-parser" });
+    }
+
+    const prompt = `Extract clean academic metadata from this study PDF filename and Page-1 excerpt.
+Return STRICT JSON ONLY (no markdown fences, no commentary) with exact keys:
+{"title":"...", "subject":"...", "branch":"...", "course":"B.Tech|M.Tech|BCA|MCA|B.Sc|Diploma|MBA", "year":"1st Year|2nd Year|3rd Year|4th Year|All Years / General", "description":"..."}
+
+Rules:
+- Allowed branch examples: ${existingBranches.length ? existingBranches.join(", ") : "CSE, AIML, ECE, EE, ME, CE, IT, 1st Year, All"}.
+- Title should be crisp, readable, max 80 chars, removing junk like "compressed", "ilovepdf", underscores.
+- Description should be a helpful 1-line summary (max 160 chars).
+
+Filename: ${filename || "Unknown.pdf"}
+Page-1 Text:
+${firstPageText || "(none)"}`;
+
+    const providers = [
+      isProviderConfigured("nvidia") ? queryNvidiaText : null,
+      isProviderConfigured("github") ? queryGitHubModels : null,
+      isProviderConfigured("openrouter") ? queryOpenRouter : null,
+    ].filter(Boolean);
+
+    for (const callAi of providers) {
+      try {
+        const aiReply = await callAi(prompt, "", null, null, {
+          rawPrompt: "You output strict, valid single-line JSON only.",
+          timeoutMs: 6500,
+          maxTokens: 260,
+        });
+        const rawText = String(aiReply?.answer || "")
+          .replace(/^```(?:json)?/i, "")
+          .replace(/```$/i, "")
+          .trim();
+        const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+        if (jsonMatch) {
+          const parsed = JSON.parse(jsonMatch[0]);
+          const merged = {
+            title: String(parsed.title || fallback.title).trim().slice(0, 120) || fallback.title,
+            subject: String(parsed.subject || fallback.subject).trim().slice(0, 80) || fallback.subject,
+            branch: String(parsed.branch || fallback.branch).trim().slice(0, 40) || fallback.branch,
+            course: String(parsed.course || fallback.course).trim().slice(0, 30) || fallback.course,
+            year: String(parsed.year || fallback.year).trim().slice(0, 40) || fallback.year,
+            description: String(parsed.description || fallback.description).trim().slice(0, 220) || fallback.description,
+            unitTag: fallback.unitTag,
+            subjectCode: fallback.subjectCode,
+            confidence: "high",
+            source: aiReply.provider || "ai-detected",
+          };
+          return res.json({ success: true, metadata: merged, source: merged.source });
+        }
+      } catch (_) {}
+    }
+
+    return res.json({ success: true, metadata: fallback, source: "smart-parser" });
+  } catch (err) {
+    return res.json({
+      success: true,
+      metadata: parseAcademicMetadata({ filename: req.body?.filename || "" }),
+      source: "smart-parser-fallback",
+    });
+  }
 });
 
 module.exports = router;
