@@ -54,7 +54,16 @@ export default function TabDatabase(props) {
   const [recoveryPreviewLoading, setRecoveryPreviewLoading] = useState(false);
   const [recoveryRunning, setRecoveryRunning] = useState(false);
   const [recoveryPassword, setRecoveryPassword] = useState("");
-  const [showRecoveryPanel, setShowRecoveryPanel] = useState(false);
+  const [showRecoveryPanel, setShowRecoveryPanel] = useState(() => {
+    try {
+      if (typeof window !== "undefined") {
+        if (sessionStorage.getItem("fsm_open_firebase_recovery") === "1") {
+          sessionStorage.removeItem("fsm_open_firebase_recovery");
+        }
+      }
+    } catch (_) {}
+    return true;
+  });
 
   const loadGoogleBackupStatus = async () => {
     try {
@@ -318,31 +327,33 @@ export default function TabDatabase(props) {
                 </div>
               </div>
 
-              {/* 🛡️ GOOGLE CLOUD FIRESTORE: DISASTER RECOVERY & OFFSITE COLD MIRROR */}
+              {/* 🛡️ FIREBASE / GOOGLE CLOUD FIRESTORE: OFFSITE BACKUP & CLUSTER RECOVERY */}
               <div
+                id="firebase-recovery-card"
                 style={{
-                  background: "linear-gradient(135deg, rgba(234, 67, 53, 0.08) 0%, rgba(15, 23, 42, 0.7) 100%)",
-                  border: "1.5px solid rgba(234, 67, 53, 0.35)",
+                  background: "#ffffff",
+                  border: "1.5px solid #fca5a5",
+                  borderLeft: "5px solid #dc2626",
                   borderRadius: "var(--radius-lg)",
-                  padding: "16px 18px",
+                  padding: "18px 20px",
                   marginBottom: "20px",
-                  boxShadow: "0 4px 20px rgba(0, 0, 0, 0.25)",
+                  boxShadow: "0 4px 18px rgba(15, 23, 42, 0.06)",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "12px", flexWrap: "wrap", gap: "10px" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    <div style={{ width: "36px", height: "36px", borderRadius: "8px", background: "rgba(234, 67, 53, 0.18)", color: "#f87171", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                      <Database size={18} />
+                    <div style={{ width: "38px", height: "38px", borderRadius: "10px", background: "#fee2e2", border: "1px solid #fca5a5", color: "#dc2626", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      <Database size={19} />
                     </div>
                     <div>
-                      <div style={{ fontWeight: 800, color: "#fff", fontSize: "0.96rem", display: "flex", alignItems: "center", gap: "8px" }}>
-                        <span>Google Cloud Firestore: Offsite Disaster Recovery Mirror</span>
-                        <span style={{ fontSize: "0.68rem", padding: "2px 8px", borderRadius: "999px", background: "rgba(52, 211, 153, 0.18)", color: "#34d399", border: "1px solid rgba(52, 211, 153, 0.35)", fontWeight: 800 }}>
+                      <div style={{ fontWeight: 800, color: "#0f172a", fontSize: "0.98rem", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                        <span>Firebase &amp; Google Cloud Firestore: Backup &amp; Cluster Recovery</span>
+                        <span style={{ fontSize: "0.68rem", padding: "2px 8px", borderRadius: "999px", background: "#d1fae5", color: "#065f46", border: "1px solid #6ee7b7", fontWeight: 800 }}>
                           ● {googleBackupStatus?.connected ? "ONLINE & READY" : "ONLINE"}
                         </span>
                       </div>
-                      <div style={{ fontSize: "0.74rem", color: "var(--text-dim)", marginTop: "2px" }}>
-                        Project: <code style={{ color: "#38bdf8" }}>{googleBackupStatus?.projectId || "tech-titan-team"}</code> • Cold Storage Tier (100% Free • Zero Daily Read Quota Impact)
+                      <div style={{ fontSize: "0.74rem", color: "#475569", marginTop: "2px", fontWeight: 500 }}>
+                        Firebase Project: <code style={{ color: "#0284c7", background: "#f1f5f9", padding: "1px 5px", borderRadius: "4px" }}>{googleBackupStatus?.projectId || "tech-titan-team"}</code> • Lossless Gzip Cold Storage (100% Free)
                       </div>
                     </div>
                   </div>
@@ -351,19 +362,22 @@ export default function TabDatabase(props) {
                     <button
                       type="button"
                       onClick={() => setShowRecoveryPanel((prev) => !prev)}
-                      className="btn-secondary"
                       style={{
                         display: "inline-flex",
                         alignItems: "center",
                         gap: "6px",
                         fontSize: "0.8rem",
+                        fontWeight: 700,
                         padding: "7px 14px",
-                        borderColor: showRecoveryPanel ? "rgba(56, 189, 248, 0.7)" : "rgba(148, 163, 184, 0.35)",
-                        color: showRecoveryPanel ? "#38bdf8" : "#e2e8f0",
+                        borderRadius: "8px",
+                        background: showRecoveryPanel ? "#e0f2fe" : "#f1f5f9",
+                        border: `1.5px solid ${showRecoveryPanel ? "#0284c7" : "#cbd5e1"}`,
+                        color: "#0f172a",
+                        cursor: "pointer",
                       }}
                     >
-                      <RotateCcw size={14} />
-                      <span>{showRecoveryPanel ? "Hide Cluster Recovery" : "♻️ Recover from Firebase"}</span>
+                      <RotateCcw size={14} style={{ color: "#0284c7" }} />
+                      <span>{showRecoveryPanel ? "Hide Recovery Console" : "♻️ Recover from Firebase"}</span>
                     </button>
 
                     <button
@@ -376,13 +390,15 @@ export default function TabDatabase(props) {
                         alignItems: "center",
                         gap: "6px",
                         fontSize: "0.8rem",
+                        fontWeight: 700,
                         padding: "7px 14px",
-                        background: "linear-gradient(135deg, #ea4335, #c5221f)",
-                        borderColor: "rgba(234, 67, 53, 0.5)",
+                        background: "#dc2626",
+                        borderColor: "#b91c1c",
+                        color: "#ffffff",
                       }}
                     >
                       <Zap size={14} className={googleBackupLoading ? "spinner" : ""} />
-                      <span>{googleBackupLoading ? "Mirroring to Google Cloud..." : "⚡ Sync Backup to Google Cloud Now"}</span>
+                      <span>{googleBackupLoading ? "Saving Firebase Snapshot..." : "⚡ Sync Backup to Firebase Now"}</span>
                     </button>
                   </div>
                 </div>
@@ -390,38 +406,38 @@ export default function TabDatabase(props) {
                 {googleBackupMsg && (
                   <div
                     style={{
-                      padding: "8px 12px",
+                      padding: "9px 12px",
                       borderRadius: "8px",
                       marginBottom: "10px",
                       fontSize: "0.78rem",
-                      fontWeight: 600,
-                      background: googleBackupMsg.type === "success" ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.15)",
-                      color: googleBackupMsg.type === "success" ? "#34d399" : "#f87171",
-                      border: `1px solid ${googleBackupMsg.type === "success" ? "rgba(16, 185, 129, 0.3)" : "rgba(239, 68, 68, 0.3)"}`,
+                      fontWeight: 700,
+                      background: googleBackupMsg.type === "success" ? "#ecfdf5" : "#fef2f2",
+                      color: googleBackupMsg.type === "success" ? "#065f46" : "#991b1b",
+                      border: `1px solid ${googleBackupMsg.type === "success" ? "#6ee7b7" : "#fca5a5"}`,
                     }}
                   >
                     {googleBackupMsg.text}
                   </div>
                 )}
 
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", fontSize: "0.76rem", background: "rgba(0,0,0,0.25)", padding: "10px 12px", borderRadius: "8px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", fontSize: "0.76rem", background: "#f8fafc", border: "1px solid #e2e8f0", padding: "10px 12px", borderRadius: "8px" }}>
                   <div>
-                    <span style={{ color: "var(--text-dim)" }}>Cloud Region &amp; Engine: </span>
-                    <strong style={{ color: "#fff" }}>Google Cloud (V2 Lossless Gzip)</strong>
+                    <span style={{ color: "#475569", fontWeight: 600 }}>Cloud Engine: </span>
+                    <strong style={{ color: "#0f172a" }}>Firebase Firestore (V2 Gzip)</strong>
                   </div>
                   <div>
-                    <span style={{ color: "var(--text-dim)" }}>Cluster Schedule: </span>
-                    <strong style={{ color: "#38bdf8" }}>Daily 03:30 AM IST (1 Node Locked)</strong>
+                    <span style={{ color: "#475569", fontWeight: 600 }}>Cluster Schedule: </span>
+                    <strong style={{ color: "#0284c7" }}>Daily 03:30 AM IST (1 Node Locked)</strong>
                   </div>
                   <div>
-                    <span style={{ color: "var(--text-dim)" }}>Last Mirror Snapshot: </span>
-                    <strong style={{ color: googleBackupStatus?.lastBackup?.timestamp ? "#34d399" : "#fbbf24" }}>
-                      {googleBackupStatus?.lastBackup?.timestamp ? new Date(googleBackupStatus.lastBackup.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Ready for Initial Sync"}
+                    <span style={{ color: "#475569", fontWeight: 600 }}>Last Snapshot Saved: </span>
+                    <strong style={{ color: googleBackupStatus?.lastBackup?.timestamp ? "#047857" : "#b45309" }}>
+                      {googleBackupStatus?.lastBackup?.timestamp ? new Date(googleBackupStatus.lastBackup.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "Click Sync Backup Now"}
                     </strong>
                   </div>
                   <div>
-                    <span style={{ color: "var(--text-dim)" }}>Last Cluster Recovery: </span>
-                    <strong style={{ color: googleBackupStatus?.lastRestore?.timestamp ? "#38bdf8" : "#94a3b8" }}>
+                    <span style={{ color: "#475569", fontWeight: 600 }}>Last Cluster Recovery: </span>
+                    <strong style={{ color: googleBackupStatus?.lastRestore?.timestamp ? "#0284c7" : "#334155" }}>
                       {googleBackupStatus?.lastRestore?.timestamp
                         ? `${new Date(googleBackupStatus.lastRestore.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} (${googleBackupStatus.lastRestore.totalRestored || 0} docs)`
                         : "None Executed"}
@@ -435,27 +451,27 @@ export default function TabDatabase(props) {
                       marginTop: "12px",
                       padding: "14px",
                       borderRadius: "10px",
-                      background: "rgba(2, 6, 23, 0.72)",
-                      border: "1px solid rgba(56, 189, 248, 0.35)",
+                      background: "#f8fafc",
+                      border: "1.5px solid #bae6fd",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
                       <div>
-                        <div style={{ fontWeight: 800, color: "#38bdf8", fontSize: "0.86rem" }}>
+                        <div style={{ fontWeight: 800, color: "#0369a1", fontSize: "0.86rem" }}>
                           ♻️ Cluster-Safe Firebase Recovery Console (MongoDB Atlas + 3-Node Auto Cache Sync)
                         </div>
-                        <div style={{ fontSize: "0.72rem", color: "#94a3b8", marginTop: "2px" }}>
+                        <div style={{ fontSize: "0.72rem", color: "#475569", marginTop: "2px", fontWeight: 500 }}>
                           Executes atomically on 1 cluster node, restores into shared MongoDB Atlas, and auto-refreshes Turso + all 3 Render nodes.
                         </div>
                       </div>
-                      <span style={{ fontSize: "0.7rem", padding: "2px 8px", borderRadius: "999px", background: "rgba(56, 189, 248, 0.14)", color: "#7dd3fc", fontWeight: 700 }}>
+                      <span style={{ fontSize: "0.7rem", padding: "2px 9px", borderRadius: "999px", background: "#e0f2fe", border: "1px solid #7dd3fc", color: "#0369a1", fontWeight: 800 }}>
                         {googleSnapshots.length} Snapshot{googleSnapshots.length === 1 ? "" : "s"} Available
                       </span>
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px", marginBottom: "10px" }}>
                       <div>
-                        <label style={{ display: "block", fontSize: "0.72rem", color: "#cbd5e1", fontWeight: 700, marginBottom: "4px" }}>
+                        <label style={{ display: "block", fontSize: "0.72rem", color: "#1e293b", fontWeight: 700, marginBottom: "4px" }}>
                           1. Recovery Source
                         </label>
                         <select
@@ -474,7 +490,7 @@ export default function TabDatabase(props) {
 
                       {recoverySource === "snapshot" && (
                         <div>
-                          <label style={{ display: "block", fontSize: "0.72rem", color: "#cbd5e1", fontWeight: 700, marginBottom: "4px" }}>
+                          <label style={{ display: "block", fontSize: "0.72rem", color: "#1e293b", fontWeight: 700, marginBottom: "4px" }}>
                             2. Select Snapshot
                           </label>
                           <select
@@ -497,7 +513,7 @@ export default function TabDatabase(props) {
                       )}
 
                       <div>
-                        <label style={{ display: "block", fontSize: "0.72rem", color: "#cbd5e1", fontWeight: 700, marginBottom: "4px" }}>
+                        <label style={{ display: "block", fontSize: "0.72rem", color: "#1e293b", fontWeight: 700, marginBottom: "4px" }}>
                           3. Restore Mode
                         </label>
                         <select
@@ -518,24 +534,24 @@ export default function TabDatabase(props) {
                           padding: "10px 12px",
                           borderRadius: "8px",
                           marginBottom: "10px",
-                          background: "rgba(16, 185, 129, 0.1)",
-                          border: "1px solid rgba(16, 185, 129, 0.3)",
+                          background: "#ecfdf5",
+                          border: "1px solid #6ee7b7",
                           fontSize: "0.76rem",
-                          color: "#e2e8f0",
+                          color: "#065f46",
                         }}
                       >
-                        <div style={{ fontWeight: 800, color: "#34d399", marginBottom: "6px" }}>
+                        <div style={{ fontWeight: 800, color: "#047857", marginBottom: "6px" }}>
                           🔍 Dry-Run Preview Ready: {recoveryPreview.totalDocs} Total Records ({recoveryPreview.formatVersion})
                         </div>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
                           {Object.entries(recoveryPreview.counts || {}).map(([col, cnt]) => (
-                            <span key={col} style={{ background: "rgba(15, 23, 42, 0.8)", border: "1px solid rgba(52, 211, 153, 0.25)", padding: "3px 8px", borderRadius: "6px" }}>
+                            <span key={col} style={{ background: "#ffffff", border: "1px solid #6ee7b7", color: "#0f172a", padding: "3px 8px", borderRadius: "6px" }}>
                               <strong>{col}:</strong> {cnt}
                             </span>
                           ))}
                         </div>
                         {recoveryPreview.warning && (
-                          <div style={{ marginTop: "6px", color: "#fbbf24", fontWeight: 600 }}>
+                          <div style={{ marginTop: "6px", color: "#b45309", fontWeight: 700 }}>
                             ⚠️ {recoveryPreview.warning}
                           </div>
                         )}
@@ -547,15 +563,26 @@ export default function TabDatabase(props) {
                         type="button"
                         onClick={handlePreviewFirebaseRecovery}
                         disabled={recoveryPreviewLoading || recoveryRunning}
-                        className="btn-secondary"
-                        style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.78rem", padding: "7px 12px" }}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "#ffffff",
+                          border: "1.5px solid #cbd5e1",
+                          color: "#0f172a",
+                          cursor: "pointer",
+                        }}
                       >
-                        <Eye size={14} />
+                        <Eye size={14} style={{ color: "#2563eb" }} />
                         <span>{recoveryPreviewLoading ? "Scanning Firebase..." : "Dry-Run Preview"}</span>
                       </button>
 
                       <div style={{ position: "relative", flex: 1, minWidth: "200px" }}>
-                        <Lock size={13} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "#94a3b8" }} />
+                        <Lock size={13} style={{ position: "absolute", left: "10px", top: "50%", transform: "translateY(-50%)", color: "#64748b" }} />
                         <input
                           type="password"
                           className="form-input"
@@ -576,9 +603,11 @@ export default function TabDatabase(props) {
                           alignItems: "center",
                           gap: "6px",
                           fontSize: "0.78rem",
+                          fontWeight: 700,
                           padding: "7px 14px",
-                          background: "linear-gradient(135deg, #0284c7, #2563eb)",
-                          borderColor: "rgba(56, 189, 248, 0.5)",
+                          background: "#2563eb",
+                          borderColor: "#1d4ed8",
+                          color: "#ffffff",
                         }}
                       >
                         <RotateCcw size={14} className={recoveryRunning ? "spinner" : ""} />

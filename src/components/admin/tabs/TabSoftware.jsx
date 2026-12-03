@@ -8,6 +8,7 @@ export default function TabSoftware(props) {
     handleRunSecurityBugScan,
     handleTelegramSync,
     handleTestSmtp,
+    isHalfAdmin,
     lastSyncInfo,
     loadSoftwareInfo,
     maintenanceMode,
@@ -15,6 +16,7 @@ export default function TabSoftware(props) {
     renderMaintenanceControlCard,
     securityScanReport,
     securityScanning,
+    setActiveTab,
     softwareInfo,
     softwareLoading,
     syncingTelegram,
@@ -33,6 +35,37 @@ export default function TabSoftware(props) {
   const [antiSleepPulseMsg, setAntiSleepPulseMsg] = useState(null);
   const [flushingMongo, setFlushingMongo] = useState(false);
   const [mongoFlushMsg, setMongoFlushMsg] = useState(null);
+  const [syncingGoogleBackup, setSyncingGoogleBackup] = useState(false);
+  const [googleSyncMsg, setGoogleSyncMsg] = useState(null);
+
+  const handleQuickGoogleBackup = async () => {
+    setSyncingGoogleBackup(true);
+    setGoogleSyncMsg(null);
+    try {
+      const res = await api.triggerGoogleDisasterBackup();
+      if (res?.success) {
+        setGoogleSyncMsg({
+          type: "success",
+          text: `✅ Snapshot saved: ${res.snapshotId} (${res.notesCount} notes, ${res.usersCount} users • ${res.compressedKb || 0} KB gzip)`,
+        });
+      } else {
+        setGoogleSyncMsg({ type: "error", text: res?.error || res?.message || "Backup failed" });
+      }
+    } catch (err) {
+      setGoogleSyncMsg({ type: "error", text: err.message || "Backup failed" });
+    } finally {
+      setSyncingGoogleBackup(false);
+    }
+  };
+
+  const handleOpenFirebaseRecovery = () => {
+    try {
+      sessionStorage.setItem("fsm_open_firebase_recovery", "1");
+    } catch (_) {}
+    if (typeof setActiveTab === "function") {
+      setActiveTab("database");
+    }
+  };
 
   const handleFlushMongoBuffer = async () => {
     if (!window.confirm("Flush and synchronize MongoDB Chat Hot Buffer to Turso LibSQL warm tier storage now?")) return;
@@ -1258,7 +1291,7 @@ export default function TabSoftware(props) {
                       </div>
                       <div>
                         <div style={{ fontWeight: 700, color: "#fff", fontSize: "0.92rem" }}>
-                          Google Cloud Firestore: Offsite Disaster Recovery Mirror
+                          Firebase &amp; Google Cloud Firestore: Backup &amp; Cluster Recovery
                         </div>
                         <div style={{
                           fontSize: "0.72rem",
@@ -1307,10 +1340,70 @@ export default function TabSoftware(props) {
                       <span style={{ color: "var(--text-dim)" }}>Daily Schedule:</span>
                       <span style={{ color: "#a78bfa", fontWeight: 600 }}>Daily 03:30 AM IST (1 write/day • 49,999 free writes remaining)</span>
                     </div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.04)", paddingBottom: "6px" }}>
                       <span style={{ color: "var(--text-dim)" }}>Collection Path:</span>
                       <span style={{ color: "#fbbf24", fontWeight: 700 }}>fsm_disaster_recovery_backups</span>
                     </div>
+
+                    {!isHalfAdmin && (
+                      <div style={{ marginTop: "6px", paddingTop: "8px", borderTop: "1px solid rgba(255,255,255,0.08)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          onClick={handleOpenFirebaseRecovery}
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            borderRadius: "7px",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                            background: "#e0f2fe",
+                            border: "1.5px solid #38bdf8",
+                            color: "#0369a1",
+                            cursor: "pointer",
+                          }}
+                          title="Open Cluster-Safe Firebase Recovery Console in Database & Firebase Tab"
+                        >
+                          <span>♻️ Open Firebase Recovery Console →</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={syncingGoogleBackup}
+                          onClick={handleQuickGoogleBackup}
+                          className="btn-primary"
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700,
+                            borderRadius: "7px",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "5px",
+                          }}
+                          title="Save full lossless Gzip snapshot of MongoDB Atlas to Google Cloud Firestore"
+                        >
+                          <Zap size={12} className={syncingGoogleBackup ? "spin" : ""} />
+                          <span>{syncingGoogleBackup ? "Saving Snapshot..." : "⚡ Sync Backup Now"}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {googleSyncMsg && (
+                      <div
+                        style={{
+                          marginTop: "6px",
+                          fontSize: "0.72rem",
+                          padding: "5px 8px",
+                          borderRadius: "6px",
+                          background: googleSyncMsg.type === "success" ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.2)",
+                          color: googleSyncMsg.type === "success" ? "#34d399" : "#f87171",
+                        }}
+                      >
+                        {googleSyncMsg.text}
+                      </div>
+                    )}
                   </div>
                 </div>
 

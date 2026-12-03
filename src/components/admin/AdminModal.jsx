@@ -211,7 +211,7 @@ export default function AdminModal({
     { id: "software", group: "Cloud & Infra", accent: "#60a5fa", icon: Sliders, label: maintenanceMode ? "Software & Maint. (PAUSED)" : "Software & Maintenance", title: "Software Infrastructure & Server Maintenance", desc: "Control live platform upgrades, runtime dependencies & maintenance locks" },
     { id: "pipeline", group: "Cloud & Infra", accent: "#22d3ee", icon: Rocket, label: "Upload Pipeline", title: "Upload Pipeline & Document Processing", desc: "Multi-stage upload queues, PDF compression, OCR extraction & CDN mirrors" },
     { id: "performance", group: "Cloud & Infra", accent: "#facc15", icon: Activity, label: "CDN & Performance", title: "Edge CDN & Acceleration Network", desc: "Global edge hit ratio, bandwidth offload, cache TTL & Cloudflare workers" },
-    { id: "database", group: "Data & Realtime", accent: "#38bdf8", icon: Database, label: isHalfAdmin ? "Database (Restricted)" : "Database Studio", title: "Database Studio & Collections Inspector", desc: "Direct collection inspector, record viewer, retention policies & indexes" },
+    { id: "database", group: "Data & Realtime", accent: "#38bdf8", icon: Database, label: isHalfAdmin ? "Database (Restricted)" : "Database & Firebase", title: "Database Studio & Firebase Cluster Recovery", desc: "Firebase Gzip snapshots, 3-node cluster recovery, collection inspector & retention policies" },
     { id: "turso", group: "Data & Realtime", accent: "#06b6d4", icon: Zap, label: "Turso Database", title: "Turso LibSQL Edge Database", desc: "Sub-5ms SQLite edge replicas, sync logs & distributed query engine" },
     { id: "recycle_bin", group: "Data & Realtime", accent: "#fbbf24", icon: RotateCcw, label: "Restore Vault", title: "Restore Vault & Recycle Bin", desc: "Restore deleted study materials, undo mistakes & purge expired documents" },
     { id: "community_chat", group: "Data & Realtime", accent: "#10b981", icon: MessageSquare, label: "Community Chat", title: "Live Community Chat & Moderation Hub", desc: "Monitor real-time study discussions, active peers & chatroom telemetry" },
@@ -2950,6 +2950,7 @@ export default function AdminModal({
     if (tabId === "security_bot") return botSettings?.enableOtp ? "Live" : "Paused";
     if (tabId === "tech_nexus") return techTelemetry?.meshOnline ? "Mesh" : "Active";
     if (tabId === "community_chat") return chatOnlineCount > 0 ? `${chatOnlineCount}` : "Live";
+    if (tabId === "database") return "Firebase";
     if (tabId === "turso") return tursoStatus?.connected ? (tursoStatus?.isCloud ? "Cloud" : "Standby") : "";
     return "";
   };

@@ -1,4 +1,4 @@
-import { Eye, Search } from "lucide-react";
+import { Eye, Search, Database } from "lucide-react";
 
 function getRecycleItemType(item) {
   if (!item) return "notes";
@@ -30,6 +30,7 @@ export default function TabRestoreVault(props) {
     recycleFilter,
     recycleSearch,
     selectedRecycleIds,
+    setActiveTab,
     setPreviewNoteInAdmin,
     setRecycleFilter,
     setRecycleSearch,
@@ -83,14 +84,32 @@ export default function TabRestoreVault(props) {
                   </button>
 
                   {!isHalfAdmin && (
-                    <button
-                      onClick={handlePermanentDeleteAllItems}
-                      className="btn-danger"
-                      style={{ padding: "8px 14px", fontSize: "0.82rem" }}
-                      disabled={recycleBinItems.length === 0}
-                    >
-                      🗑️ Empty Restore Vault
-                    </button>
+                    <>
+                      {typeof setActiveTab === "function" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              sessionStorage.setItem("fsm_open_firebase_recovery", "1");
+                            } catch (_) {}
+                            setActiveTab("database");
+                          }}
+                          style={{ padding: "8px 14px", fontSize: "0.82rem", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "6px", background: "#e0f2fe", color: "#0369a1", border: "1.5px solid #38bdf8", borderRadius: "8px", cursor: "pointer" }}
+                          title="Open Cluster-Safe Firebase Disaster Recovery Console in Database Studio"
+                        >
+                          <Database size={14} />
+                          <span>Firebase Snapshot Recovery →</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={handlePermanentDeleteAllItems}
+                        className="btn-danger"
+                        style={{ padding: "8px 14px", fontSize: "0.82rem" }}
+                        disabled={recycleBinItems.length === 0}
+                      >
+                        🗑️ Empty Restore Vault
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
