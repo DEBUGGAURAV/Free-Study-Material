@@ -47,17 +47,7 @@ function isTempFileActive(filePath) {
   return activeUploadFiles.has(filePath) || activeUploadFiles.has(normalized);
 }
 
-function formatRealSize(bytes) {
-  const num = Number(bytes || 0);
-  if (!num || num <= 0) return "PDF";
-  if (num < 1024) return `${num} B`;
-  const kb = num / 1024;
-  const mb = num / (1024 * 1024);
-  if (mb < 0.1) {
-    return `${kb.toFixed(1)} KB (${mb.toFixed(2)} MB)`;
-  }
-  return `${mb.toFixed(2)} MB`;
-}
+const { formatRealSize } = require("../utils/sharedHelpers");
 
 /**
  * Initialize a new Pipeline Lifecycle Record

@@ -211,16 +211,7 @@ async function getClient() {
 const processingDocIds = new Set();
 const processingMsgIds = new Set();
 
-function normalizeNoteTitle(str) {
-  if (!str) return "";
-  return String(str)
-    .toLowerCase()
-    .replace(/\.pdf$/i, "")
-    .replace(/[_\-–—]+/g, " ")
-    .replace(/\s+/g, " ")
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
-}
+const { normalizeNoteTitle } = require("../utils/sharedHelpers");
 
 /**
  * Checks if a note already exists in the Firestore database to prevent any duplicates

@@ -3,13 +3,7 @@ const router = express.Router();
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
-
-function safeSecretEqual(supplied, expected) {
-  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const { safeSecretEqual, escapeHtml } = require("../utils/sharedHelpers");
 const multer = require("multer");
 const { WebSocketServer, WebSocket } = require("ws");
 const jwt = require("jsonwebtoken");
@@ -723,16 +717,6 @@ function isMainAdmin(user) {
     Boolean(user.isMasterAdmin) ||
     (Boolean(mainEmail) && email === mainEmail)
   );
-}
-
-function escapeHtml(str) {
-  if (!str && str !== 0) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 /**

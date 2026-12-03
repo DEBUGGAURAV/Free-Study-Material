@@ -1,13 +1,6 @@
-const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const { JWT_SECRET } = require("./auth");
-
-function safeSecretEqual(supplied, expected) {
-  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const { safeSecretEqual } = require("../utils/sharedHelpers");
 
 // Shared live maintenance state (initialized from techSettings + periodic DB self-sync)
 let maintenanceConfig = {

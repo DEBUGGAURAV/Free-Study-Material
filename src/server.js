@@ -507,6 +507,24 @@ app.get("/sitemap.xml", async (req, res) => {
   }
 });
 
+// In-memory HTML template cache (0 disk I/O on repeat SEO /note/:id & /branch/:slug requests; auto-reloads on mtime change)
+const seoHtmlTemplateCache = new Map();
+function getCachedHtmlTemplate(filePath) {
+  const fs = require("fs");
+  try {
+    const stat = fs.statSync(filePath);
+    const cached = seoHtmlTemplateCache.get(filePath);
+    if (cached && cached.mtimeMs === stat.mtimeMs) {
+      return cached.html;
+    }
+    const html = fs.readFileSync(filePath, "utf8");
+    seoHtmlTemplateCache.set(filePath, { mtimeMs: stat.mtimeMs, html });
+    return html;
+  } catch (_) {
+    return null;
+  }
+}
+
 // 🔗 Smart Google SEO + WhatsApp / Telegram Dynamic OG & JSON-LD Injector for Note (/note/ID, /?note=ID) & Branch (/branch/CSE) pages
 app.get("*", async (req, res, next) => {
   const pathMatch = req.path.match(/^\/note\/([^/]+)\/?$/i);
@@ -568,8 +586,9 @@ app.get("*", async (req, res, next) => {
         `<meta property="og:url" content="${escapeXmlAndHtml(canonicalUrl)}" />`;
     }
 
-    if (fs.existsSync(indexPath)) {
-      let html = fs.readFileSync(indexPath, "utf8");
+    const cachedTemplate = getCachedHtmlTemplate(indexPath);
+    if (cachedTemplate) {
+      let html = cachedTemplate;
       html = html.replace(/<link\s+rel="canonical"[^>]*>/i, "");
       html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${pageTitle}</title>${extraMetaHtml}`);
       res.setHeader("Content-Type", "text/html; charset=utf-8");

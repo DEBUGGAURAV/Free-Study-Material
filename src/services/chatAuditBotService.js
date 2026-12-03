@@ -13,6 +13,7 @@
  */
 
 const fs = require("fs");
+const { escapeHtml } = require("../utils/sharedHelpers");
 const path = require("path");
 const { getSiteUrl } = require("../config/siteConfig");
 
@@ -3597,16 +3598,6 @@ async function dispatchUserDeletionChatReportToTelegram({ user, admin, chatSumma
     }
   }
   return true;
-}
-
-function escapeHtml(str) {
-  if (!str && str !== 0) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 }
 
 module.exports = {

@@ -8,17 +8,10 @@
  * - Safe whitelisting for local loopback & master admin sessions
  */
 
-const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const net = require("node:net");
 const { getClientIp } = require("./rateLimit");
-
-function safeSecretEqual(supplied, expected) {
-  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const { safeSecretEqual } = require("../utils/sharedHelpers");
 
 const jailedIps = new Map(); // ip -> unjailTimestamp
 const jailedIpsDetails = new Map(); // ip -> { ip, unjailTime, jailedAt, reason, requestCount, incidentId, durationLabel }
@@ -1259,6 +1252,10 @@ function unjailDevice(deviceId) {
 function unjailByIncident(incidentId) {
   if (!incidentId) return false;
   const cleanInc = String(incidentId).trim();
+  if (pardonedIncidents.size >= 2000) {
+    const oldest = pardonedIncidents.values().next().value;
+    if (oldest !== undefined) pardonedIncidents.delete(oldest);
+  }
   pardonedIncidents.add(cleanInc);
   const incident = incidentsRegistry.get(cleanInc);
   if (incident) {

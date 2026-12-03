@@ -96,9 +96,12 @@ const SUSPICIOUS_MX_REGEX = /(?:10minute|temp[-_.]?mail|mailinator|guerrilla|sha
 // Standard RFC-5322 compliant regex for student emails
 const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
-// In-Memory MX Cache for DNS lookups (TTL 24 hours)
+const { boundedMapSet } = require("./sharedHelpers");
+
+// In-Memory MX Cache for DNS lookups (TTL 24 hours, bounded to 1000 domains to prevent RAM leak)
 const mxDnsCache = new Map();
 const MX_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MX_CACHE_MAX_SIZE = 1000;
 
 /**
  * Checks if an email address belongs to a disposable/burner service
@@ -153,7 +156,7 @@ async function checkDomainMxRecords(domain) {
     const records = await dns.resolveMx(cleanDomain);
     if (!records || records.length === 0) {
       const res = { isBurnerMx: true, hasMx: false, reason: "No mail exchange (MX) records found for domain" };
-      mxDnsCache.set(cleanDomain, { timestamp: Date.now(), result: res });
+      boundedMapSet(mxDnsCache, cleanDomain, { timestamp: Date.now(), result: res }, MX_CACHE_MAX_SIZE);
       return res;
     }
 
@@ -162,17 +165,17 @@ async function checkDomainMxRecords(domain) {
       const exchange = (record.exchange || "").toLowerCase();
       if (SUSPICIOUS_MX_REGEX.test(exchange) || DISPOSABLE_DOMAINS.has(exchange)) {
         const res = { isBurnerMx: true, hasMx: true, reason: `Mail server (${exchange}) belongs to a temporary email provider` };
-        mxDnsCache.set(cleanDomain, { timestamp: Date.now(), result: res });
+        boundedMapSet(mxDnsCache, cleanDomain, { timestamp: Date.now(), result: res }, MX_CACHE_MAX_SIZE);
         return res;
       }
     }
 
     const res = { isBurnerMx: false, hasMx: true };
-    mxDnsCache.set(cleanDomain, { timestamp: Date.now(), result: res });
+    boundedMapSet(mxDnsCache, cleanDomain, { timestamp: Date.now(), result: res }, MX_CACHE_MAX_SIZE);
     return res;
   } catch (err) {
     const res = { isBurnerMx: true, hasMx: false, reason: `DNS MX check failed: ${err.code || err.message}` };
-    mxDnsCache.set(cleanDomain, { timestamp: Date.now(), result: res });
+    boundedMapSet(mxDnsCache, cleanDomain, { timestamp: Date.now(), result: res }, MX_CACHE_MAX_SIZE);
     return res;
   }
 }

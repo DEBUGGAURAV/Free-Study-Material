@@ -37,12 +37,29 @@ setInterval(() => {
   for (const [k, ts] of recentOtpSentTimestamps.entries()) {
     if (now - ts > 30 * 60 * 1000) recentOtpSentTimestamps.delete(k);
   }
+  for (const [k, entry] of pendingRegistrations.entries()) {
+    const exp = Number(entry?.expiresAt || 0);
+    const created = Number(entry?.createdAt || 0);
+    if ((exp && now > exp + 10 * 60 * 1000) || (created && now - created > 60 * 60 * 1000)) {
+      pendingRegistrations.delete(k);
+    }
+  }
+  for (const [k, entry] of pendingPasswordResets.entries()) {
+    const exp = Number(entry?.expiresAt || 0);
+    const created = Number(entry?.createdAt || 0);
+    if ((exp && now > exp + 10 * 60 * 1000) || (created && now - created > 60 * 60 * 1000)) {
+      pendingPasswordResets.delete(k);
+    }
+  }
+  for (const [k, st] of userBotStates.entries()) {
+    if (st?.expiresAt && now > st.expiresAt + 10 * 60 * 1000) userBotStates.delete(k);
+  }
   if (processedUpdateIds.size > 2000) {
     const arr = Array.from(processedUpdateIds).slice(-1000);
     processedUpdateIds.clear();
     arr.forEach((id) => processedUpdateIds.add(id));
   }
-}, 10 * 60 * 1000);
+}, 10 * 60 * 1000).unref();
 
 /**
  * Distributed multi-instance lock using Firestore to ensure only 1 server instance

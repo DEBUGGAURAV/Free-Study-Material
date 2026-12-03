@@ -1,15 +1,8 @@
-const crypto = require("crypto");
 const rateLimit = require("express-rate-limit");
 const jwt = require("jsonwebtoken");
 const net = require("node:net");
 const { JWT_SECRET } = require("./auth");
-
-function safeSecretEqual(supplied, expected) {
-  if (!supplied || !expected || typeof supplied !== "string" || typeof expected !== "string") return false;
-  const a = Buffer.from(supplied);
-  const b = Buffer.from(expected);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const { safeSecretEqual } = require("../utils/sharedHelpers");
 
 function cleanIpString(raw) {
   if (!raw || typeof raw !== "string") return "";

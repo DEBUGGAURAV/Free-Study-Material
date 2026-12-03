@@ -892,7 +892,7 @@ async function listDisasterSnapshots(limit = 20) {
 }
 
 // Scheduled Auto-Backup: Once every 24 hours (Cluster-Locked so only 1 of 3 Render nodes runs it)
-setInterval(() => {
+const dailyBackupTimer = setInterval(() => {
   const istHour = Number(
     new Intl.DateTimeFormat("en-US", {
       hour: "numeric",
@@ -907,6 +907,9 @@ setInterval(() => {
     }).catch(() => {});
   }
 }, 3600000);
+if (typeof dailyBackupTimer.unref === "function") {
+  dailyBackupTimer.unref();
+}
 
 module.exports = {
   CORE_COLLECTIONS,

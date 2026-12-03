@@ -29,16 +29,7 @@ let isPollerRunning = false;
 let currentOffset = 0;
 const inFlightKeys = new Set();
 
-function normalizeNoteTitle(str) {
-  if (!str) return "";
-  return String(str)
-    .toLowerCase()
-    .replace(/\.pdf$/i, "")
-    .replace(/[_\-–—]+/g, " ")
-    .replace(/\s+/g, " ")
-    .replace(/[^a-z0-9]/g, "")
-    .trim();
-}
+const { normalizeNoteTitle } = require("../utils/sharedHelpers");
 
 /**
  * Helper: Archives and purges a stale/orphaned note from Firestore, Turso, and RAM cache

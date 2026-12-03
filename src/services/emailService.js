@@ -38,7 +38,7 @@ function getTransporter() {
     greetingTimeout: 2500,
     socketTimeout: 3000,
     tls: {
-      rejectUnauthorized: false,
+      rejectUnauthorized: process.env.SMTP_ALLOW_SELF_SIGNED !== "true",
     },
   });
 

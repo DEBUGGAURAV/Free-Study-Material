@@ -42,6 +42,10 @@ setInterval(() => {
       tamperStrikes.delete(key);
     }
   }
+  for (const [k, time] of recentAppeals.entries()) {
+    if (now - time > 24 * 60 * 60 * 1000) recentAppeals.delete(k);
+  }
+  if (recentAppeals.size > 1000) recentAppeals.clear();
   for (const [k, time] of telegramAlertCooldown.entries()) {
     if (now - time > 60 * 1000) telegramAlertCooldown.delete(k);
   }

@@ -153,6 +153,15 @@ function pruneSessionCaches() {
       if (data.lastSeen < cutoff) userLivePresence.delete(uid);
     }
   }
+  if (academicActivityThrottle.size > 2000) {
+    for (const [k, ts] of academicActivityThrottle.entries()) {
+      if (now - ts > 30 * 60 * 1000) academicActivityThrottle.delete(k);
+    }
+    if (academicActivityThrottle.size > 4000) academicActivityThrottle.clear();
+  }
+  if (userMemoryAcademicActivities.size > 1500) {
+    userMemoryAcademicActivities.clear();
+  }
 }
 
 /**
