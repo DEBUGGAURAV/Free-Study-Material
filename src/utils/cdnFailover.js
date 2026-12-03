@@ -497,6 +497,9 @@ function isConfirmedNotFoundPayload(jsonPayload, contentType = "") {
   );
 }
 
+// 60s client debounce so Tier 1 offline-cache preview re-renders never spam telemetry pings
+const tier1PreviewPingCache = new Map();
+
 export async function acquireNoteDocument(noteId, {
   mode = "download", // "download" | "read"
   fileName = "",
@@ -567,7 +570,7 @@ export async function acquireNoteDocument(noteId, {
             const runAccessCheck = async (tok) => {
               const accessCtrl = new AbortController();
               const accessTimer = setTimeout(() => accessCtrl.abort(), 3000);
-              const accessUrl = `/api/notes/${cleanId}/access?download=1${tok ? `&token=${encodeURIComponent(tok)}` : ""}`;
+              const accessUrl = `/api/notes/${cleanId}/access?download=1&source=local${tok ? `&token=${encodeURIComponent(tok)}` : ""}`;
               try {
                 return await fetch(accessUrl, {
                   method: "GET",
@@ -618,6 +621,24 @@ export async function acquireNoteDocument(noteId, {
             }
             // Network timeout / offline: proceed with local offline vault buffer
           }
+        }
+      } else {
+        // 👁️ Tier 1 IndexedDB Read/Preview HIT: Fire non-blocking background telemetry ping when online (0ms reader latency)
+        const isOnline = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+        const nowMs = Date.now();
+        const lastPing = tier1PreviewPingCache.get(cleanId) || 0;
+        if (isOnline && nowMs - lastPing >= 60 * 1000) {
+          tier1PreviewPingCache.set(cleanId, nowMs);
+          if (tier1PreviewPingCache.size > 200) tier1PreviewPingCache.clear();
+          const previewUrl = `/api/notes/${cleanId}/access?preview=1&source=local${authToken ? `&token=${encodeURIComponent(authToken)}` : ""}`;
+          try {
+            fetch(previewUrl, {
+              method: "GET",
+              headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+              credentials: "include",
+              keepalive: true,
+            }).catch(() => {});
+          } catch (_) {}
         }
       }
 

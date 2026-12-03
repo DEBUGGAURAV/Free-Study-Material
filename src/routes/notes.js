@@ -14,6 +14,7 @@ const { authenticateToken, requireAuth, requireAdmin, JWT_SECRET } = require("..
 const { sendTelegramAuthNotice } = require("../services/emailService");
 const { getLastSyncState, recordSyncEvent } = require("../telegram/syncTracker");
 const { getPublicNoteMeta, renderNoteOgPngBuffer } = require("../utils/ogPreviewHelper");
+const { recordZeroResultSearch } = require("../services/searchAnalyticsService");
 
 function isSafeExternalHttpUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") return false;
@@ -46,8 +47,9 @@ function isAdminUser(user) {
 const noteBufferCache = new Map();
 let dbWritesPreventedCount = 0;
 
-// ⚡ Batched Download Counter Buffer (Flushes accumulated note download increments to Firestore every 3 minutes — saves 90%+ Firestore writes!)
+// ⚡ Batched Download & View Counter Buffer (Flushes accumulated increments to Firestore every 3 minutes — saves 90%+ Firestore writes!)
 const pendingNoteDownloadCounts = new Map(); // noteId -> latestCount
+const pendingNoteViewCounts = new Map(); // noteId -> latestCount
 function queueBatchedNoteDownloadIncrement(noteId, latestCount) {
   if (!noteId) return;
   if (pendingNoteDownloadCounts.has(noteId)) {
@@ -55,19 +57,205 @@ function queueBatchedNoteDownloadIncrement(noteId, latestCount) {
   }
   pendingNoteDownloadCounts.set(noteId, Math.max(Number(pendingNoteDownloadCounts.get(noteId) || 0), Number(latestCount || 1)));
 }
+function queueBatchedNoteViewIncrement(noteId, latestCount) {
+  if (!noteId) return;
+  if (pendingNoteViewCounts.has(noteId)) {
+    dbWritesPreventedCount++;
+  }
+  pendingNoteViewCounts.set(noteId, Math.max(Number(pendingNoteViewCounts.get(noteId) || 0), Number(latestCount || 1)));
+}
 async function flushBatchedNoteDownloads() {
-  if (!db || pendingNoteDownloadCounts.size === 0) return;
-  const entries = Array.from(pendingNoteDownloadCounts.entries());
+  if (!db || (pendingNoteDownloadCounts.size === 0 && pendingNoteViewCounts.size === 0)) return;
+  const allNoteIds = new Set([...pendingNoteDownloadCounts.keys(), ...pendingNoteViewCounts.keys()]);
+  const dlSnapshot = new Map(pendingNoteDownloadCounts);
+  const viewSnapshot = new Map(pendingNoteViewCounts);
   pendingNoteDownloadCounts.clear();
-  for (const [noteId, count] of entries) {
-    try {
-      await db.collection("notes").doc(noteId).update({ downloadsCount: count });
-    } catch (_) {}
+  pendingNoteViewCounts.clear();
+  for (const noteId of allNoteIds) {
+    const patch = {};
+    if (dlSnapshot.has(noteId)) patch.downloadsCount = dlSnapshot.get(noteId);
+    if (viewSnapshot.has(noteId)) patch.viewsCount = viewSnapshot.get(noteId);
+    if (Object.keys(patch).length > 0) {
+      try {
+        await db.collection("notes").doc(noteId).update(patch);
+      } catch (_) {}
+    }
   }
 }
 setInterval(() => {
   flushBatchedNoteDownloads().catch(() => {});
 }, 3 * 60 * 1000).unref();
+
+/**
+ * Unified Note View vs Download Telemetry Helper
+ * Handles BOTH Academic Audit Trail (Admin Panel) AND Rich Topic 8 Telegram Alerts
+ * across Tier 1 IndexedDB HIT, Tier 2 Edge CDN HIT, and Tier 3/4 Origin Stream.
+ */
+function dispatchNoteTelemetry({
+  req,
+  requestingUser,
+  note,
+  noteId,
+  isDownload = false,
+  deliverySource = "Cloudflare Edge CDN",
+}) {
+  if (!requestingUser || !note) return;
+  const targetNoteId = note.id || noteId;
+  const clientIp = getClientIp(req);
+  const userKey = requestingUser.id || requestingUser.email || clientIp;
+  const actionType = isDownload ? "NOTE_DOWNLOAD" : "NOTE_PREVIEW";
+  const actType = isDownload ? "download" : "view";
+  const actAction = isDownload ? "NOTE_DOWNLOAD" : "NOTE_VIEW";
+  const isStudent = Boolean(requestingUser.id && requestingUser.id !== "admin-root" && !isAdminUser(requestingUser));
+
+  let geoInfo = { ip: clientIp, location: "", isp: "" };
+  try {
+    const { extractGeoFromRequest } = require("../services/studentSessionService");
+    geoInfo = extractGeoFromRequest(req);
+  } catch (_) {}
+
+  const shouldSendTelegram = shouldDispatchStreamNotice(userKey, targetNoteId, actionType);
+
+  setImmediate(async () => {
+    try {
+      const {
+        recordStudentAcademicActivity,
+        sanitizeStoredDeviceSpecs,
+      } = require("../services/studentSessionService");
+
+      // 1. Always record deduplicated View or Download activity in Admin Student Registry & Activity Monitor
+      if (requestingUser.id && requestingUser.id !== "admin-root") {
+        await recordStudentAcademicActivity(requestingUser.id, {
+          type: actType,
+          action: actAction,
+          noteId: targetNoteId,
+          noteTitle: note.title || note.originalName || note.fileName || "Academic Study Material",
+          subject: note.subject || "General",
+          course: note.course || "",
+          branch: note.branch || "",
+          fileSize: note.fileSize || 0,
+        }).catch(() => {});
+      }
+
+      if (!shouldSendTelegram) return;
+
+      // 2. Enrich full user profile + full deviceSpecs (RAM -> Turso -> Firestore) for Telegram Topic 8
+      let resolvedName = requestingUser.name || (isStudent ? "Student Scholar" : "Administrator");
+      let resolvedEmail = requestingUser.email || "";
+      let resolvedMobile = "";
+      let resolvedCollege = requestingUser.college || "";
+      let resolvedBranch = requestingUser.branch || requestingUser.department || "";
+      let resolvedYear = requestingUser.year || "";
+      let resolvedRole = requestingUser.role || (isStudent ? "student" : "admin");
+      let resolvedDeviceSpecs = requestingUser.deviceSpecs || null;
+      let latestSession = null;
+
+      try {
+        const { resolveReadableMobile, decryptUserObject } = require("../utils/cryptoVault");
+        resolvedMobile = resolveReadableMobile(requestingUser, "");
+
+        const needsProfileOrSpecs =
+          !resolvedMobile ||
+          !resolvedEmail ||
+          resolvedName === "Student Scholar" ||
+          resolvedName === "Administrator" ||
+          !resolvedCollege ||
+          !resolvedBranch ||
+          !resolvedYear ||
+          !resolvedDeviceSpecs;
+
+        if (needsProfileOrSpecs) {
+          let fullUser = null;
+          const emailKey = (resolvedEmail || "").toLowerCase().trim();
+          if (ramCache && emailKey) {
+            const c = ramCache.get(`auth_user_${emailKey}`);
+            if (c?.userRecord) fullUser = decryptUserObject(c.userRecord);
+          }
+          if (!fullUser && (requestingUser.id || emailKey)) {
+            try {
+              const { getCachedUserByIdFromTurso, getCachedUserByEmailFromTurso } = require("../services/tursoUserCacheService");
+              fullUser =
+                (requestingUser.id && requestingUser.id !== "admin-root"
+                  ? await getCachedUserByIdFromTurso(requestingUser.id)
+                  : null) ||
+                (emailKey ? await getCachedUserByEmailFromTurso(emailKey) : null);
+            } catch (_) {}
+          }
+          if ((!fullUser || !fullUser.deviceSpecs) && db) {
+            try {
+              if (requestingUser.id && requestingUser.id !== "admin-root") {
+                const uDoc = await db.collection("users").doc(requestingUser.id).get();
+                if (uDoc && uDoc.exists) fullUser = decryptUserObject(uDoc.data());
+              } else if (emailKey) {
+                const uSnap = await db.collection("users").where("email", "==", emailKey).limit(1).get();
+                if (uSnap && !uSnap.empty) fullUser = decryptUserObject(uSnap.docs[0].data());
+              }
+            } catch (_) {}
+          }
+          if (fullUser) {
+            resolvedMobile = resolveReadableMobile(fullUser, "") || resolvedMobile;
+            if (!resolvedEmail && fullUser.email) resolvedEmail = fullUser.email;
+            if ((resolvedName === "Student Scholar" || resolvedName === "Administrator") && fullUser.name) resolvedName = fullUser.name;
+            if (!resolvedCollege && fullUser.college) resolvedCollege = fullUser.college;
+            if (!resolvedBranch && (fullUser.branch || fullUser.department)) resolvedBranch = fullUser.branch || fullUser.department;
+            if (!resolvedYear && fullUser.year) resolvedYear = fullUser.year;
+            if (fullUser.role) resolvedRole = fullUser.role;
+            if (Array.isArray(fullUser.activeSessions) && fullUser.activeSessions.length > 0) {
+              latestSession = fullUser.activeSessions[0];
+            }
+            if (!resolvedDeviceSpecs && fullUser.deviceSpecs) {
+              resolvedDeviceSpecs = fullUser.deviceSpecs;
+            }
+            if (!geoInfo.location && fullUser.lastLocation) geoInfo.location = fullUser.lastLocation;
+            if ((!geoInfo.ip || geoInfo.ip === "127.0.0.1") && fullUser.lastIp) geoInfo.ip = fullUser.lastIp;
+          }
+        }
+      } catch (_) {}
+
+      const cleanSpecs = typeof sanitizeStoredDeviceSpecs === "function"
+        ? sanitizeStoredDeviceSpecs(resolvedDeviceSpecs, latestSession)
+        : resolvedDeviceSpecs;
+      const clientUa = req.headers["x-client-ua"] || req.headers["user-agent"] || "";
+
+      await sendTelegramAuthNotice({
+        event: actionType,
+        user: {
+          id: requestingUser.id,
+          name: resolvedName,
+          email: resolvedEmail || "N/A",
+          role: resolvedRole,
+          mobile: resolvedMobile || (isStudent ? "N/A" : "Admin Session"),
+          college: resolvedCollege || (isStudent ? "N/A" : "Central Administration"),
+          branch: resolvedBranch,
+          year: resolvedYear || (isStudent ? "N/A" : "Master Admin"),
+          ip: geoInfo.ip || cleanSpecs?.ip || clientIp,
+          location: geoInfo.location || cleanSpecs?.location || "",
+          isp: geoInfo.isp || cleanSpecs?.isp || "",
+          deviceSpecs: cleanSpecs || null,
+          userAgent: clientUa,
+        },
+        note: {
+          id: targetNoteId,
+          title: note.title,
+          originalName: note.originalName || "",
+          fileName: note.fileName || "",
+          subject: note.subject,
+          course: note.course,
+          branch: note.branch,
+          fileSize: note.fileSize,
+          downloadsCount: Number(note.downloadsCount || 0),
+          viewsCount: Number(note.viewsCount || 0),
+        },
+        method: deliverySource,
+        deviceSpecs: cleanSpecs || null,
+        userAgent: clientUa,
+        reqHeaders: req.headers,
+      });
+    } catch (err) {
+      console.warn("[STREAM-TELEGRAM-NOTICE] Notice error:", err.message);
+    }
+  });
+}
 
 // Anti-Spam / Cooldown Cache for Telegram Activity Alerts (Prevents repeat notices for 15 minutes)
 const streamNoticeCooldown = new Map();
@@ -1357,6 +1545,24 @@ router.get("/:id/access", downloadLimiter, authenticateToken, async (req, res) =
       // ⚡ Track download count for Cloudflare Edge HIT & Tier 1 IndexedDB verified downloads (batched every 3m, 0 immediate DB writes!)
       noteData.downloadsCount = (Number(noteData.downloadsCount) || 0) + 1;
       queueBatchedNoteDownloadIncrement(id, noteData.downloadsCount);
+    } else if (req.method !== "HEAD") {
+      noteData.viewsCount = (Number(noteData.viewsCount) || 0) + 1;
+      queueBatchedNoteViewIncrement(id, noteData.viewsCount);
+    }
+
+    if (req.method !== "HEAD") {
+      const isTier1LocalHit = req.query.source === "local" || req.query.tier === "1";
+      const edgeSourceLabel = isTier1LocalHit
+        ? "Tier 1: IndexedDB (Client Offline Vault • 0ms)"
+        : "Tier 2: Cloudflare Edge CDN (Cache HIT • 1ms)";
+      dispatchNoteTelemetry({
+        req,
+        requestingUser: user,
+        note: noteData,
+        noteId: id,
+        isDownload: isDownloadReq,
+        deliverySource: edgeSourceLabel,
+      });
     }
 
     return res.json({ success: true, allowed: true });
@@ -2243,112 +2449,32 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
       return res.redirect(302, dlUrl);
     }
     const isExplicitPreview = req.query.preview === "1" || req.query.view === "1";
-    // Preview is only initial load (not subsequent reader chunks)
-    const isInitialPreview = (isExplicitPreview || !isSubsequentRangeChunk) && !isActualDownload;
+    const isHeadRequest = req.method === "HEAD";
+    // Preview is only initial load (not subsequent reader chunks or HEAD preflight)
+    const isInitialPreview = (isExplicitPreview || !isSubsequentRangeChunk) && !isActualDownload && !isHeadRequest;
 
-    // RULE: Exclude reader chunks completely! Only allow real download or initial preview
-    const isEligibleForNotice = (isActualDownload || isInitialPreview) && !isSubsequentRangeChunk && !isWorkerProxy;
+    // RULE: Exclude reader chunks & HEAD preflights completely! Only allow real download or initial preview
+    const isEligibleForNotice = (isActualDownload || isInitialPreview) && !isHeadRequest && !isSubsequentRangeChunk && !isWorkerProxy;
+
+    if (isDownload && !isHeadRequest) {
+      note.downloadsCount = (note.downloadsCount || 0) + 1;
+      queueBatchedNoteDownloadIncrement(id, note.downloadsCount);
+    } else if (isInitialPreview && !isHeadRequest && !isWorkerProxy) {
+      note.viewsCount = (note.viewsCount || 0) + 1;
+      queueBatchedNoteViewIncrement(id, note.viewsCount);
+    } else {
+      incrementDbWritesPrevented();
+    }
 
     if (requestingUser && isEligibleForNotice) {
-      const userKey = requestingUser.id || requestingUser.email || clientIp;
-      const actionType = isActualDownload ? "NOTE_DOWNLOAD" : "NOTE_PREVIEW";
-
-      if (shouldDispatchStreamNotice(userKey, note.id || id, actionType)) {
-        const isStudent = requestingUser.id && requestingUser.id !== "admin-root";
-        let geoInfo = { ip: clientIp, location: "", isp: "" };
-        try {
-          const { extractGeoFromRequest } = require("../services/studentSessionService");
-          geoInfo = extractGeoFromRequest(req);
-        } catch (_) {}
-
-        setImmediate(async () => {
-          let resolvedName = requestingUser.name || (isStudent ? "Student Scholar" : "Administrator");
-          let resolvedEmail = requestingUser.email || "";
-          let resolvedMobile = "";
-          let resolvedCollege = requestingUser.college || "";
-          let resolvedBranch = requestingUser.branch || "";
-          let resolvedYear = requestingUser.year || "";
-
-          try {
-            const { resolveReadableMobile, decryptUserObject } = require("../utils/cryptoVault");
-            resolvedMobile = resolveReadableMobile(requestingUser, "");
-
-            // Enrich missing/encrypted mobile & profile fields from RAM -> Turso -> DB (e.g. 5-min download tokens or older JWTs)
-            if (!resolvedMobile || !resolvedEmail || resolvedName === "Student Scholar") {
-              let fullUser = null;
-              const emailKey = (resolvedEmail || "").toLowerCase().trim();
-              if (ramCache && emailKey) {
-                const c = ramCache.get(`auth_user_${emailKey}`);
-                if (c?.userRecord) fullUser = decryptUserObject(c.userRecord);
-              }
-              if (!fullUser && (requestingUser.id || emailKey)) {
-                try {
-                  const { getCachedUserByIdFromTurso, getCachedUserByEmailFromTurso } = require("../services/tursoUserCacheService");
-                  fullUser =
-                    (requestingUser.id && requestingUser.id !== "admin-root"
-                      ? await getCachedUserByIdFromTurso(requestingUser.id)
-                      : null) ||
-                    (emailKey ? await getCachedUserByEmailFromTurso(emailKey) : null);
-                } catch (_) {}
-              }
-              if (!fullUser && db) {
-                try {
-                  if (requestingUser.id && requestingUser.id !== "admin-root") {
-                    const uDoc = await db.collection("users").doc(requestingUser.id).get();
-                    if (uDoc && uDoc.exists) fullUser = decryptUserObject(uDoc.data());
-                  }
-                  if (!fullUser && emailKey) {
-                    const uSnap = await db.collection("users").where("email", "==", emailKey).limit(1).get();
-                    if (uSnap && !uSnap.empty) fullUser = decryptUserObject(uSnap.docs[0].data());
-                  }
-                } catch (_) {}
-              }
-              if (fullUser) {
-                resolvedMobile = resolveReadableMobile(fullUser, "") || resolvedMobile;
-                if (!resolvedEmail && fullUser.email) resolvedEmail = fullUser.email;
-                if (resolvedName === "Student Scholar" && fullUser.name) resolvedName = fullUser.name;
-                if (!resolvedCollege && fullUser.college) resolvedCollege = fullUser.college;
-                if (!resolvedBranch && (fullUser.branch || fullUser.department)) resolvedBranch = fullUser.branch || fullUser.department;
-                if (!resolvedYear && fullUser.year) resolvedYear = fullUser.year;
-              }
-            }
-          } catch (_) {}
-
-          sendTelegramAuthNotice({
-            event: actionType,
-            user: {
-              id: requestingUser.id,
-              name: resolvedName,
-              email: resolvedEmail || "N/A",
-              role: requestingUser.role || (isStudent ? "student" : "admin"),
-              mobile: resolvedMobile || (isStudent ? "N/A" : "Admin Session"),
-              college: resolvedCollege || (isStudent ? "N/A" : "Central Administration"),
-              branch: resolvedBranch,
-              year: resolvedYear || (isStudent ? "N/A" : "Master Admin"),
-              ip: geoInfo.ip || clientIp,
-              location: geoInfo.location || "",
-              isp: geoInfo.isp || "",
-              deviceSpecs: requestingUser.deviceSpecs || null,
-              userAgent: req.headers["user-agent"],
-            },
-            note: {
-              id: note.id || id,
-              title: note.title,
-              originalName: note.originalName || "",
-              fileName: note.fileName || "",
-              subject: note.subject,
-              course: note.course,
-              branch: note.branch,
-              fileSize: note.fileSize,
-              downloadsCount: note.downloadsCount || 0,
-            },
-            method: streamRealSource,
-            deviceSpecs: requestingUser.deviceSpecs || null,
-            userAgent: req.headers["user-agent"],
-            reqHeaders: req.headers,
-          }).catch((err) => console.warn("[STREAM-TELEGRAM-NOTICE] Notice error:", err.message));
-        });
-      }
+      dispatchNoteTelemetry({
+        req,
+        requestingUser,
+        note,
+        noteId: id,
+        isDownload: isActualDownload,
+        deliverySource: streamRealSource,
+      });
     }
 
     // Explicit PDF Content-Type & RFC-compliant Content-Disposition with ACTUAL File Name
@@ -2405,44 +2531,7 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
     res.setHeader("Cloudflare-CDN-Cache-Control", `max-age=${retentionSeconds}`);
     res.setHeader("ETag", `W/"${note.fileHash || note.id}"`);
 
-    // ⚡ Batched Download Counter: Accumulate in RAM & flush to Firestore every 3 minutes (Saves 90%+ Firestore note writes!)
-    if (isDownload) {
-      note.downloadsCount = (note.downloadsCount || 0) + 1;
-      queueBatchedNoteDownloadIncrement(id, note.downloadsCount);
-
-      if (requestingUser && requestingUser.id && requestingUser.id !== "admin-root" && requestingUser.role !== "admin") {
-        try {
-          const uDocRef = db.collection("users").doc(requestingUser.id);
-          uDocRef.get().then((snap) => {
-            if (!snap.exists) return;
-            const uData = snap.data() || {};
-            let curActs = Array.isArray(uData.activities) ? [...uData.activities] : [];
-            const newAct = {
-              id: `act_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
-              type: "download",
-              noteId: id,
-              noteTitle: note.title || "Academic Document",
-              subject: note.subject || "General",
-              course: note.course || "",
-              branch: note.branch || "",
-              fileSize: note.fileSize || 0,
-              detail: `Downloaded: ${note.title || "Academic Document"} (${note.subject || "General"})`,
-              timestamp: new Date().toISOString(),
-            };
-            curActs.unshift(newAct);
-            // 🛡️ Strict 15 Rolling Auto-Cap: Auto-delete older than 15 events
-            if (curActs.length > 15) curActs = curActs.slice(0, 15);
-            uDocRef.update({
-              activities: curActs,
-              downloadsCount: (uData.downloadsCount || 0) + 1,
-              updatedAt: new Date().toISOString(),
-            }).catch(() => {});
-          }).catch(() => {});
-        } catch (_) {}
-      }
-    } else {
-      incrementDbWritesPrevented();
-    }
+    // (Download / View counts & Student Academic Trail are recorded atomically via dispatchNoteTelemetry above)
 
     // 🚀 1. Resolve Server SSD / RAM Buffer metadata upfront (safe for both HEAD & GET)
     // NOTE: getCdnBuffer() validates & auto-purges corrupt/partial files, so NEVER trust stale isDiskCached from earlier!
@@ -2894,5 +2983,32 @@ router.getDbWritesPreventedCount = () => dbWritesPreventedCount;
 router.noteBufferCache = noteBufferCache;
 router.getMaxRamBufferItems = getMaxRamBufferItems;
 router.trimMemoryCache = trimMemoryCache;
+
+// Lightweight per-IP sliding throttle for anonymous 0-result search tracking (max 30/min per IP)
+const zeroSearchIpWindows = new Map();
+router.post("/analytics/zero-search", (req, res) => {
+  try {
+    const ip = (typeof getClientIp === "function" ? getClientIp(req) : req.ip) || "unknown";
+    const now = Date.now();
+    let win = zeroSearchIpWindows.get(ip);
+    if (!win || now > win.resetAt) {
+      win = { count: 0, resetAt: now + 60000 };
+    }
+    win.count += 1;
+    if (zeroSearchIpWindows.size > 3000) {
+      zeroSearchIpWindows.clear();
+    }
+    zeroSearchIpWindows.set(ip, win);
+    if (win.count > 30) {
+      return res.status(200).json({ success: true, recorded: false, throttled: true });
+    }
+
+    const { query, branch, course, year } = req.body || {};
+    const result = recordZeroResultSearch({ query, branch, course, year });
+    return res.status(200).json({ success: true, ...result });
+  } catch (err) {
+    return res.status(200).json({ success: false, recorded: false });
+  }
+});
 
 module.exports = router;

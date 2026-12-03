@@ -31,7 +31,7 @@ const { getWatchdogStats, getMemoryGuardStats } = safeRequire("../utils/selfHeal
 const { getThreatIntelligence, unjailIp, unjailDevice, unjailByIncident, clearAllJails, recordThreatIncident, jailSpecificIp, jailSpecificDevice, addPardonedIncident, syncActiveJailsFromTurso } = safeRequire("../middleware/ipJail");
 const { autoHealUserMobileIfNeeded, migrateAllUserMobiles } = safeRequire("../services/mobileVaultMigrationService");
 const { collectServerHardwareSnapshot } = require("../utils/serverHardwareMetrics");
-const { sanitizeGpuLabel, normalizeArchitectureLabel } = safeRequire("../services/studentSessionService");
+const { sanitizeGpuLabel, normalizeArchitectureLabel, sanitizeStoredDeviceSpecs } = safeRequire("../services/studentSessionService");
 const path = require("path");
 
 
@@ -490,38 +490,38 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
       } catch (_) {}
 
       const latestSession = Array.isArray(d.activeSessions) && d.activeSessions.length > 0 ? d.activeSessions[0] : null;
-      const mergedDeviceSpecs = d.deviceSpecs
+      const sanitizedSpecs = typeof sanitizeStoredDeviceSpecs === "function"
+        ? sanitizeStoredDeviceSpecs(d.deviceSpecs, latestSession)
+        : (d.deviceSpecs || null);
+      const mergedDeviceSpecs = sanitizedSpecs
         ? {
-            ...d.deviceSpecs,
-            deviceName: d.deviceSpecs.deviceName || latestSession?.deviceName || d.deviceSpecs.label || "",
-            os: d.deviceSpecs.os || latestSession?.os || "",
+            ...sanitizedSpecs,
+            deviceName: sanitizedSpecs.deviceName || latestSession?.deviceName || sanitizedSpecs.label || "",
+            os: sanitizedSpecs.os || latestSession?.os || "",
             architecture: typeof normalizeArchitectureLabel === "function"
-              ? normalizeArchitectureLabel(d.deviceSpecs.architecture || "")
-              : (d.deviceSpecs.architecture || ""),
-            browser: d.deviceSpecs.browser || latestSession?.browser || "",
+              ? normalizeArchitectureLabel(sanitizedSpecs.architecture || "")
+              : (sanitizedSpecs.architecture || ""),
+            browser: sanitizedSpecs.browser || latestSession?.browser || "",
             gpuRenderer: typeof sanitizeGpuLabel === "function"
-              ? sanitizeGpuLabel(d.deviceSpecs.gpuRenderer || latestSession?.gpuRenderer || "")
-              : (d.deviceSpecs.gpuRenderer || latestSession?.gpuRenderer || ""),
-            ip: d.deviceSpecs.ip || d.lastIp || latestSession?.ipAddress || "",
-            location: d.deviceSpecs.location || d.lastLocation || latestSession?.location || "",
+              ? sanitizeGpuLabel(sanitizedSpecs.gpuRenderer || latestSession?.gpuRenderer || "")
+              : (sanitizedSpecs.gpuRenderer || latestSession?.gpuRenderer || ""),
+            ip: sanitizedSpecs.ip || d.lastIp || latestSession?.ipAddress || "",
+            location: sanitizedSpecs.location || d.lastLocation || latestSession?.location || "",
           }
-        : latestSession
+        : null;
+
+      const actsList = Array.isArray(d.activities) ? d.activities : [];
+      const actDownloadsCount = actsList.filter((a) => a && (a.type === "download" || a.action === "NOTE_DOWNLOAD")).length;
+      const actViewsCount = actsList.filter((a) => a && (a.type === "view" || a.action === "NOTE_VIEW")).length;
+      const latestNoteAct = actsList.find((a) => a && (a.type === "download" || a.type === "view" || a.action === "NOTE_DOWNLOAD" || a.action === "NOTE_VIEW")) || null;
+      const lastNoteActivity = latestNoteAct
         ? {
-            deviceName: latestSession.deviceName || "",
-            deviceType: latestSession.deviceType || "desktop",
-            brand: latestSession.brand || "",
-            os: latestSession.os || "",
-            browser: latestSession.browser || "",
-            cores: latestSession.cores || null,
-            memoryGB: latestSession.memoryGB || null,
-            romGB: latestSession.romGB || null,
-            realRomLabel: latestSession.storage || "",
-            gpuRenderer: typeof sanitizeGpuLabel === "function"
-              ? sanitizeGpuLabel(latestSession.gpuRenderer || "")
-              : (latestSession.gpuRenderer || ""),
-            isMobile: latestSession.deviceType === "mobile",
-            ip: latestSession.ipAddress || d.lastIp || "",
-            location: latestSession.location || d.lastLocation || "",
+            type: String(latestNoteAct.type || (latestNoteAct.action === "NOTE_DOWNLOAD" ? "download" : "view")).toLowerCase(),
+            action: String(latestNoteAct.action || (latestNoteAct.type === "download" ? "NOTE_DOWNLOAD" : "NOTE_VIEW")).toUpperCase(),
+            noteId: latestNoteAct.noteId || "",
+            noteTitle: latestNoteAct.noteTitle || latestNoteAct.title || "Study Material",
+            subject: latestNoteAct.subject || "",
+            timestamp: latestNoteAct.timestamp || (latestNoteAct.createdAt ? new Date(latestNoteAct.createdAt).toISOString() : ""),
           }
         : null;
 
@@ -547,7 +547,10 @@ router.get("/users", authenticateToken, checkAdminOrPermission("manage_users"), 
         isOnline,
         isRecentlyActive,
         permissions: permsArray,
-        activitiesCount: (d.activities || []).length,
+        activitiesCount: actsList.length,
+        viewsCount: Math.max(Number(d.viewsCount || 0), actViewsCount),
+        downloadsCount: Math.max(Number(d.downloadsCount || 0), actDownloadsCount),
+        lastNoteActivity,
         createdAt: createdAtStr,
         lastLoginAt: lastLoginStr,
         lastActiveAt: lastActiveAtStr,
@@ -910,7 +913,18 @@ router.get("/users/:id/activities", authenticateToken, checkAdminOrPermission("m
       }).catch(() => {});
     }
 
-    return res.json({ success: true, activities: cappedActivities });
+    const latestSess = Array.isArray(uData.activeSessions) && uData.activeSessions.length > 0 ? uData.activeSessions[0] : null;
+    const cleanDeviceSpecs = typeof sanitizeStoredDeviceSpecs === "function"
+      ? sanitizeStoredDeviceSpecs(uData.deviceSpecs, latestSess)
+      : (uData.deviceSpecs || null);
+
+    return res.json({
+      success: true,
+      activities: cappedActivities,
+      deviceSpecs: cleanDeviceSpecs,
+      viewsCount: Math.max(Number(uData.viewsCount || 0), rawActivities.filter((a) => a && (a.type === "view" || a.action === "NOTE_VIEW")).length),
+      downloadsCount: Math.max(Number(uData.downloadsCount || 0), rawActivities.filter((a) => a && (a.type === "download" || a.action === "NOTE_DOWNLOAD")).length),
+    });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }
@@ -6591,5 +6605,39 @@ router.isDownloadAllowed = isDownloadAllowed;
 router.hasUserDownloadPermission = hasUserDownloadPermission;
 router.clearUserDownloadPermissionCache = clearUserDownloadPermissionCache;
 router.purgeEdgeCatalogCache = purgeEdgeCatalogCache;
+
+// 📊 Notes Demand & Usage Analytics Studio (Most Viewed, Zero-Result Searches, Dead Notes)
+router.get("/analytics/notes-insights", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
+  try {
+    const { getNotesInsightsAnalytics } = require("../services/searchAnalyticsService");
+    const deadDays = Math.min(365, Math.max(1, Number(req.query.deadDays) || 14));
+    const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 25));
+    const insights = await getNotesInsightsAnalytics({ deadDays, limit });
+    return res.json({ success: true, ...insights });
+  } catch (err) {
+    console.error("[ADMIN-ANALYTICS] Failed to compute notes insights:", err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete("/analytics/zero-search/:queryKey", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
+  try {
+    const { clearZeroSearchQuery } = require("../services/searchAnalyticsService");
+    const result = await clearZeroSearchQuery(req.params.queryKey);
+    return res.json({ success: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/analytics/zero-search/clear", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
+  try {
+    const { clearAllZeroSearches } = require("../services/searchAnalyticsService");
+    await clearAllZeroSearches();
+    return res.json({ success: true, message: "Cleared all recorded zero-result search demand logs." });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
 
 module.exports = router;

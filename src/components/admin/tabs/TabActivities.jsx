@@ -1,8 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Activity, Trash2, LogOut, Smartphone, Laptop, Tablet, RefreshCw, CheckSquare, Square, AlertTriangle, CheckCircle2, MapPin, Globe, BookOpen, Download, Search } from "lucide-react";
 import { api } from "../../../api";
-import { getDisplayRom } from "../../../utils/hardwareAdaptiveEngine";
-import { formatRamDisplay } from "./TabStudents";
+import { formatRamDisplay, formatGpuDisplay, formatOsDisplay, getDisplayRom } from "./TabStudents";
 
 export default function TabActivities(props) {
   const {
@@ -403,7 +402,7 @@ export default function TabActivities(props) {
 
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ fontWeight: 800, color: "#0f172a", fontSize: "0.84rem", lineHeight: 1.3 }}>
-                        {sess.deviceName || "Student Device"}
+                        {formatOsDisplay(sess.deviceName) || "Student Device"}
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "4px", flexWrap: "wrap", fontSize: "0.7rem", color: "var(--text-dim)" }}>
@@ -418,11 +417,16 @@ export default function TabActivities(props) {
                           </span>
                         )}
                         <span style={{ color: "#38bdf8", background: "rgba(56, 189, 248, 0.12)", border: "1px solid rgba(56, 189, 248, 0.25)", padding: "1px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "0.68rem" }}>
-                          💻 {sess.hardwareCapability || (selectedStudentForActivity?.deviceSpecs?.cores ? `${selectedStudentForActivity.deviceSpecs.cores}C • ${formatRamDisplay(selectedStudentForActivity.deviceSpecs)}` : "Multi-Core Client")}
+                          💻 {sess.hardwareCapability && !/\b(?:null|undefined)gb\b/i.test(sess.hardwareCapability) ? formatRamDisplay(sess.hardwareCapability) : (selectedStudentForActivity?.deviceSpecs?.cores ? `${selectedStudentForActivity.deviceSpecs.cores}T • ${formatRamDisplay(selectedStudentForActivity.deviceSpecs)}` : "Multi-Core Client")}
                         </span>
                         <span style={{ color: "#a78bfa", background: "rgba(167, 139, 250, 0.12)", border: "1px solid rgba(167, 139, 250, 0.25)", padding: "1px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "0.68rem" }}>
-                          💾 {sess.storage || (selectedStudentForActivity?.deviceSpecs ? getDisplayRom(selectedStudentForActivity.deviceSpecs) : (sess.deviceType === "mobile" ? "128GB ROM" : "256GB SSD"))}
+                          💾 {sess.storage && !/\b(?:null|undefined)gb\b|fast storage|quota|\d+\s*gb\s*q\b/i.test(sess.storage) ? sess.storage : (selectedStudentForActivity?.deviceSpecs ? getDisplayRom(selectedStudentForActivity.deviceSpecs) : (sess.deviceType === "mobile" ? "~128 GB ROM (Est.)" : "~256 GB SSD (Est.)"))}
                         </span>
+                        {(sess.gpuRenderer || selectedStudentForActivity?.deviceSpecs?.gpuRenderer) && (
+                          <span style={{ color: "#818cf8", background: "rgba(129, 140, 248, 0.12)", border: "1px solid rgba(129, 140, 248, 0.25)", padding: "1px 6px", borderRadius: "4px", fontWeight: 700, fontSize: "0.68rem" }}>
+                            🎮 {formatGpuDisplay(sess.gpuRenderer || selectedStudentForActivity?.deviceSpecs?.gpuRenderer)}
+                          </span>
+                        )}
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginTop: "4px", fontSize: "0.68rem" }}>

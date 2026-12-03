@@ -190,9 +190,18 @@ export async function onRequest(context) {
       if (cached) {
         const noteId = noteStreamMatch[1];
         const accessHeaders = new Headers();
-        for (const hName of ["authorization", "cookie", "cf-connecting-ip", "x-forwarded-for"]) {
+        for (const hName of ["authorization", "cookie", "cf-connecting-ip", "x-forwarded-for", "user-agent", "accept-language", "sec-ch-ua-platform-version", "sec-ch-ua-model"]) {
           const val = request.headers.get(hName);
           if (val) accessHeaders.set(hName, val);
+        }
+        const rawUa = request.headers.get("user-agent");
+        if (rawUa) accessHeaders.set("x-client-ua", rawUa);
+        if (request.cf) {
+          if (request.cf.city) accessHeaders.set("x-client-city", String(request.cf.city));
+          if (request.cf.region) accessHeaders.set("x-client-region", String(request.cf.region));
+          if (request.cf.country) accessHeaders.set("x-client-country", String(request.cf.country));
+          if (request.cf.asOrganization) accessHeaders.set("x-client-isp", String(request.cf.asOrganization));
+          if (request.cf.timezone) accessHeaders.set("x-client-timezone", String(request.cf.timezone));
         }
         const qTok = url.searchParams.get("token");
         if (!accessHeaders.has("authorization") && qTok) {
@@ -222,7 +231,7 @@ export async function onRequest(context) {
         for (let aIdx = 0; aIdx < accessOrigins.length; aIdx++) {
           const accOrigin = accessOrigins[aIdx];
           const accessUrl = new URL(`/api/notes/${encodeURIComponent(noteId)}/access`, accOrigin);
-          for (const pName of ["ticket", "download", "attachment"]) {
+          for (const pName of ["ticket", "download", "attachment", "preview", "view", "print"]) {
             const val = url.searchParams.get(pName);
             if (val) accessUrl.searchParams.set(pName, val);
           }

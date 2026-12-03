@@ -108,25 +108,24 @@ export async function recordStudentNoteRead(note, currentUser = null) {
       const activeToken = typeof window !== "undefined"
         ? (window.__FSM_AUTH_TOKEN__ || localStorage.getItem("vault_token") || localStorage.getItem("token") || localStorage.getItem("fsm_token"))
         : null;
-      if (activeToken) {
-        fetch("/api/auth/record-activity", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${activeToken}`,
-          },
-          body: JSON.stringify({
-            type: "view",
-            noteId: note.id,
-            noteTitle: note.title,
-            subject: note.subject,
-            branch: note.branch,
-            course: note.course,
-            page: note.page || 1,
-          }),
-          keepalive: true,
-        }).catch(() => {});
-      }
+      const headers = { "Content-Type": "application/json" };
+      if (activeToken) headers["Authorization"] = `Bearer ${activeToken}`;
+      fetch("/api/auth/record-activity", {
+        method: "POST",
+        headers,
+        credentials: "include",
+        body: JSON.stringify({
+          type: "view",
+          action: "NOTE_VIEW",
+          noteId: note.id,
+          noteTitle: note.title,
+          subject: note.subject,
+          branch: note.branch,
+          course: note.course,
+          page: note.page || 1,
+        }),
+        keepalive: true,
+      }).catch(() => {});
     } catch (_) {}
 
     return context;
@@ -144,25 +143,24 @@ export async function recordStudentAcademicDownload(note) {
     const activeToken = typeof window !== "undefined"
       ? (window.__FSM_AUTH_TOKEN__ || localStorage.getItem("vault_token") || localStorage.getItem("token") || localStorage.getItem("fsm_token"))
       : null;
-    if (activeToken) {
-      fetch("/api/auth/record-activity", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${activeToken}`,
-        },
-        body: JSON.stringify({
-          type: "download",
-          noteId: note.id,
-          noteTitle: note.title,
-          subject: note.subject,
-          branch: note.branch,
-          course: note.course,
-          fileSize: note.fileSize || note.compressedSize || 0,
-        }),
-        keepalive: true,
-      }).catch(() => {});
-    }
+    const headers = { "Content-Type": "application/json" };
+    if (activeToken) headers["Authorization"] = `Bearer ${activeToken}`;
+    fetch("/api/auth/record-activity", {
+      method: "POST",
+      headers,
+      credentials: "include",
+      body: JSON.stringify({
+        type: "download",
+        action: "NOTE_DOWNLOAD",
+        noteId: note.id,
+        noteTitle: note.title,
+        subject: note.subject,
+        branch: note.branch,
+        course: note.course,
+        fileSize: note.fileSize || note.compressedSize || 0,
+      }),
+      keepalive: true,
+    }).catch(() => {});
   } catch (_) {}
 }
 

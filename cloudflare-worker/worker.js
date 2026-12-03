@@ -458,20 +458,36 @@ export default {
         const noteId = url.pathname.match(/^\/api\/notes\/([^/]+)\//)?.[1];
         if (noteId && (request.method === 'GET' || request.method === 'HEAD')) {
           const accessHeaders = new Headers();
-          for (const name of ['authorization', 'cookie', 'cf-connecting-ip', 'x-forwarded-for']) {
+          for (const name of ['authorization', 'cookie', 'cf-connecting-ip', 'x-forwarded-for', 'user-agent', 'accept-language', 'sec-ch-ua-platform-version', 'sec-ch-ua-model']) {
             const value = request.headers.get(name);
             if (value) accessHeaders.set(name, value);
+          }
+          const rawUa = request.headers.get('user-agent');
+          if (rawUa) accessHeaders.set('x-client-ua', rawUa);
+          if (request.cf) {
+            if (request.cf.city) accessHeaders.set('x-client-city', String(request.cf.city));
+            if (request.cf.region) accessHeaders.set('x-client-region', String(request.cf.region));
+            if (request.cf.country) accessHeaders.set('x-client-country', String(request.cf.country));
+            if (request.cf.asOrganization) accessHeaders.set('x-client-isp', String(request.cf.asOrganization));
+            if (request.cf.timezone) accessHeaders.set('x-client-timezone', String(request.cf.timezone));
           }
           if (!accessHeaders.has('authorization') && queryTokenEarly) {
             accessHeaders.set('Authorization', `Bearer ${queryTokenEarly}`);
           }
 
+          const isDirectTabNav =
+            request.headers.get('sec-fetch-dest') === 'document' ||
+            request.headers.get('sec-fetch-mode') === 'navigate';
+
           let accessVerified = false;
           for (const accOrigin of streamOrigins) {
             const accessUrl = new URL(`/api/notes/${encodeURIComponent(noteId)}/access`, accOrigin);
-            for (const name of ['ticket', 'download', 'attachment']) {
+            for (const name of ['ticket', 'download', 'attachment', 'preview', 'view', 'print']) {
               const value = url.searchParams.get(name);
               if (value) accessUrl.searchParams.set(name, value);
+            }
+            if (isDirectTabNav) {
+              accessUrl.searchParams.set('download', '1');
             }
             try {
               const accessController = new AbortController();

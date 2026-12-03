@@ -235,11 +235,11 @@ function extractGeoFromRequest(req) {
   const ip = extractClientIp(req);
   const h = (req && req.headers) || {};
   const clean = (v) => (typeof v === "string" ? v.trim() : "");
-  const city = clean(h["cf-ipcity"] || h["x-vercel-ip-city"] || h["x-geo-city"]);
-  const region = clean(h["cf-region"] || h["x-vercel-ip-country-region"] || h["x-geo-region"]);
-  const country = clean(h["cf-ipcountry"] || h["x-vercel-ip-country"] || h["x-geo-country"]);
-  const timezone = clean(h["cf-timezone"] || h["x-vercel-ip-timezone"]);
-  const isp = clean(h["cf-asorganization"] || h["x-cf-asorganization"] || "");
+  const city = clean(h["cf-ipcity"] || h["x-client-city"] || h["x-vercel-ip-city"] || h["x-geo-city"]);
+  const region = clean(h["cf-region"] || h["x-client-region"] || h["x-vercel-ip-country-region"] || h["x-geo-region"]);
+  const country = clean(h["cf-ipcountry"] || h["x-client-country"] || h["x-vercel-ip-country"] || h["x-geo-country"]);
+  const timezone = clean(h["cf-timezone"] || h["x-client-timezone"] || h["x-vercel-ip-timezone"]);
+  const isp = clean(h["cf-asorganization"] || h["x-client-isp"] || h["x-cf-asorganization"] || "");
   const parts = [city, region, country].filter(Boolean);
   const location = parts.length > 0 ? parts.join(", ") : "";
   return { ip, city, region, country, location, timezone, isp };
@@ -251,7 +251,7 @@ function extractGeoFromRequest(req) {
  */
 function sanitizeGpuLabel(rawGpu = "") {
   const s = String(rawGpu || "").trim();
-  if (!s) return "";
+  if (!s || /^(?:null|undefined|n\/a|unknown)$/i.test(s)) return "";
   if (/^intel\s*\(\s*r?$/i.test(s)) return "Intel Graphics";
   if (/^adreno\s*\(\s*t?m?$/i.test(s)) return "Adreno GPU";
   if (/^radeon\s*\(\s*t?m?$/i.test(s)) return "AMD Radeon Graphics";
@@ -259,6 +259,7 @@ function sanitizeGpuLabel(rawGpu = "") {
   return s
     .replace(/\((?:R|TM)$/i, "")
     .replace(/\((?:R|TM)\)/gi, "")
+    .replace(/\s*\(\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, 100);
@@ -266,15 +267,122 @@ function sanitizeGpuLabel(rawGpu = "") {
 
 function normalizeArchitectureLabel(rawArch = "") {
   const s = String(rawArch || "").trim();
+  if (!s || /^(?:null|undefined)$/i.test(s)) return "";
+  if (/^\(?\s*x86\s*\(64-bit\)\s*\)?$/i.test(s) || /^x64\s*\(64-bit\)$/i.test(s)) return "x64";
+  if (/^\(?\s*arm\s*\(64-bit\)\s*\)?$/i.test(s) || /^arm64$/i.test(s)) return "ARM64";
+  return s.replace(/^\((.+)\)$/, "$1").slice(0, 40);
+}
+
+function sanitizeDeviceOsAndName(rawText = "") {
+  const s = String(rawText || "").trim();
   if (!s) return "";
-  if (/^x86\s*\(64-bit\)$/i.test(s)) return "x64 (64-bit)";
-  if (/^arm\s*\(64-bit\)$/i.test(s)) return "ARM64";
-  return s.slice(0, 40);
+  return s
+    .replace(/\(\s*x86\s*\(64-bit\)\s*\)/gi, "(x64)")
+    .replace(/x86\s*\(64-bit\)/gi, "x64")
+    .replace(/\(\s*arm\s*\(64-bit\)\s*\)/gi, "(ARM64)")
+    .replace(/arm\s*\(64-bit\)/gi, "ARM64")
+    .replace(/•\s*x64\s*•\s*x64/gi, "• x64")
+    .replace(/\(\s*x64\s*\)\s*•\s*x64/gi, "(x64)")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanRamLabel(rawLabel = "", memoryGB = null, memoryCapped = false) {
+  const numMem = memoryGB !== null && memoryGB !== undefined && memoryGB !== "" ? Number(memoryGB) : NaN;
+  if (Number.isFinite(numMem) && numMem > 0) {
+    const capped = Boolean(memoryCapped || numMem >= 8);
+    return capped ? `${numMem}+ GB RAM (Cap)` : `${numMem} GB RAM`;
+  }
+  const s = String(rawLabel || "").trim();
+  if (!s || /\b(?:null|undefined|nan)\s*gb\b/i.test(s)) return "";
+  if (/hidden by safari|hidden by firefox/i.test(s)) return "Hidden (Privacy Browser)";
+  return s
+    .replace(/(\d+)\s*GB\+\s*RAM\+/gi, "$1+ GB RAM")
+    .replace(/(\d+)\+\s*GB\s*RAM\+/gi, "$1+ GB RAM")
+    .replace(/(\d+)\s*GB\+\s*RAM/gi, "$1+ GB RAM")
+    .replace(/\bRAM\+\s*/gi, "RAM ")
+    .replace("(Browser Cap)", "(Cap)")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cleanStorageLabel(specs = {}) {
+  if (!specs || typeof specs !== "object") return "";
+  const label = `${specs.label || ""} ${specs.deviceName || ""} ${specs.brand || ""} ${specs.os || ""}`.toLowerCase();
+  const isDesktopOs = /windows|macintosh|mac\s*os|macbook|linux|ubuntu|fedora|chromeos|chromebook/i.test(label) && !/android|iphone|ipad/i.test(label);
+  const isMobile = isDesktopOs ? false : (typeof specs.isMobile === "boolean" ? specs.isMobile : /android|iphone|mobile/i.test(label));
+  const diskUnit = isMobile ? "ROM" : "SSD";
+  const isLegacyPlaceholder = (v) => !v || /\b(?:null|undefined)gb\b|fast storage|quota|\d+\s*gb\s*q\b/i.test(String(v).trim());
+
+  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && !isLegacyPlaceholder(specs.realRomLabel)) {
+    return sanitizeDeviceOsAndName(specs.realRomLabel);
+  }
+  const romNum = Number(specs.realRomGB || specs.romGB || (Number(specs.storageGB) >= 32 ? specs.storageGB : 0));
+  if (Number.isFinite(romNum) && romNum >= 32) {
+    return `~${romNum >= 1024 ? "1 TB" : `${romNum} GB`} ${diskUnit} (Est.)`;
+  }
+  const quotaGB = Number(specs.browserQuotaGB || 0);
+  if (quotaGB > 0) {
+    if (!isMobile) {
+      if (quotaGB >= 420) return "~1 TB SSD (Est.)";
+      if (quotaGB >= 200) return "~512 GB SSD (Est.)";
+      if (quotaGB >= 90) return "~256 GB SSD (Est.)";
+      return "~256 GB SSD (Est.)";
+    } else {
+      if (quotaGB >= 220) return "~512 GB ROM (Est.)";
+      if (quotaGB >= 95) return "~256 GB ROM (Est.)";
+      return "~128 GB ROM (Est.)";
+    }
+  }
+  if (specs.storage && typeof specs.storage === "string" && !isLegacyPlaceholder(specs.storage)) {
+    return String(specs.storage).trim();
+  }
+  return "";
+}
+
+function sanitizeStoredDeviceSpecs(rawSpecs = null, fallbackSession = null) {
+  const s = rawSpecs && typeof rawSpecs === "object" ? rawSpecs : null;
+  const fsess = fallbackSession && typeof fallbackSession === "object" ? fallbackSession : null;
+  if (!s && !fsess) return null;
+
+  const base = s ? { ...s } : {
+    deviceName: fsess.deviceName || "",
+    deviceType: fsess.deviceType || "desktop",
+    brand: fsess.brand || "",
+    os: fsess.os || "",
+    browser: fsess.browser || "",
+    cores: fsess.cores || null,
+    memoryGB: fsess.memoryGB || null,
+    romGB: fsess.romGB || null,
+    realRomLabel: fsess.storage || "",
+    gpuRenderer: fsess.gpuRenderer || "",
+    isMobile: fsess.deviceType === "mobile",
+    ip: fsess.ipAddress || "",
+    location: fsess.location || "",
+  };
+
+  base.deviceName = sanitizeDeviceOsAndName(base.deviceName || fsess?.deviceName || base.label || "");
+  base.label = sanitizeDeviceOsAndName(base.label || base.deviceName || "");
+  base.os = sanitizeDeviceOsAndName(base.os || fsess?.os || "");
+  base.architecture = normalizeArchitectureLabel(base.architecture || "");
+  base.browser = sanitizeDeviceOsAndName(base.browser || fsess?.browser || "");
+  base.browserWithVer = sanitizeDeviceOsAndName(base.browserWithVer || "");
+  base.gpuRenderer = sanitizeGpuLabel(base.gpuRenderer || fsess?.gpuRenderer || "");
+  base.memoryLabel = cleanRamLabel(base.memoryLabel || "", base.memoryGB, base.memoryCapped);
+  const cleanedStorage = cleanStorageLabel(base);
+  if (cleanedStorage) {
+    base.realRomLabel = cleanedStorage;
+    base.storage = cleanedStorage;
+  } else {
+    base.realRomLabel = "";
+    base.storage = "";
+  }
+  return base;
 }
 
 function normalizeDeviceSpecs(rawSpecs = null, req = null) {
   const s = rawSpecs && typeof rawSpecs === "object" ? rawSpecs : {};
-  const ua = String(req?.headers?.["user-agent"] || s.userAgent || "");
+  const ua = String(req?.headers?.["x-client-ua"] || req?.headers?.["user-agent"] || s.userAgent || "");
   const geo = req ? extractGeoFromRequest(req) : { ip: "", city: "", region: "", country: "", location: "", timezone: "", isp: "" };
   const parsed = formatDeviceIdentifier({ ua, deviceSpecs: s, req });
 
@@ -288,10 +396,7 @@ function normalizeDeviceSpecs(rawSpecs = null, req = null) {
   const cores = numOrNull(s.cores);
   const memoryGB = numOrNull(s.memoryGB);
   const memoryCapped = Boolean(s.memoryCapped || (memoryGB !== null && memoryGB >= 8));
-  const rawMemoryLabel = str(s.memoryLabel, 60).replace(/(\d+)\s*GB\+\s*RAM/i, "$1+ GB RAM").replace(/RAM\+\s*\(/i, "RAM (");
-  const memoryLabel =
-    rawMemoryLabel ||
-    (memoryGB !== null ? (memoryCapped ? `${memoryGB}+ GB RAM (Browser Cap)` : `${memoryGB} GB RAM`) : "");
+  const memoryLabel = cleanRamLabel(str(s.memoryLabel, 60), memoryGB, memoryCapped);
 
   const isMobile =
     typeof s.isMobile === "boolean"
@@ -301,17 +406,22 @@ function normalizeDeviceSpecs(rawSpecs = null, req = null) {
   const quotaGB = numOrNull(s.browserQuotaGB) ?? (numOrNull(s.storageGB) !== null && numOrNull(s.storageGB) < 32 ? numOrNull(s.storageGB) : 0);
   const usageMB = numOrNull(s.browserUsageMB) ?? 0;
   const romGB = numOrNull(s.realRomGB) ?? numOrNull(s.romGB) ?? (numOrNull(s.storageGB) >= 32 ? numOrNull(s.storageGB) : null);
-  const realRomLabel =
-    str(s.realRomLabel, 80) ||
-    (s.storage && !String(s.storage).includes("Fast Storage") ? str(s.storage, 80) : "") ||
-    (romGB ? `~${romGB} GB ${isMobile ? "ROM" : "SSD"} (Est.)` : "");
+  const realRomLabel = cleanStorageLabel({
+    ...s,
+    isMobile,
+    romGB,
+    realRomGB: romGB,
+    browserQuotaGB: quotaGB,
+  });
+
+  const cleanDevName = sanitizeDeviceOsAndName(str(s.deviceName || parsed.deviceName, 140));
 
   return {
-    deviceName: str(s.deviceName || parsed.deviceName, 140),
+    deviceName: cleanDevName,
     deviceType: str(s.deviceType || parsed.deviceType || (isMobile ? "mobile" : "desktop"), 24),
     brand: str(s.brand || parsed.brand, 60),
     model: str(s.model, 80),
-    os: str(s.os || parsed.os, 50),
+    os: sanitizeDeviceOsAndName(str(s.os || parsed.os, 50)),
     osVersion: str(s.osVersion, 32),
     architecture: normalizeArchitectureLabel(str(s.architecture, 40)),
     bitness: str(s.bitness, 12),
@@ -326,7 +436,7 @@ function normalizeDeviceSpecs(rawSpecs = null, req = null) {
     gpuRenderer: sanitizeGpuLabel(s.gpuRenderer),
     gpuVendor: str(s.gpuVendor, 60),
     tier: str(s.tier || "mid", 24),
-    label: str(s.label || s.deviceName || parsed.deviceName, 140),
+    label: sanitizeDeviceOsAndName(str(s.label || cleanDevName, 140)),
     isMobile,
     isTouch: Boolean(s.isTouch),
     maxTouchPoints: numOrNull(s.maxTouchPoints) ?? 0,
@@ -536,35 +646,31 @@ async function recordActiveSession({ sessionId, userId, req, tokenVersion = 1, d
     const location = city && country ? `${city}, ${country}` : (country || "India");
 
     const now = Date.now();
-    const specs = deviceSpecs || req?.body?.deviceSpecs || null;
-    const hardwareCap = (specs && (specs.label || (specs.cores && `${specs.cores} Cores • ${specs.memoryGB}GB RAM`))) || "";
-    let storageLabel = "";
-    if (specs?.realRomLabel) {
-      storageLabel = specs.realRomLabel;
-    } else if (specs?.romGB && Number(specs.romGB) >= 32) {
-      storageLabel = `${specs.romGB}GB ROM`;
-    } else if (specs?.storage && typeof specs.storage === "string" && !specs.storage.includes("Fast Storage")) {
-      storageLabel = specs.storage;
-    } else if (specs?.storageGB && Number(specs.storageGB) >= 32) {
-      storageLabel = `${specs.storageGB}GB ROM`;
-    }
+    const specs = normalizeDeviceSpecs(deviceSpecs || req?.body?.deviceSpecs || {}, req);
+    const ramDisplay = cleanRamLabel(specs.memoryLabel, specs.memoryGB, specs.memoryCapped);
+    const hwParts = [];
+    if (specs.cores) hwParts.push(`${specs.cores}T`);
+    if (ramDisplay) hwParts.push(ramDisplay);
+    if (specs.architecture) hwParts.push(specs.architecture);
+    const hardwareCap = hwParts.length > 0 ? hwParts.join(" • ") : sanitizeDeviceOsAndName(specs.deviceName || parsed.deviceName || "");
+    const storageLabel = cleanStorageLabel(specs);
 
     const newSession = {
       sessionId: String(sessionId),
-      deviceName: parsed.deviceName,
+      deviceName: sanitizeDeviceOsAndName(parsed.deviceName),
       deviceType: parsed.deviceType,
       brand: parsed.brand,
-      os: parsed.os,
+      os: sanitizeDeviceOsAndName(parsed.os),
       browser: parsed.browser,
       ipAddress: ip,
-      location,
+      location: specs.location || location,
       tokenVersion: Number(tokenVersion),
       hardwareCapability: hardwareCap,
       storage: storageLabel,
       cores: specs?.cores || null,
       memoryGB: specs?.memoryGB || null,
       romGB: specs?.romGB || specs?.realRomGB || null,
-      gpuRenderer: specs?.gpuRenderer || null,
+      gpuRenderer: sanitizeGpuLabel(specs?.gpuRenderer || "") || null,
       createdAt: now,
       lastActiveAt: now,
     };
@@ -725,11 +831,11 @@ async function recordStudentAcademicActivity(userId, {
   const uId = String(userId);
   const now = Date.now();
 
-  // Strict Throttle Key: Prevent spamming DB when student flips pages or rapidly clicks
+  // Strict Throttle Key: Prevent spamming DB when student flips pages or overlapping frontend+backend beacons fire (60s cooldown)
   const throttleKey = `${uId}:${type}:${noteId || noteTitle || detail}`;
   const lastTime = academicActivityThrottle.get(throttleKey) || 0;
-  if (now - lastTime < 30 * 1000) {
-    // Throttled: Already recorded in the last 30 seconds
+  if (now - lastTime < 60 * 1000) {
+    // Throttled: Already recorded in the last 60 seconds
     return null;
   }
   academicActivityThrottle.set(throttleKey, now);
@@ -771,13 +877,21 @@ async function recordStudentAcademicActivity(userId, {
     try {
       const userRef = db.collection("users").doc(uId);
       const snap = await userRef.get().catch(() => null);
-      let activities = [];
-      if (snap && snap.exists) {
-        const uData = snap.data() || {};
-        activities = Array.isArray(uData.activities) ? [...uData.activities] : [];
-      } else {
-        activities = [...memActs];
+      const existingData = snap && snap.exists ? (snap.data() || {}) : {};
+      let activities = snap && snap.exists && Array.isArray(existingData.activities)
+        ? [...existingData.activities]
+        : [...memActs];
+
+      // Deduplicate if an identical activity type + noteId was written inside the last 60s across cluster nodes
+      const recentDup = activities[0] &&
+        String(activities[0].type || "").toLowerCase() === newAct.type &&
+        String(activities[0].noteId || "") === newAct.noteId &&
+        newAct.noteId &&
+        Math.abs(now - new Date(activities[0].timestamp || activities[0].createdAt || 0).getTime()) < 60 * 1000;
+      if (recentDup) {
+        return activities[0];
       }
+
       activities.unshift(newAct);
       // Auto-prune / cap at 20 events (strictly 0 DB bloat)
       if (activities.length > 20) activities = activities.slice(0, 20);
@@ -787,7 +901,9 @@ async function recordStudentAcademicActivity(userId, {
         updatedAt: new Date(now).toISOString(),
       };
       if (type === "download") {
-        updatePayload.downloadsCount = ((snap?.data()?.downloadsCount || 0) + 1);
+        updatePayload.downloadsCount = (Number(existingData.downloadsCount) || 0) + 1;
+      } else if (type === "view") {
+        updatePayload.viewsCount = (Number(existingData.viewsCount) || 0) + 1;
       }
       await userRef.set(updatePayload, { merge: true }).catch(() => {});
     } catch (e) {
@@ -937,18 +1053,45 @@ async function getUserActiveSessions(userId, currentSessionId = "") {
 
     let fallbackHardware = "";
     let fallbackStorage = "";
-    if (userData && userData.deviceSpecs) {
-      const ds = userData.deviceSpecs;
-      fallbackHardware = ds.label || (ds.cores ? `${ds.cores} Cores • ${ds.memoryGB}GB RAM` : "");
-      fallbackStorage = ds.realRomLabel || (ds.romGB ? `${ds.romGB}GB ROM` : (ds.storage || ""));
+    let fallbackGpu = "";
+    const ds = userData && userData.deviceSpecs ? sanitizeStoredDeviceSpecs(userData.deviceSpecs) : null;
+    if (ds) {
+      const dsRam = cleanRamLabel(ds.memoryLabel, ds.memoryGB, ds.memoryCapped);
+      const dsArch = normalizeArchitectureLabel(ds.architecture);
+      const hwItems = [];
+      if (ds.cores) hwItems.push(`${ds.cores}T`);
+      if (dsRam) hwItems.push(dsRam);
+      if (dsArch) hwItems.push(dsArch);
+      fallbackHardware = hwItems.join(" • ");
+      fallbackStorage = cleanStorageLabel(ds);
+      fallbackGpu = sanitizeGpuLabel(ds.gpuRenderer || "");
     }
 
-    return sessions.map(sess => ({
-      ...sess,
-      hardwareCapability: sess.hardwareCapability || fallbackHardware || (sess.cores ? `${sess.cores} Cores • ${sess.memoryGB}GB RAM` : ""),
-      storage: sess.storage || fallbackStorage || (sess.romGB ? `${sess.romGB}GB ROM` : (sess.deviceType === "mobile" ? "128GB ROM" : "256GB SSD")),
-      isCurrentDevice: Boolean((currentSessionId && sess.sessionId === currentSessionId) || sessions.length === 1),
-    }));
+    return sessions.map((sess) => {
+      const isDesktopSess = sess.deviceType !== "mobile";
+      const cleanSessDevice = sanitizeDeviceOsAndName(sess.deviceName || "");
+      const rawCap = cleanRamLabel(sess.hardwareCapability || "");
+      const hasCorruptCap = !rawCap || /\bnull\s*gb\b|\bundefined\s*gb\b/i.test(String(sess.hardwareCapability || "")) || /x86\s*\(64-bit\)/i.test(String(sess.hardwareCapability || ""));
+      const sessRam = cleanRamLabel("", sess.memoryGB, Number(sess.memoryGB) >= 8);
+      const sessHw = !hasCorruptCap
+        ? sanitizeDeviceOsAndName(rawCap)
+        : (fallbackHardware || (sess.cores ? `${sess.cores}T${sessRam ? ` • ${sessRam}` : ""}` : ""));
+      const sessStorage = cleanStorageLabel({
+        storage: sess.storage,
+        romGB: sess.romGB,
+        isMobile: !isDesktopSess,
+      }) || fallbackStorage || (isDesktopSess ? "~256 GB SSD (Est.)" : "~128 GB ROM (Est.)");
+
+      return {
+        ...sess,
+        deviceName: cleanSessDevice || (isDesktopSess ? "Desktop Browser" : "Mobile Device"),
+        os: sanitizeDeviceOsAndName(sess.os || ""),
+        gpuRenderer: sanitizeGpuLabel(sess.gpuRenderer || "") || fallbackGpu || "",
+        hardwareCapability: sessHw,
+        storage: sessStorage,
+        isCurrentDevice: Boolean((currentSessionId && sess.sessionId === currentSessionId) || sessions.length === 1),
+      };
+    });
   } catch (err) {
     console.warn("[STUDENT-SESSION] getUserActiveSessions error:", err.message);
     return [];
@@ -1263,6 +1406,10 @@ module.exports = {
   normalizeDeviceSpecs,
   sanitizeGpuLabel,
   normalizeArchitectureLabel,
+  sanitizeDeviceOsAndName,
+  cleanRamLabel,
+  cleanStorageLabel,
+  sanitizeStoredDeviceSpecs,
   pruneInactiveSessions,
   cleanRevokedSessions,
   recordActiveSession,

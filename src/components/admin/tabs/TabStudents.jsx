@@ -13,15 +13,31 @@ const isMasterAdminStudent = (student) => {
 
 export function formatRamDisplay(specs) {
   if (!specs) return "N/A";
+  if (typeof specs === "string") {
+    const cleaned = specs.trim();
+    if (!cleaned || /\b(?:null|undefined|nan)\s*gb\b/i.test(cleaned)) return "Browser Hidden";
+    return cleaned
+      .replace(/(\d+)\s*GB\+\s*RAM\+/gi, "$1+ GB RAM")
+      .replace(/(\d+)\+\s*GB\s*RAM\+/gi, "$1+ GB RAM")
+      .replace(/(\d+)\s*GB\+\s*RAM/gi, "$1+ GB RAM")
+      .replace(/\s*RAM\+\s*\(/gi, " RAM (")
+      .replace(/\(\s*x86\s*\(64-bit\)\s*\)/gi, "(x64)")
+      .replace(/x86\s*\(64-bit\)/gi, "x64")
+      .replace(" (Browser Cap)", " (Cap)");
+  }
   const mem = specs.memoryGB !== null && specs.memoryGB !== undefined ? Number(specs.memoryGB) : 0;
   const isCapped = Boolean(specs.memoryCapped || mem >= 8);
   if (mem > 0) {
     return isCapped ? `${mem}+ GB RAM (Cap)` : `${mem} GB RAM`;
   }
   if (specs.memoryLabel && typeof specs.memoryLabel === "string" && specs.memoryLabel.trim()) {
-    return specs.memoryLabel
-      .replace(/(\d+)\s*GB\+\s*RAM/i, "$1+ GB RAM")
-      .replace(/\s*RAM\+\s*\(/i, " RAM (")
+    const raw = specs.memoryLabel.trim();
+    if (/\b(?:null|undefined|nan)\s*gb\b/i.test(raw)) return "Browser Hidden";
+    return raw
+      .replace(/(\d+)\s*GB\+\s*RAM\+/gi, "$1+ GB RAM")
+      .replace(/(\d+)\+\s*GB\s*RAM\+/gi, "$1+ GB RAM")
+      .replace(/(\d+)\s*GB\+\s*RAM/gi, "$1+ GB RAM")
+      .replace(/\s*RAM\+\s*\(/gi, " RAM (")
       .replace(" (Browser Cap)", " (Cap)")
       .replace("Hidden by Safari/Firefox", "Hidden")
       .replace("Hidden by Safari", "Hidden");
@@ -31,7 +47,7 @@ export function formatRamDisplay(specs) {
 
 export function formatGpuDisplay(gpuRenderer) {
   const s = String(gpuRenderer || "").trim();
-  if (!s) return "";
+  if (!s || /^(?:null|undefined|n\/a|unknown)$/i.test(s)) return "";
   if (/^intel\s*\(\s*r?$/i.test(s)) return "Intel Graphics";
   if (/^adreno\s*\(\s*t?m?$/i.test(s)) return "Adreno GPU";
   if (/^radeon\s*\(\s*t?m?$/i.test(s)) return "AMD Radeon Graphics";
@@ -39,16 +55,30 @@ export function formatGpuDisplay(gpuRenderer) {
   return s
     .replace(/\((?:R|TM)$/i, "")
     .replace(/\((?:R|TM)\)/gi, "")
+    .replace(/\s*\(\s*$/g, "")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 export function formatArchDisplay(arch) {
   const s = String(arch || "").trim();
+  if (!s || /^(?:null|undefined)$/i.test(s)) return "";
+  if (/^\(?\s*x86\s*\(64-bit\)\s*\)?$/i.test(s) || /^x64\s*\(64-bit\)$/i.test(s)) return "x64";
+  if (/^\(?\s*arm\s*\(64-bit\)\s*\)?$/i.test(s) || /^arm64/i.test(s)) return "ARM64";
+  return s.replace(/^\((.+)\)$/, "$1").trim();
+}
+
+export function formatOsDisplay(text) {
+  const s = String(text || "").trim();
   if (!s) return "";
-  if (/^x86\s*\(64-bit\)$/i.test(s) || /^x64\s*\(64-bit\)$/i.test(s)) return "x64";
-  if (/^arm\s*\(64-bit\)$/i.test(s) || /^arm64/i.test(s)) return "ARM64";
-  return s;
+  return s
+    .replace(/\(\s*x86\s*\(64-bit\)\s*\)/gi, "(x64)")
+    .replace(/x86\s*\(64-bit\)/gi, "x64")
+    .replace(/\(\s*arm\s*\(64-bit\)\s*\)/gi, "(ARM64)")
+    .replace(/arm\s*\(64-bit\)/gi, "ARM64")
+    .replace(/•\s*x64\s*•\s*x64/gi, "• x64")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function getDisplayRom(specs) {
@@ -56,8 +86,9 @@ export function getDisplayRom(specs) {
   const label = `${specs.label || ""} ${specs.deviceName || ""} ${specs.brand || ""} ${specs.os || ""}`.toLowerCase();
   const isDesktopOs = /windows|macintosh|mac\s*os|macbook|linux|ubuntu|fedora|chromeos|chromebook/i.test(label) && !/android|iphone|ipad/i.test(label);
   const isMobile = isDesktopOs ? false : (typeof specs.isMobile === "boolean" ? specs.isMobile : /android|iphone|mobile/i.test(label));
+  const isLegacyQuotaText = (v) => !v || /\b(?:null|undefined)gb\b|fast storage|quota|\d+\s*gb\s*q\b/i.test(String(v).trim());
 
-  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim() && !/Quota/i.test(specs.realRomLabel)) {
+  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && !isLegacyQuotaText(specs.realRomLabel)) {
     return specs.realRomLabel.trim();
   }
 
@@ -79,7 +110,7 @@ export function getDisplayRom(specs) {
     }
   }
 
-  if (specs.storage && typeof specs.storage === "string" && !/Fast Storage|Quota/i.test(specs.storage)) {
+  if (specs.storage && typeof specs.storage === "string" && !isLegacyQuotaText(specs.storage)) {
     return specs.storage.trim();
   }
 
@@ -425,7 +456,7 @@ export default function TabStudents(props) {
         safeCsvCell(s.canDownloadNotes ? "Allowed" : "Locked"),
         safeCsvCell(s.isBlocked ? "Blocked" : "Active"),
         safeCsvCell(s.neverPurge ? "Yes" : "No"),
-        safeCsvCell(s.deviceSpecs?.deviceName || s.deviceSpecs?.os || s.deviceSpecs?.label || ""),
+        safeCsvCell(formatOsDisplay(s.deviceSpecs?.deviceName || s.deviceSpecs?.os || s.deviceSpecs?.label || "")),
         safeCsvCell(s.deviceSpecs?.cores ? `${s.deviceSpecs.cores} Threads, ${formatRamDisplay(s.deviceSpecs)}` : ""),
         safeCsvCell(formatGpuDisplay(s.deviceSpecs?.gpuRenderer) || ""),
         safeCsvCell(s.deviceSpecs?.screen || ""),
@@ -1166,14 +1197,14 @@ export default function TabStudents(props) {
                           }}
                           onClick={() => setViewingStudent(student)}
                           title={[
-                            student.deviceSpecs.deviceName || student.deviceSpecs.label || "",
+                            formatOsDisplay(student.deviceSpecs.deviceName || student.deviceSpecs.label || ""),
                             student.deviceSpecs.cores ? `${student.deviceSpecs.cores} Threads • ${formatRamDisplay(student.deviceSpecs)}` : "",
                             student.deviceSpecs.gpuRenderer ? `GPU: ${formatGpuDisplay(student.deviceSpecs.gpuRenderer)}` : "",
                             student.deviceSpecs.browserQuotaGB ? `Quota: ${student.deviceSpecs.browserQuotaGB}GB` : "",
                             student.deviceSpecs.screen ? `Screen: ${student.deviceSpecs.screen}` : "",
                           ].filter(Boolean).join(" | ")}
                         >
-                          <span>{student.deviceSpecs.isMobile ? "📱" : "💻"} {student.deviceSpecs.os || (student.deviceSpecs.isMobile ? "Mobile" : "Desktop")}</span>
+                          <span>{student.deviceSpecs.isMobile ? "📱" : "💻"} {formatOsDisplay(student.deviceSpecs.os) || (student.deviceSpecs.isMobile ? "Mobile" : "Desktop")}</span>
                           {student.deviceSpecs.cores ? (
                             <>
                               <span style={{ color: "#0284c7" }}>•</span>
@@ -1206,6 +1237,38 @@ export default function TabStudents(props) {
                           • Scheduled: {student.scheduledPurgeDate}
                         </span>
                       )}
+                      {((student.viewsCount || 0) > 0 || (student.downloadsCount || 0) > 0 || student.lastNoteActivity) && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStudentLogs(student)}
+                          title="Click to inspect Note Views vs Downloads & Academic Trail"
+                          style={{
+                            fontSize: "0.68rem",
+                            fontWeight: 700,
+                            padding: "1px 7px",
+                            borderRadius: "4px",
+                            cursor: "pointer",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "4px",
+                            background: student.lastNoteActivity?.type === "download" ? "#ecfdf5" : "#eff6ff",
+                            color: student.lastNoteActivity?.type === "download" ? "#047857" : "#0369a1",
+                            border: `1px solid ${student.lastNoteActivity?.type === "download" ? "#a7f3d0" : "#bae6fd"}`,
+                          }}
+                        >
+                          <span>👁️ {student.viewsCount || 0}</span>
+                          <span>•</span>
+                          <span>📥 {student.downloadsCount || 0}</span>
+                          {student.lastNoteActivity && (
+                            <>
+                              <span>•</span>
+                              <span style={{ maxWidth: "155px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {student.lastNoteActivity.type === "download" ? "DL:" : "Read:"} {student.lastNoteActivity.noteTitle}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </td>
                   <td style={{ padding: "12px 16px" }}>
@@ -1233,8 +1296,8 @@ export default function TabStudents(props) {
                         <div style={{ fontSize: "0.74rem", fontWeight: 700, color: "#0f172a", display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
                           <span>{student.deviceSpecs.isMobile ? "📱" : "💻"}</span>
                           <span>
-                            {student.deviceSpecs.os || (student.deviceSpecs.isMobile ? "Mobile" : "Desktop")}
-                            {student.deviceSpecs.architecture ? ` • ${formatArchDisplay(student.deviceSpecs.architecture)}` : ""}
+                            {formatOsDisplay(student.deviceSpecs.os) || (student.deviceSpecs.isMobile ? "Mobile" : "Desktop")}
+                            {formatArchDisplay(student.deviceSpecs.architecture) ? ` • ${formatArchDisplay(student.deviceSpecs.architecture)}` : ""}
                           </span>
                           {(student.deviceSpecs.browserWithVer || student.deviceSpecs.browser) && (
                             <span style={{ fontSize: "0.68rem", color: "#0284c7", fontWeight: 600 }}>
@@ -1809,11 +1872,11 @@ export default function TabStudents(props) {
                     <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "8px 10px" }}>
                       <div style={{ fontSize: "0.65rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Device &amp; OS</div>
                       <div style={{ color: "#0f172a", fontWeight: 700, marginTop: "2px", wordBreak: "break-word" }}>
-                        {viewingStudent.deviceSpecs.deviceName || viewingStudent.deviceSpecs.label || `${viewingStudent.deviceSpecs.brand || "Device"} • ${viewingStudent.deviceSpecs.os || "OS"}`}
+                        {formatOsDisplay(viewingStudent.deviceSpecs.deviceName || viewingStudent.deviceSpecs.label || `${viewingStudent.deviceSpecs.brand || "Device"} • ${viewingStudent.deviceSpecs.os || "OS"}`)}
                       </div>
                       {(viewingStudent.deviceSpecs.os || viewingStudent.deviceSpecs.architecture) && (
                         <div style={{ fontSize: "0.68rem", color: "#0284c7", marginTop: "2px", fontWeight: 600 }}>
-                          {[viewingStudent.deviceSpecs.os, viewingStudent.deviceSpecs.architecture].filter(Boolean).join(" • ")}
+                          {[formatOsDisplay(viewingStudent.deviceSpecs.os), formatArchDisplay(viewingStudent.deviceSpecs.architecture)].filter(Boolean).join(" • ")}
                         </div>
                       )}
                     </div>
@@ -2030,18 +2093,23 @@ export default function TabStudents(props) {
                               {getDeviceIcon(sess.deviceType)}
                               <div>
                                 <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#0f172a" }}>
-                                  {sess.deviceName || "Student Device"}
+                                  {formatOsDisplay(sess.deviceName) || "Student Device"}
                                 </div>
                                 <div style={{ fontSize: "0.7rem", color: "#64748b", display: "flex", gap: "8px", marginTop: "3px", flexWrap: "wrap", alignItems: "center" }}>
                                   <span>🌐 {sess.ipAddress || "Active IP"}</span>
                                   {sess.location && <span>📍 {sess.location}</span>}
                                   <span>• Active: {sess.lastActiveAt ? new Date(sess.lastActiveAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true }) : (sess.createdAt ? new Date(sess.createdAt).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: true }) : "Active")}</span>
                                   <span style={{ color: "#0284c7", background: "#e0f2fe", border: "1px solid #bae6fd", padding: "1px 6px", borderRadius: "4px", fontWeight: 700 }}>
-                                    💻 {sess.hardwareCapability || (logStudent?.deviceSpecs?.cores ? `${logStudent.deviceSpecs.cores}C • ${formatRamDisplay(logStudent.deviceSpecs)}` : "Multi-Core Client")}
+                                    💻 {sess.hardwareCapability && !/\b(?:null|undefined)gb\b/i.test(sess.hardwareCapability) ? formatRamDisplay(sess.hardwareCapability) : (logStudent?.deviceSpecs?.cores ? `${logStudent.deviceSpecs.cores}T • ${formatRamDisplay(logStudent.deviceSpecs)}` : "Multi-Core Client")}
                                   </span>
                                   <span style={{ color: "#0891b2", background: "#ecfeff", border: "1px solid #a5f3fc", padding: "1px 6px", borderRadius: "4px", fontWeight: 700 }}>
-                                    💾 {sess.storage || getDisplayRom(logStudent?.deviceSpecs)}
+                                    💾 {sess.storage && !/\b(?:null|undefined)gb\b|fast storage|quota|\d+\s*gb\s*q\b/i.test(sess.storage) ? sess.storage : getDisplayRom(logStudent?.deviceSpecs)}
                                   </span>
+                                  {(sess.gpuRenderer || logStudent?.deviceSpecs?.gpuRenderer) && (
+                                    <span style={{ color: "#4f46e5", background: "#eef2ff", border: "1px solid #c7d2fe", padding: "1px 6px", borderRadius: "4px", fontWeight: 700 }}>
+                                      🎮 {formatGpuDisplay(sess.gpuRenderer || logStudent?.deviceSpecs?.gpuRenderer)}
+                                    </span>
+                                  )}
                                 </div>
                               </div>
                             </div>
@@ -2101,20 +2169,39 @@ export default function TabStudents(props) {
                       </div>
                     ) : (
                       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                        {studentLogs.activities.slice(0, 25).map((act, idx) => (
-                          <div
-                            key={act.id || idx}
-                            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "7px 10px", borderRadius: "6px", background: "#ffffff", border: "1.5px solid #e2e8f0", fontSize: "0.75rem" }}
-                          >
-                            <div>
-                              <span style={{ fontWeight: 700, color: "#0f172a" }}>{act.action || act.type || "Action"}: </span>
-                              <span style={{ color: "#0284c7" }}>{act.noteTitle || act.subject || act.details || "Academic item"}</span>
+                        {studentLogs.activities.slice(0, 25).map((act, idx) => {
+                          const isDlAct = act.type === "download" || act.action === "NOTE_DOWNLOAD";
+                          const isViewAct = act.type === "view" || act.action === "NOTE_VIEW";
+                          return (
+                            <div
+                              key={act.id || idx}
+                              style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", padding: "7px 10px", borderRadius: "6px", background: "#ffffff", border: "1.5px solid #e2e8f0", fontSize: "0.75rem" }}
+                            >
+                              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                                <span
+                                  style={{
+                                    padding: "2px 7px",
+                                    borderRadius: "4px",
+                                    fontSize: "0.67rem",
+                                    fontWeight: 800,
+                                    background: isDlAct ? "#ecfdf5" : isViewAct ? "#eff6ff" : "#f5f3ff",
+                                    color: isDlAct ? "#047857" : isViewAct ? "#0369a1" : "#6d28d9",
+                                    border: `1px solid ${isDlAct ? "#a7f3d0" : isViewAct ? "#bae6fd" : "#ddd6fe"}`,
+                                  }}
+                                >
+                                  {isDlAct ? "📥 DOWNLOAD" : isViewAct ? "👁️ VIEW / READ" : (act.action || act.type || "ACTION")}
+                                </span>
+                                <span style={{ color: "#0f172a", fontWeight: 600 }}>{act.noteTitle || act.title || act.subject || act.detail || "Academic item"}</span>
+                                {act.subject && (
+                                  <span style={{ fontSize: "0.68rem", color: "#64748b" }}>({act.subject})</span>
+                                )}
+                              </div>
+                              <span style={{ color: "#64748b", fontSize: "0.7rem", whiteSpace: "nowrap" }}>
+                                {act.timestamp ? new Date(act.timestamp).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : ""}
+                              </span>
                             </div>
-                            <span style={{ color: "#64748b", fontSize: "0.7rem" }}>
-                              {act.timestamp ? new Date(act.timestamp).toLocaleDateString() : ""}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>

@@ -567,6 +567,14 @@ function safeTruncateTelegramHtml(html, maxVisibleLen = 1020) {
  * Resolves accurate Device, OS, Hardware, GPU, Display, Storage, Network, Battery & Geo info for Telegram alerts
  */
 function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, directUserAgent = null, reqHeaders = null) {
+  const {
+    sanitizeGpuLabel,
+    normalizeArchitectureLabel,
+    sanitizeDeviceOsAndName,
+    cleanRamLabel,
+    cleanStorageLabel,
+  } = require("./studentSessionService");
+
   let specs = directDeviceSpecs || user?.deviceSpecs || user?.specs || null;
   if (typeof specs === "string") {
     try {
@@ -574,25 +582,25 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
     } catch (_) {}
   }
   if (!specs || typeof specs !== "object") specs = {};
-  const ua = String(directUserAgent || user?.userAgent || user?.ua || reqHeaders?.["user-agent"] || "").trim();
   const h = reqHeaders && typeof reqHeaders === "object" ? reqHeaders : {};
+  const ua = String(directUserAgent || user?.userAgent || user?.ua || h["x-client-ua"] || h["user-agent"] || "").trim();
 
-  // Geo & ISP from specs, user, or Cloudflare headers
-  const city = specs.city || h["cf-ipcity"] || "";
-  const region = specs.region || h["cf-region"] || "";
-  const country = specs.country || h["cf-ipcountry"] || "";
+  // Geo & ISP from specs, user, Cloudflare headers, or Worker-forwarded x-client headers
+  const city = specs.city || h["cf-ipcity"] || h["x-client-city"] || "";
+  const region = specs.region || h["cf-region"] || h["x-client-region"] || "";
+  const country = specs.country || h["cf-ipcountry"] || h["x-client-country"] || "";
   const location =
     specs.location ||
     user?.location ||
     [city, region, country].filter(Boolean).join(", ") ||
     "";
-  const isp = specs.isp || user?.isp || h["cf-asorganization"] || "";
-  const timezone = specs.timezone || h["cf-timezone"] || "";
+  const isp = specs.isp || user?.isp || h["cf-asorganization"] || h["x-client-isp"] || "";
+  const timezone = specs.timezone || h["cf-timezone"] || h["x-client-timezone"] || "";
   const language = specs.language || "";
 
   let deviceName = "";
-  let os = specs.os || "";
-  let browser = specs.browserWithVer || (specs.browser && specs.browserVersion ? `${specs.browser} ${specs.browserVersion}` : specs.browser || "");
+  let os = sanitizeDeviceOsAndName(specs.os || "");
+  let browser = sanitizeDeviceOsAndName(specs.browserWithVer || (specs.browser && specs.browserVersion ? `${specs.browser} ${specs.browserVersion}` : specs.browser || ""));
   const architecture = specs.architecture || "";
   const appMode = specs.appMode || "";
   const screenStr = specs.screen && specs.screen !== "0x0" ? specs.screen : "";
@@ -601,13 +609,13 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
 
   // 1. Resolve Device Name
   if (specs.deviceName && typeof specs.deviceName === "string" && specs.deviceName.trim()) {
-    deviceName = specs.deviceName.trim();
+    deviceName = sanitizeDeviceOsAndName(specs.deviceName.trim());
   } else if (specs.brand || specs.model || os) {
     const brand = specs.brand || "Device";
     const model = specs.model ? ` (${specs.model})` : "";
     const osPart = os || "OS";
     const browserPart = browser ? ` • ${browser}` : "";
-    deviceName = `${brand}${model} • ${osPart}${browserPart}`;
+    deviceName = sanitizeDeviceOsAndName(`${brand}${model} • ${osPart}${browserPart}`);
     if (screenStr) deviceName += ` [${screenStr}]`;
   }
 
@@ -648,35 +656,21 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
     }
   }
 
-  // 2. Resolve Accurate Hardware Capability (NO fake RAM/ROM fabrication!)
+  // 2. Resolve Accurate Hardware Capability (NO fake RAM/ROM fabrication, NO nullGB or double +)
   const cores = specs.cores !== null && specs.cores !== undefined ? Number(specs.cores) : 0;
   const hasRealMem = specs.memoryGB !== null && specs.memoryGB !== undefined && Number(specs.memoryGB) > 0;
   const memoryGB = hasRealMem ? Number(specs.memoryGB) : 0;
   const memoryCapped = Boolean(specs.memoryCapped || (hasRealMem && memoryGB >= 8));
   const isMobile = typeof specs.isMobile === "boolean" ? specs.isMobile : /Android|iPhone|iPod|Mobile/i.test(ua);
-  const { sanitizeGpuLabel, normalizeArchitectureLabel } = require("./studentSessionService");
   const gpuRenderer = sanitizeGpuLabel(specs.gpuRenderer || user?.gpuRenderer || "");
   const cleanArchitecture = normalizeArchitectureLabel(architecture);
   const browserQuotaGB = Number(specs.browserQuotaGB || 0);
   const browserUsageMB = Number(specs.browserUsageMB || 0);
 
-  let ramStr = "";
-  if (specs.memoryLabel && typeof specs.memoryLabel === "string" && specs.memoryLabel.trim()) {
-    ramStr = specs.memoryLabel.trim().replace(/(\d+)\s*GB\+\s*RAM/i, "$1+ GB RAM");
-  } else if (hasRealMem) {
-    ramStr = memoryCapped ? `${memoryGB}+ GB RAM (Browser Cap)` : `${memoryGB} GB RAM`;
-  }
+  const ramStr = cleanRamLabel(specs.memoryLabel || "", hasRealMem ? memoryGB : null, memoryCapped);
 
-  // Storage: prioritize honest estimated disk class, with browser cache quota appended cleanly
-  let estStorage = "";
-  if (specs.realRomLabel && typeof specs.realRomLabel === "string" && specs.realRomLabel.trim()) {
-    estStorage = specs.realRomLabel.trim();
-  } else if (specs.romGB && Number(specs.romGB) >= 32) {
-    estStorage = `~${specs.romGB} GB ${isMobile ? "ROM" : "SSD"} (Est.)`;
-  } else if (specs.storage && typeof specs.storage === "string" && !/^[0-9.]+\s*GB\s*Fast\s*Storage$/i.test(specs.storage.trim())) {
-    estStorage = specs.storage.trim();
-  }
-
+  // Storage: prioritize honest estimated disk class, with browser cache quota appended cleanly as secondary detail
+  const estStorage = cleanStorageLabel({ ...specs, isMobile });
   let storage = "";
   if (estStorage) {
     storage = estStorage + (browserQuotaGB > 0 ? ` • Web Quota: ${browserQuotaGB} GB (${browserUsageMB} MB used)` : "");
@@ -688,10 +682,11 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
   if (cores > 0) hwParts.push(`${cores} CPU Threads`);
   if (ramStr) hwParts.push(ramStr);
   if (cleanArchitecture) hwParts.push(cleanArchitecture);
+  const safeFallbackHw = specs.hardwareCapability ? cleanRamLabel(sanitizeDeviceOsAndName(specs.hardwareCapability)) : "";
   const hardwareCapability =
     hwParts.length > 0
       ? hwParts.join(" • ")
-      : (specs.hardwareCapability || (isMobile ? "Mobile Client" : "Desktop Client"));
+      : (safeFallbackHw || (isMobile ? "Mobile Client" : "Desktop Client"));
 
   // Display, Network & Battery summary lines
   const displayParts = [];
@@ -714,7 +709,7 @@ function resolveDeviceAndHardwareInfo(user = {}, directDeviceSpecs = null, direc
 
   return {
     deviceName,
-    os: os ? (cleanArchitecture && !os.includes(cleanArchitecture) ? `${os} • ${cleanArchitecture}` : os) : "",
+    os: os ? (cleanArchitecture && !os.toLowerCase().includes(cleanArchitecture.toLowerCase()) ? `${os} • ${cleanArchitecture}` : os) : "",
     browser: browser ? (appMode ? `${browser} (${appMode})` : browser) : "",
     hardwareCapability,
     storage,
@@ -1004,10 +999,10 @@ async function sendTelegramAuthNotice({
       eventTitle = "New Document Uploaded";
     } else if (event === "NOTE_DOWNLOAD") {
       titleIcon = "📥";
-      eventTitle = "Document Download Stream";
+      eventTitle = "Note File Download Stream";
     } else if (event === "NOTE_PREVIEW") {
       titleIcon = "👁️";
-      eventTitle = "Document Online Preview";
+      eventTitle = "Online Note Reader View";
     } else if (event === "ACCOUNT_PURGE") {
       titleIcon = "🗑️";
       eventTitle = "90-Day Inactive Account Purged";
@@ -1103,7 +1098,9 @@ async function sendTelegramAuthNotice({
       const isPreviewEvent = event === "NOTE_PREVIEW";
       const realSizeStr = formatRealSize(note?.fileSize);
       const fullNoteTitle = resolveFullNoteReceiptTitle(note);
+      const actionBadge = isPreviewEvent ? "👁️ VIEWING / READING ONLINE" : "📥 DOWNLOADING PDF FILE";
       caption = `${titleIcon} <b>Free Study Material — ${eventTitle}</b>\n\n` +
+        `🏷️ <b>Activity Mode:</b> <code>${actionBadge}</code>\n` +
         `👤 <b>${isPreviewEvent ? "Student Viewer:" : "Student Downloader:"}</b> <code>${escapeTgHtml(user.name || "Student")}</code>\n` +
         (user.role ? `🎖️ <b>Role:</b> <code>${escapeTgHtml(String(user.role).toUpperCase())}</code>\n` : "") +
         (user.id ? `🆔 <b>User ID:</b> <code>${escapeTgHtml(user.id)}</code>\n` : "") +
@@ -1113,17 +1110,15 @@ async function sendTelegramAuthNotice({
         (user.branch ? `🌿 <b>Student Branch:</b> <code>${escapeTgHtml(user.branch)}</code>\n` : "") +
         (user.year ? `🎓 <b>Student Year:</b> <code>${escapeTgHtml(user.year)}</code>\n` : "") +
         (user.ip ? `🌐 <b>Client IP:</b> <code>${escapeTgHtml(user.ip)}</code>\n` : "") +
-        (deviceInfo?.location ? `📍 <b>Location:</b> <code>${escapeTgHtml(deviceInfo.location)}</code>\n` : "") +
-        (deviceInfo?.deviceName ? `📱 <b>Device:</b> <code>${escapeTgHtml(deviceInfo.deviceName)}</code>\n` : "") +
-        (deviceInfo?.hardwareCapability ? `⚡ <b>Hardware:</b> <code>${escapeTgHtml(deviceInfo.hardwareCapability)}</code>\n\n` : "\n") +
-        `📄 <b>Document Title:</b> <code>${escapeTgHtml(fullNoteTitle)}</code>\n` +
+        buildRichTelemetryBlock(deviceInfo, user) +
+        `\n📄 <b>Document Title:</b> <code>${escapeTgHtml(fullNoteTitle)}</code>\n` +
         `📚 <b>Subject:</b> <code>${escapeTgHtml(note?.subject || "General")}</code>\n` +
         `🏛️ <b>Course & Branch:</b> <code>${escapeTgHtml(note?.course || "")} - ${escapeTgHtml(note?.branch || "")}</code>\n` +
         (note?.fileSize ? `💾 <b>File Size:</b> <code>${realSizeStr}</code>\n` : "") +
-        (!isPreviewEvent && note?.downloadsCount !== undefined ? `📊 <b>Download Stream:</b> <code>#${note.downloadsCount + 1}</code>\n` : "") +
-        `⚡ <b>Delivery Source:</b> <code>${escapeTgHtml(method || "Indian Edge CDN Worker")}</code>\n` +
+        (!isPreviewEvent && note?.downloadsCount !== undefined ? `📊 <b>Download Count:</b> <code>#${note.downloadsCount}</code>\n` : (isPreviewEvent && note?.viewsCount !== undefined ? `📊 <b>Read / View Count:</b> <code>#${note.viewsCount}</code>\n` : "")) +
+        `⚡ <b>Delivery Source:</b> <code>${escapeTgHtml(method || "Cloudflare Edge CDN")}</code>\n` +
         `🕒 <b>Timestamp:</b> <code>${timeStr} IST</code>\n\n` +
-        `🌐 <i>Real-time Academic Vault ${isPreviewEvent ? "Preview" : "Streaming"} Monitor</i>`;
+        `🌐 <i>Real-time Academic Vault ${isPreviewEvent ? "Online Reader" : "Download Stream"} Monitor</i>`;
     } else if (event === "ACCOUNT_PURGE") {
       let notesSnippet = "  • <i>No study notes uploaded by this student.</i>";
       if (user.uploadedNotes && user.uploadedNotes.length > 0) {

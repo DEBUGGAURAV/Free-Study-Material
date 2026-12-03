@@ -302,7 +302,6 @@ function NoteCard({
     }
     if (downloading) return;
 
-    recordStudentNoteRead(note, currentUser);
     recordStudentAcademicDownload(note);
 
     const fileName = getNotePdfFileName(note);
