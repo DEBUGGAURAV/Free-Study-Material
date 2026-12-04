@@ -1121,56 +1121,82 @@ async function sendTelegramAuthNotice({
         `🌐 <i>Real-time Academic Vault ${isPreviewEvent ? "Online Reader" : "Download Stream"} Monitor</i>`;
     } else if (event === "ACCOUNT_PURGE") {
       let notesSnippet = "  • <i>No study notes uploaded by this student.</i>";
-      if (user.uploadedNotes && user.uploadedNotes.length > 0) {
+      if (Array.isArray(user.uploadedNotes) && user.uploadedNotes.length > 0) {
         notesSnippet = user.uploadedNotes
-          .map((n, i) => `  • ${i + 1}. 📄 <b>${n.title}</b> (${n.course || "Course"} • ${n.branch || "Branch"} • ${formatRealSize(n.fileSize)})`)
+          .slice(0, 12)
+          .map((n, i) => `  • ${i + 1}. 📄 <b>${escapeTgHtml(n.title || "Academic Document")}</b> (${escapeTgHtml(n.course || "Course")} • ${escapeTgHtml(n.branch || "Branch")} • ${formatRealSize(n.fileSize)})`)
           .join("\n");
+        if (user.uploadedNotes.length > 12) {
+          notesSnippet += `\n  • <i>...and ${user.uploadedNotes.length - 12} more uploaded documents</i>`;
+        }
+      }
+
+      let viewedNotesSnippet = "  • <i>No online note views recorded for this student.</i>";
+      if (Array.isArray(user.viewedNotes) && user.viewedNotes.length > 0) {
+        viewedNotesSnippet = user.viewedNotes
+          .slice(0, 12)
+          .map((v, i) => {
+            const extra = [v.subject, v.course, v.branch, v.page ? `Page ${v.page}` : ""].filter(Boolean).join(" • ");
+            return `  • ${i + 1}. 👁️ <b>${escapeTgHtml(v.title || "Academic Document")}</b> (${escapeTgHtml(extra || "General")})`;
+          })
+          .join("\n");
+        if (user.viewedNotes.length > 12) {
+          viewedNotesSnippet += `\n  • <i>...and ${user.viewedNotes.length - 12} more viewed documents</i>`;
+        }
       }
 
       let downloadedNotesSnippet = "  • <i>No documents downloaded by this student.</i>";
-      if (user.downloadedNotes && user.downloadedNotes.length > 0) {
+      if (Array.isArray(user.downloadedNotes) && user.downloadedNotes.length > 0) {
         downloadedNotesSnippet = user.downloadedNotes
-          .slice(0, 20)
+          .slice(0, 12)
           .map((d, i) => {
             const extra = [d.subject, d.course, d.branch].filter(Boolean).join(" • ");
-            return `  • ${i + 1}. 📄 <b>${d.title}</b> (${extra || "General"})`;
+            return `  • ${i + 1}. 📥 <b>${escapeTgHtml(d.title || "Academic Document")}</b> (${escapeTgHtml(extra || "General")})`;
           })
           .join("\n");
-        if (user.downloadedNotes.length > 20) {
-          downloadedNotesSnippet += `\n  • <i>...and ${user.downloadedNotes.length - 20} more documents</i>`;
+        if (user.downloadedNotes.length > 12) {
+          downloadedNotesSnippet += `\n  • <i>...and ${user.downloadedNotes.length - 12} more downloaded documents</i>`;
         }
       }
+
+      const lastActLabel = user.lastNoteActivity?.noteTitle
+        ? `${user.lastNoteActivity.type === "download" ? "📥 Downloaded" : "👁️ Read"}: ${user.lastNoteActivity.noteTitle}`
+        : "";
 
       const isAdminAction = Boolean(admin || user.actionType === "ADMIN_DELETE" || String(method || "").toLowerCase().includes("admin"));
       const actionHeader = isAdminAction
         ? `🗑️ <b>Free Study Material — Student Account Deleted & Database Cascade</b>\n\n` +
           `Dear Admin, this student account has been removed. All user records have been automatically cascaded across Firebase Firestore and Turso database.\n\n`
-        : `🗑️ <b>Free Study Material — ${user.thresholdDays || 90}-Day Inactive Account Purged</b>\n\n` +
-          `Dear Admin, this student account was inactive for over ${user.thresholdDays || 90} days with no login. To keep the database fast, clean, and safe, this account has been automatically deleted.\n\n`;
+        : `🗑️ <b>Free Study Material — ${escapeTgHtml(user.thresholdDays || 90)}-Day Inactive Account Purged</b>\n\n` +
+          `Dear Admin, this student account was inactive for over ${escapeTgHtml(user.thresholdDays || 90)} days with no login. To keep the database fast, clean, and safe, this account has been automatically deleted.\n\n`;
 
       caption = `${actionHeader}` +
-        `👤 <b>Student Name:</b> <code>${user.name || "Scholar"}</code>\n` +
-        `📧 <b>Email Address:</b> <code>${user.email}</code>\n` +
-        (user.mobile ? `📱 <b>Mobile Number:</b> <code>${user.mobile}</code>\n` : "") +
-        (user.college ? `🏛️ <b>College / Institute:</b> <code>${user.college}</code>\n` : "") +
-        (user.course ? `🎓 <b>Course & Branch:</b> <code>${user.course}${user.branch ? " - " + user.branch : ""}</code>\n` : (user.branch ? `🎓 <b>Branch:</b> <code>${user.branch}</code>\n` : "")) +
-        (user.year ? `📚 <b>Academic Year:</b> <code>${user.year}</code>\n` : "") +
-        (user.rollNumber && user.rollNumber !== "N/A" ? `🆔 <b>Roll Number:</b> <code>${user.rollNumber}</code>\n` : "") +
-        (user.ip && user.ip !== "N/A" ? `🌐 <b>Last Known IP:</b> <code>${user.ip}</code>\n` : "") +
-        (deviceInfo ? `📱 <b>Device:</b> <code>${escapeHtml(deviceInfo.deviceName)}</code>\n⚡ <b>Hardware:</b> <code>${escapeHtml(deviceInfo.hardwareCapability)}</code>\n` + (deviceInfo.storage ? `💾 <b>Storage:</b> <code>${escapeHtml(deviceInfo.storage)}</code>\n` : "") : (user.storage ? `💾 <b>Storage:</b> <code>${escapeHtml(user.storage)}</code>\n` : "")) +
-        (user.telegramDetails?.username ? `🤖 <b>Telegram Account:</b> @${user.telegramDetails.username}\n` : (user.telegramName && user.telegramName !== "N/A" ? `🤖 <b>Telegram Account:</b> <code>${user.telegramName}</code>\n` : "")) +
-        (user.telegramDetails?.id ? `🆔 <b>Telegram User ID:</b> <code>${user.telegramDetails.id}</code>\n` : "") +
-        `📅 <b>Registration Date:</b> <code>${user.registeredDate || "N/A"}</code>\n` +
-        `⏰ <b>Last Login Date:</b> <code>${user.lastLoginDate || "Never Logged In"}</code>\n` +
-        (user.inactivityDays !== undefined && !isAdminAction ? `⌛ <b>Total Inactivity:</b> <code>${user.inactivityDays} Days (Exceeded ${user.thresholdDays || 90}-Day Limit)</code>\n` : "") +
-        (user.reason ? `📌 <b>Deletion Reason:</b> <code>${user.reason}</code>\n\n` : "\n") +
+        `👤 <b>Student Name:</b> <code>${escapeTgHtml(user.name || "Scholar")}</code>\n` +
+        `📧 <b>Email Address:</b> <code>${escapeTgHtml(user.email || "N/A")}</code>\n` +
+        (user.mobile ? `📱 <b>Mobile Number:</b> <code>${escapeTgHtml(user.mobile)}</code>\n` : "") +
+        (user.college ? `🏛️ <b>College / Institute:</b> <code>${escapeTgHtml(user.college)}</code>\n` : "") +
+        buildAcademicExtraBlock(user) +
+        (user.year ? `📚 <b>Academic Year:</b> <code>${escapeTgHtml(user.year)}</code>\n` : "") +
+        `🔓 <b>Download Permission:</b> <code>${user.canDownloadNotes ? "Special Grant Active" : "Standard Vault Policy"}</code>\n` +
+        (user.ip && user.ip !== "N/A" ? `🌐 <b>Last Known IP:</b> <code>${escapeTgHtml(user.ip)}</code>\n` : "") +
+        buildRichTelemetryBlock(deviceInfo, user) +
+        (user.telegramDetails?.username ? `🤖 <b>Telegram Account:</b> @${escapeTgHtml(user.telegramDetails.username)}\n` : (user.telegramName && user.telegramName !== "N/A" ? `🤖 <b>Telegram Account:</b> <code>${escapeTgHtml(user.telegramName)}</code>\n` : "")) +
+        (user.telegramDetails?.id ? `🆔 <b>Telegram User ID:</b> <code>${escapeTgHtml(user.telegramDetails.id)}</code>\n` : "") +
+        `📅 <b>Registration Date:</b> <code>${escapeTgHtml(user.registeredDate || "N/A")}</code>\n` +
+        `⏰ <b>Last Login Date:</b> <code>${escapeTgHtml(user.lastLoginDate || "Never Logged In")}</code>\n` +
+        (lastActLabel ? `🧭 <b>Last Academic Action:</b> <code>${escapeTgHtml(lastActLabel)}</code>\n` : "") +
+        (user.inactivityDays !== undefined && !isAdminAction ? `⌛ <b>Total Inactivity:</b> <code>${escapeTgHtml(user.inactivityDays)} Days (Exceeded ${escapeTgHtml(user.thresholdDays || 90)}-Day Limit)</code>\n` : "") +
+        (user.reason ? `📌 <b>Deletion Reason:</b> <code>${escapeTgHtml(user.reason)}</code>\n\n` : "\n") +
         `📚 <b>Notes Uploaded by Student (Preserved in Vault):</b>\n` +
         `${notesSnippet}\n\n` +
-        `📥 <b>Downloaded Notes Count:</b> <code>${user.downloadsCount || 0} documents</code>\n` +
+        `👁️ <b>Viewed / Read Notes Count:</b> <code>${Number(user.viewsCount || 0)} views</code>\n` +
+        `📖 <b>Documents Viewed / Read by Student:</b>\n` +
+        `${viewedNotesSnippet}\n\n` +
+        `📥 <b>Downloaded Notes Count:</b> <code>${Number(user.downloadsCount || 0)} documents</code>\n` +
         `📑 <b>Documents Downloaded by Student:</b>\n` +
         `${downloadedNotesSnippet}\n\n` +
         `🛡️ <b>Purge Status:</b> <code>Account & Credentials Permanently Deleted from Database</code>\n` +
-        (admin ? `👮 <b>Action Executed By:</b> ${admin.name || "Admin"} (<code>${admin.email || "admin"}</code>)\n` : `⚙️ <b>Action Executed By:</b> <code>${method || "Automated Lifecycle Sweeper"}</code>\n`) +
+        (admin ? `👮 <b>Action Executed By:</b> ${escapeTgHtml(admin.name || "Admin")} (<code>${escapeTgHtml(admin.email || "admin")}</code>)\n` : `⚙️ <b>Action Executed By:</b> <code>${escapeTgHtml(method || "Automated Lifecycle Sweeper")}</code>\n`) +
         `⏰ <b>Action Timestamp:</b> <code>${timeStr} IST</code>\n\n` +
         `💡 <i>Note: All uploaded study materials remain 100% safe in the Academic Cloud Vault for other students. Only the login account was removed.</i>`;
     } else if (event === "IP_JAIL_APPEAL") {
@@ -1452,6 +1478,9 @@ async function sendTelegramAuthNotice({
       try {
         const emailSafe = (user.email || user.name || "account").toLowerCase().replace(/[^a-z0-9]/g, "_");
         const txtFilename = `PURGE_DOSSIER_${emailSafe}_${Date.now()}.txt`;
+        const txtLastActLabel = user.lastNoteActivity?.noteTitle
+          ? `${user.lastNoteActivity.type === "download" ? "Downloaded" : "Read"}: ${user.lastNoteActivity.noteTitle}`
+          : "";
 
         const cleanTxtContent = [
           "================================================================================",
@@ -1467,17 +1496,23 @@ async function sendTelegramAuthNotice({
           `  • Student Name     : ${user.name || "Scholar"}`,
           `  • Email Address    : ${user.email || "N/A"}`,
           `  • Mobile Number    : ${user.mobile || "N/A"}`,
+          `  • Account Role     : ${String(user.role || "student").toUpperCase()}`,
+          `  • Auth & Passkeys  : ${String(user.authProvider || "email").toUpperCase()} • ${Number(user.passkeysCount || 0)} Passkey(s)`,
+          `  • Download Access  : ${user.canDownloadNotes ? "Special Per-Student Grant Active" : "Standard Vault Policy"}`,
           `  • College / Inst.  : ${user.college || "N/A"}`,
           `  • Course & Branch  : ${user.course || "N/A"}${user.branch ? " - " + user.branch : ""}`,
-          `  • Academic Year    : ${user.year || "N/A"}`,
+          `  • Academic Term    : ${[user.year, user.semester].filter((x) => x && x !== "N/A").join(" • ") || "N/A"}`,
           `  • Roll Number      : ${user.rollNumber || "N/A"}`,
           `  • Student ID       : ${user.id || "N/A"}`,
           "--------------------------------------------------------------------------------",
-          "TELEMETRY, HARDWARE & SYSTEM FORENSICS:",
+          "TELEMETRY, HARDWARE, GPU & LOCATION FORENSICS:",
           `  • Last Known IP    : ${user.ip || (deviceInfo?.clientIp) || "N/A"}`,
-          `  • Device Model     : ${deviceInfo?.deviceName || user.deviceInfo?.deviceName || "N/A"}`,
-          `  • Hardware Cap.    : ${deviceInfo?.hardwareCapability || user.deviceInfo?.hardwareCapability || "N/A"}`,
-          `  • System Storage   : ${deviceInfo?.storage || user.storage || user.deviceInfo?.storage || "N/A"}`,
+          `  • Location & ISP   : ${[deviceInfo?.location || user.location, deviceInfo?.isp || user.isp ? `ISP: ${deviceInfo?.isp || user.isp}` : ""].filter(Boolean).join(" • ") || "N/A"}`,
+          `  • Device & OS      : ${[deviceInfo?.deviceName, deviceInfo?.os, deviceInfo?.browser].filter(Boolean).join(" • ") || "N/A"}`,
+          `  • CPU & RAM Specs  : ${deviceInfo?.hardwareCapability || user.deviceInfo?.hardwareCapability || "N/A"}`,
+          `  • Graphics (GPU)   : ${deviceInfo?.gpuRenderer || "N/A"}`,
+          `  • Display & Storage: ${[deviceInfo?.displayInfo, deviceInfo?.storage || user.storage].filter(Boolean).join(" • ") || "N/A"}`,
+          `  • Net & Battery    : ${[deviceInfo?.networkInfo, deviceInfo?.batteryInfo].filter(Boolean).join(" • ") || "N/A"}`,
           "--------------------------------------------------------------------------------",
           "TELEGRAM IDENTITY & BOT INTEGRATION:",
           `  • Telegram User ID : ${user.telegramDetails?.id || user.telegramId || "N/A"}`,
@@ -1487,8 +1522,10 @@ async function sendTelegramAuthNotice({
           "ACCOUNT ACTIVITY & LIFECYCLE TIMELINE:",
           `  • Registration Date: ${user.registeredDate || "N/A"}`,
           `  • Last Login Date  : ${user.lastLoginDate || "Never Logged In"}`,
+          txtLastActLabel ? `  • Last Note Action : ${txtLastActLabel}` : null,
           user.inactivityDays !== undefined ? `  • Inactivity Period: ${user.inactivityDays} Days (Threshold Limit: ${user.thresholdDays || 90} Days)` : null,
-          `  • Total Downloads  : ${user.downloadsCount || user.downloadedNotes?.length || 0} documents`,
+          `  • Total Note Views : ${Number(user.viewsCount || user.viewedNotes?.length || 0)} views`,
+          `  • Total Downloads  : ${Number(user.downloadsCount || user.downloadedNotes?.length || 0)} documents`,
           `  • Total Uploads    : ${user.uploadedNotes?.length || 0} study materials`,
           `  • Total Activities : ${user.totalActivities || "N/A"} events logged`,
           "--------------------------------------------------------------------------------",
@@ -1504,7 +1541,12 @@ async function sendTelegramAuthNotice({
             ? user.uploadedNotes.map((n, i) => `  [${i + 1}] Title: ${n.title}\n      Subject: ${n.subject || "General"} | Course: ${n.course || "B.Tech"} | Branch: ${n.branch || "General"}\n      File Size: ${formatRealSize(n.fileSize)} | Downloads: ${n.downloads || 0} | ID: ${n.id || "N/A"}`).join("\n")
             : "  (No study notes uploaded by this student)",
           "--------------------------------------------------------------------------------",
-          `DOCUMENTS DOWNLOADED BY STUDENT (${user.downloadedNotes?.length || user.downloadsCount || 0} Total):`,
+          `DOCUMENTS VIEWED / READ BY STUDENT (${Number(user.viewsCount || user.viewedNotes?.length || 0)} Total):`,
+          user.viewedNotes && user.viewedNotes.length > 0
+            ? user.viewedNotes.map((v, i) => `  [${i + 1}] Title: ${v.title}\n      Subject: ${v.subject || "General"}${v.page ? ` | Page: ${v.page}` : ""} | ID: ${v.id || "N/A"}`).join("\n")
+            : "  (No online note view records found)",
+          "--------------------------------------------------------------------------------",
+          `DOCUMENTS DOWNLOADED BY STUDENT (${Number(user.downloadsCount || user.downloadedNotes?.length || 0)} Total):`,
           user.downloadedNotes && user.downloadedNotes.length > 0
             ? user.downloadedNotes.map((d, i) => `  [${i + 1}] Title: ${d.title}\n      Subject: ${d.subject || "General"} | ID: ${d.id || "N/A"}`).join("\n")
             : "  (No download records found)",
@@ -1516,11 +1558,14 @@ async function sendTelegramAuthNotice({
         const shortCaption = [
           `🗑️ <b>[ACCOUNT PURGE & DATABASE DELETE DOSSIER]</b>`,
           `━━━━━━━━━━━━━━━━━━━━`,
-          `👤 <b>Student:</b> <code>${user.name || "Scholar"}</code>`,
-          `📧 <b>Email:</b> <code>${user.email || "N/A"}</code>`,
-          (user.mobile ? `📱 <b>Mobile:</b> <code>${user.mobile}</code>` : null),
+          `👤 <b>Student:</b> <code>${escapeTgHtml(user.name || "Scholar")}</code>`,
+          `📧 <b>Email:</b> <code>${escapeTgHtml(user.email || "N/A")}</code>`,
+          (user.mobile ? `📱 <b>Mobile:</b> <code>${escapeTgHtml(user.mobile)}</code>` : null),
+          (deviceInfo?.deviceName ? `💻 <b>Device:</b> <code>${escapeTgHtml(deviceInfo.deviceName)}</code>` : null),
+          (deviceInfo?.hardwareCapability ? `⚡ <b>HW &amp; GPU:</b> <code>${escapeTgHtml([deviceInfo.hardwareCapability, deviceInfo.gpuRenderer].filter(Boolean).join(" • "))}</code>` : null),
+          `📚 <b>Academic Trail:</b> <code>👁️ ${Number(user.viewsCount || 0)} Views • 📥 ${Number(user.downloadsCount || 0)} Downloads</code>`,
           `⚡ <b>Database Cascade:</b> <code>100% Expunged (Firestore + Turso)</code>`,
-          `👮 <b>Executed By:</b> <code>${admin?.name || method || "Lifecycle Sweeper"}</code>`,
+          `👮 <b>Executed By:</b> <code>${escapeTgHtml(admin?.name || method || "Lifecycle Sweeper")}</code>`,
           `🕒 <b>Timestamp:</b> <code>${timeStr} IST</code>`,
           `━━━━━━━━━━━━━━━━━━━━`,
           `📎 <b>Dossier File:</b> <code>${txtFilename}</code>`,

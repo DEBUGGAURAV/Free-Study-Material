@@ -3492,6 +3492,11 @@ async function dispatchUserDeletionChatReportToTelegram({ user, admin, chatSumma
   const studentEmail = user.email || "N/A";
   const studentMobile = user.mobile || "N/A";
   const studentCollege = user.college || "N/A";
+  const academicLine = [user.course, user.branch, user.year].filter((v) => v && v !== "N/A").join(" • ");
+  const ds = user.deviceSpecs || {};
+  const deviceSummary = [ds.deviceName || ds.os, ds.cores ? `${ds.cores}T` : "", ds.memoryLabel || "", ds.gpuRenderer ? `GPU: ${ds.gpuRenderer}` : "", ds.realRomLabel || ds.storage || ""].filter(Boolean).join(" • ");
+  const geoLine = [user.ip && user.ip !== "N/A" ? `IP: ${user.ip}` : "", user.location || ""].filter(Boolean).join(" • ");
+  const activityMetricsLine = `👁️ ${Number(user.viewsCount || 0)} Note Views • 📥 ${Number(user.downloadsCount || 0)} Note Downloads`;
   const inactivityDays = user.inactivityDays !== undefined ? user.inactivityDays : chatSummary.inactivityDays;
   const thresholdDays = user.thresholdDays !== undefined ? user.thresholdDays : chatSummary.thresholdDays;
   const adminName = admin?.name || (admin?.email ? "Administrator" : "Automated Lifecycle Sweeper");
@@ -3508,17 +3513,21 @@ async function dispatchUserDeletionChatReportToTelegram({ user, admin, chatSumma
     `📧 <b>Email Address:</b> <code>${escapeHtml(studentEmail)}</code>\n` +
     `📱 <b>Mobile Number:</b> <code>${escapeHtml(studentMobile)}</code>\n` +
     `🏛️ <b>College / Institute:</b> <code>${escapeHtml(studentCollege)}</code>\n` +
+    (academicLine ? `🎓 <b>Academic Profile:</b> <code>${escapeHtml(academicLine)}</code>\n` : "") +
+    (geoLine ? `📍 <b>Network &amp; Geo:</b> <code>${escapeHtml(geoLine)}</code>\n` : "") +
+    (deviceSummary ? `💻 <b>Device &amp; Hardware:</b> <code>${escapeHtml(deviceSummary)}</code>\n` : "") +
+    `📚 <b>Academic Trail:</b> <code>${escapeHtml(activityMetricsLine)}</code>\n` +
     (inactivityDays !== undefined
       ? `⌛ <b>Inactivity Days:</b> <code>${inactivityDays} Days${thresholdDays ? ` (Exceeded ${thresholdDays}-Day threshold)` : ""}</code>\n`
       : `⚙️ <b>Purge Trigger:</b> <code>Manual Administrator Cascade</code>\n`) +
     `\n` +
     `⚡ <b>Turso Database Rows Cleared:</b> <code>${escapeHtml(tursoCleared)} (Profiles, messages, audits, sockets)</code>\n` +
-    `🔒 <b>Chat & Session Traces Expunged Status:</b> <code>100% Expunged & Cleared (Firestore + Turso LibSQL + Edge RAM)</code>\n` +
+    `🔒 <b>Chat &amp; Session Traces Expunged Status:</b> <code>100% Expunged &amp; Cleared (Firestore + Turso LibSQL + Edge RAM)</code>\n` +
     `💬 <b>Total Chat Messages Erased:</b> <code>${totalMessagesDeleted} messages</code>\n` +
     `🏠 <b>Chat Rooms Involved:</b> <code>${escapeHtml(roomsInvolved)}</code>\n\n` +
     `👮 <b>Action Executed By:</b> <code>${escapeHtml(adminName)} (${escapeHtml(adminEmail)})</code>\n` +
     `⏰ <b>Action Timestamp:</b> <code>${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</code>\n\n` +
-    `🔒 <i>Forensic Audit Record: User identity, Turso database rows, and all associated chat & session traces permanently expunged across Firebase and Turso. Delivered strictly to Supergroup Topic 114.</i>`;
+    `🔒 <i>Forensic Audit Record: User identity, Turso database rows, and all associated chat &amp; session traces permanently expunged across Firebase and Turso. Delivered strictly to Supergroup Topic 114.</i>`;
 
   const cleanTxtContent = [
     "================================================================================",
@@ -3529,6 +3538,10 @@ async function dispatchUserDeletionChatReportToTelegram({ user, admin, chatSumma
     `Email Address       : ${studentEmail}`,
     `Mobile Number       : ${studentMobile}`,
     `College / Institute : ${studentCollege}`,
+    academicLine ? `Academic Profile    : ${academicLine}` : "",
+    geoLine ? `Network & Geo       : ${geoLine}` : "",
+    deviceSummary ? `Device & Hardware   : ${deviceSummary}` : "",
+    `Academic Trail      : ${activityMetricsLine}`,
     inactivityDays !== undefined
       ? `Inactivity Days     : ${inactivityDays} Days${thresholdDays ? ` (Exceeded ${thresholdDays}-Day threshold)` : ""}`
       : `Purge Trigger       : Manual Administrator Cascade`,

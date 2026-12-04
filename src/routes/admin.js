@@ -1912,7 +1912,60 @@ async function getRecycleBinVault() {
     } catch (_) {}
   }
 
-  const items = Array.from(itemsMap.values()).sort(
+  const rawItems = Array.from(itemsMap.values()).map((it) => {
+    const col = String(it.collectionName || it.originalCollection || "").toLowerCase();
+    const isUserRec =
+      col === "users" ||
+      col === "students" ||
+      String(it.id || "").startsWith("users_") ||
+      String(it.typeLabel || "").toLowerCase().includes("student") ||
+      Boolean(it.email || it.rollNumber);
+    if (!isUserRec) return it;
+
+    const latestSess = Array.isArray(it.activeSessions) && it.activeSessions.length > 0 ? it.activeSessions[0] : null;
+    const cleanSpecs = typeof sanitizeStoredDeviceSpecs === "function"
+      ? sanitizeStoredDeviceSpecs(it.deviceSpecs || it.deviceInfo || null, latestSess)
+      : (it.deviceSpecs || null);
+    const acts = Array.isArray(it.activities) ? it.activities : [];
+    const dlList = Array.isArray(it.downloadedNotes) && it.downloadedNotes.length > 0
+      ? it.downloadedNotes
+      : acts
+          .filter((a) => a && (a.type === "download" || a.action === "NOTE_DOWNLOAD"))
+          .map((a) => ({ id: a.noteId || a.id, title: a.noteTitle || a.title || "Study Material", subject: a.subject || "General", downloadedAt: a.timestamp || "" }));
+    const viewList = Array.isArray(it.viewedNotes) && it.viewedNotes.length > 0
+      ? it.viewedNotes
+      : acts
+          .filter((a) => a && (a.type === "view" || a.action === "NOTE_VIEW"))
+          .map((a) => ({ id: a.noteId || a.id, title: a.noteTitle || a.title || "Study Material", subject: a.subject || "General", page: a.page || null, viewedAt: a.timestamp || "" }));
+    const latestNoteAct = it.lastNoteActivity || acts.find((a) => a && (a.type === "download" || a.type === "view" || a.action === "NOTE_DOWNLOAD" || a.action === "NOTE_VIEW")) || null;
+    const readableMob = it.resolvedMobile && !String(it.resolvedMobile).startsWith("enc_gcm:")
+      ? it.resolvedMobile
+      : (resolveReadableMobile(it, "") || "N/A");
+
+    return {
+      ...it,
+      mobile: readableMob,
+      resolvedMobile: readableMob,
+      lastIp: it.lastIp || it.lastLoginIp || cleanSpecs?.ip || latestSess?.ipAddress || "",
+      lastLocation: it.lastLocation || cleanSpecs?.location || latestSess?.location || "",
+      deviceSpecs: cleanSpecs,
+      passkeysCount: Number(it.passkeysCount ?? (Array.isArray(it.passkeys) ? it.passkeys.length : 0)),
+      viewsCount: Math.max(Number(it.viewsCount || 0), viewList.length),
+      downloadsCount: Math.max(Number(it.downloadsCount || 0), dlList.length),
+      viewedNotes: viewList,
+      downloadedNotes: dlList,
+      lastNoteActivity: latestNoteAct
+        ? {
+            type: String(latestNoteAct.type || (latestNoteAct.action === "NOTE_DOWNLOAD" ? "download" : "view")).toLowerCase(),
+            noteTitle: latestNoteAct.noteTitle || latestNoteAct.title || "Study Material",
+            subject: latestNoteAct.subject || "",
+            timestamp: latestNoteAct.timestamp || "",
+          }
+        : null,
+    };
+  });
+
+  const items = rawItems.sort(
     (a, b) => new Date(b.archivedAt || b.deletedAt || 0) - new Date(a.archivedAt || a.deletedAt || 0)
   );
 
@@ -2008,6 +2061,8 @@ router.post("/recycle-bin/restore/:id", authenticateToken, checkAdminOrPermissio
     const originalDocId = data.originalDocId || data.originalId || cleanId || (foundDocId ? foundDocId.replace(/^(notes_|users_|notices_)/, "") : rawId);
     const typeLabel = data.typeLabel || (targetCollection === "notes" ? "Note" : targetCollection === "users" ? "Student" : "Notice");
 
+    const cleanRestoredEmail = targetCollection === "users" && data.email ? String(data.email).toLowerCase().trim() : "";
+
     delete data.archivedAt;
     delete data.archivedBy;
     delete data.collectionName;
@@ -2017,11 +2072,23 @@ router.post("/recycle-bin/restore/:id", authenticateToken, checkAdminOrPermissio
     delete data.deletedAt;
     delete data.deletedBy;
     delete data.reason;
+    delete data.deletionReason;
+    delete data.resolvedMobile;
+    delete data.viewedNotesCount;
+    delete data.downloadedNotesCount;
+    delete data.lastNoteActivity;
+    delete data.tursoRowsDeleted;
+    delete data.chatMessagesDeleted;
+    delete data.uploadedNotesCount;
 
     await db.collection(targetCollection).doc(originalDocId).set({
       ...data,
       updatedAt: new Date().toISOString(),
     });
+
+    if (cleanRestoredEmail) {
+      await db.collection("purged_accounts").doc(cleanRestoredEmail).delete().catch(() => {});
+    }
 
     // Clean up archive in Turso 2 Edge Cache (fsm-cache-freestudymaterial)
     try {
@@ -4568,19 +4635,57 @@ router.post("/security-bot/test-alert", authenticateToken, checkAdminOrPermissio
       testMethod = "Cloudflare CDN Edge Stream";
     } else if (cleanEvent === "ACCOUNT_PURGE") {
       testUser = {
+        id: "stu_diag_purge_109",
         name: "Rahul Sharma (Rahul / @rahul_tg)",
         email: "rahul.sharma@gmail.com",
+        role: "student",
+        authProvider: "google",
+        passkeysCount: 1,
+        canDownloadNotes: true,
         mobile: "9876543210",
         college: "Delhi Technological University (DTU)",
+        course: "B.Tech",
+        branch: "CSE",
+        semester: "Sem 5",
         year: "3rd Year",
+        rollNumber: "2K23/CO/312",
+        ip: "2406:98c0:3608::183",
+        location: "Delhi, Delhi, IN",
+        isp: "Jio Fiber",
+        deviceSpecs: {
+          deviceName: "Windows 11 • x64 • Google Chrome 134",
+          os: "Windows 11",
+          architecture: "x64",
+          cores: 12,
+          memoryGB: 8,
+          memoryCapped: true,
+          memoryLabel: "8+ GB RAM (Cap)",
+          gpuRenderer: "Intel UHD Graphics",
+          realRomLabel: "~512 GB SSD (Est.)",
+          browserQuotaGB: 240,
+          browserUsageMB: 42,
+          screen: "1920x1080",
+          pixelRatio: 1,
+          networkType: "4g",
+          batteryLevel: 81,
+        },
         registeredDate: "15 Jan 2026",
         lastLoginDate: "12 Jul 2026",
         inactivityDays: 94,
+        thresholdDays: 90,
         uploadedNotes: [
           { id: "note_diag_1", title: "Operating Systems Lecture Notes", course: "B.Tech", branch: "CSE", fileSize: 18.4 * 1024 * 1024 },
           { id: "note_diag_2", title: "Compiler Design Lab Manual", course: "B.Tech", branch: "CSE", fileSize: 7.2 * 1024 * 1024 },
         ],
+        viewedNotes: [
+          { id: "note_v1", title: "Computer Networks Unit 2", subject: "Computer Networks", course: "B.Tech", branch: "CSE", page: 14 },
+        ],
+        viewsCount: 28,
+        downloadedNotes: [
+          { id: "note_d1", title: "Operating Systems PYQ 2025", subject: "Operating Systems", course: "B.Tech", branch: "CSE" },
+        ],
         downloadsCount: 14,
+        lastNoteActivity: { type: "download", noteTitle: "Operating Systems PYQ 2025" },
       };
       testMethod = "90-Day Automated Lifecycle Sweeper (Diagnostic)";
     }

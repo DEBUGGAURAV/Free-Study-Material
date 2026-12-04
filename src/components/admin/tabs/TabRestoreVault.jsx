@@ -1,4 +1,7 @@
-import { Eye, Search, Database } from "lucide-react";
+import { useState } from "react";
+import { Eye, Search, Database, UserCheck } from "lucide-react";
+import AdminSubModal from "../AdminSubModal";
+import { formatRamDisplay, formatGpuDisplay, formatArchDisplay, formatOsDisplay, getDisplayRom } from "./TabStudents";
 
 function getRecycleItemType(item) {
   if (!item) return "notes";
@@ -16,6 +19,7 @@ function getRecycleItemType(item) {
 }
 
 export default function TabRestoreVault(props) {
+  const [inspectingStudent, setInspectingStudent] = useState(null);
   const {
     filteredRecycleItems,
     handleBatchPurge,
@@ -260,7 +264,7 @@ export default function TabRestoreVault(props) {
                               />
                             </td>
                             <td style={{ padding: "12px 16px" }}>
-                              <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                                 <span
                                   style={{
                                     fontSize: "0.68rem",
@@ -278,10 +282,40 @@ export default function TabRestoreVault(props) {
                                 <span style={{ fontWeight: 700, color: "#0f172a" }}>
                                   {item.title || item.name || item.id}
                                 </span>
+                                {isUser && (item.viewsCount > 0 || item.downloadsCount > 0) && (
+                                  <span style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0369a1", background: "#eff6ff", border: "1px solid #bae6fd", padding: "1px 6px", borderRadius: "4px" }}>
+                                    👁️ {item.viewsCount || 0} • 📥 {item.downloadsCount || 0}
+                                  </span>
+                                )}
                               </div>
+                              {isUser && item.deviceSpecs && (
+                                <div style={{ fontSize: "0.69rem", color: "#475569", marginTop: "4px", display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                                  <span>{item.deviceSpecs.isMobile ? "📱" : "💻"} {formatOsDisplay(item.deviceSpecs.os || item.deviceSpecs.deviceName || "Device")}{formatArchDisplay(item.deviceSpecs.architecture) ? ` • ${formatArchDisplay(item.deviceSpecs.architecture)}` : ""}</span>
+                                  {item.deviceSpecs.cores && <span>• {item.deviceSpecs.cores}T / {formatRamDisplay(item.deviceSpecs)}</span>}
+                                  <span>• 💾 {getDisplayRom(item.deviceSpecs)}</span>
+                                  {item.deviceSpecs.gpuRenderer && <span>• 🎮 {formatGpuDisplay(item.deviceSpecs.gpuRenderer)}</span>}
+                                </div>
+                              )}
                             </td>
                             <td style={{ padding: "12px 16px", color: "#1e293b", fontWeight: 500 }}>
-                              {item.subject || item.email || item.branch || "Archived Data"}
+                              <div>{item.subject || item.email || item.branch || "Archived Data"}</div>
+                              {isUser && (
+                                <div style={{ fontSize: "0.7rem", color: "#475569", marginTop: "3px", display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                  {(item.mobile || item.resolvedMobile) && (item.mobile || item.resolvedMobile) !== "N/A" && (
+                                    <span>📱 {item.resolvedMobile || item.mobile}</span>
+                                  )}
+                                  {item.college && item.college !== "N/A" && <span>🏛️ {item.college}</span>}
+                                  {(item.course || item.branch || item.year) && (
+                                    <span>🎓 {[item.course, item.branch, item.year].filter((x) => x && x !== "N/A").join(" • ")}</span>
+                                  )}
+                                  {item.lastLocation && <span>📍 {item.lastLocation}</span>}
+                                </div>
+                              )}
+                              {isUser && item.deletionReason && (
+                                <div style={{ fontSize: "0.68rem", color: "#b45309", marginTop: "2px", fontWeight: 600 }}>
+                                  📌 {item.deletionReason}
+                                </div>
+                              )}
                             </td>
                             <td style={{ padding: "12px 16px", color: "#475569", fontWeight: 500 }}>
                               {dateFormatted}
@@ -294,6 +328,18 @@ export default function TabRestoreVault(props) {
                                     className="btn-icon"
                                     style={{ width: "32px", height: "32px", background: "#eef2ff", color: "#3730a3", border: "1px solid #c7d2fe" }}
                                     title="Preview Document with Mozilla PDF Engine"
+                                  >
+                                    <Eye size={15} />
+                                  </button>
+                                )}
+
+                                {isUser && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setInspectingStudent(item)}
+                                    className="btn-icon"
+                                    style={{ width: "32px", height: "32px", background: "#ecfdf5", color: "#065f46", border: "1px solid #a7f3d0" }}
+                                    title="Inspect Complete Purged Student Dossier (Hardware, Views & Downloads)"
                                   >
                                     <Eye size={15} />
                                   </button>
@@ -327,6 +373,118 @@ export default function TabRestoreVault(props) {
                   </tbody>
                 </table>
               </div>
+
+              {/* 📦 Archived / Purged Student Forensic Dossier Modal */}
+              <AdminSubModal
+                isOpen={Boolean(inspectingStudent)}
+                onClose={() => setInspectingStudent(null)}
+                title={inspectingStudent ? `Purged Student Dossier: ${inspectingStudent.title || inspectingStudent.name || "Student"}` : "Purged Student Dossier"}
+                subtitle={inspectingStudent?.email || ""}
+                icon={UserCheck}
+                accentColor="#059669"
+                maxWidth="660px"
+                zIndex={1250}
+              >
+                {inspectingStudent && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "0.8rem" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                      <div>
+                        <div style={{ fontSize: "0.66rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Mobile &amp; Security</div>
+                        <div style={{ fontWeight: 700, color: "#0284c7", marginTop: "2px" }}>📱 {inspectingStudent.resolvedMobile || inspectingStudent.mobile || "N/A"}</div>
+                        <div style={{ fontSize: "0.7rem", color: "#475569" }}>
+                          🔐 {(inspectingStudent.authProvider || "email").toUpperCase()} • 🗝️ {inspectingStudent.passkeysCount || 0} Passkey(s) • {inspectingStudent.canDownloadNotes ? "🔓 Download Granted" : "Policy Standard"}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: "0.66rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Academic Profile</div>
+                        <div style={{ fontWeight: 700, color: "#0f172a", marginTop: "2px" }}>🏛️ {inspectingStudent.college || "N/A"}</div>
+                        <div style={{ fontSize: "0.7rem", color: "#475569" }}>
+                          {[inspectingStudent.course, inspectingStudent.branch, inspectingStudent.year, inspectingStudent.semester, inspectingStudent.rollNumber && inspectingStudent.rollNumber !== "N/A" ? `Roll: ${inspectingStudent.rollNumber}` : ""].filter(Boolean).join(" • ") || "Not Specified"}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: "0.66rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Purge / Archive Audit</div>
+                        <div style={{ fontWeight: 700, color: "#b45309", marginTop: "2px" }}>📌 {inspectingStudent.deletionReason || "Archived Account"}</div>
+                        <div style={{ fontSize: "0.7rem", color: "#475569" }}>By: {inspectingStudent.archivedBy || "System"}</div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: "0.66rem", color: "#64748b", fontWeight: 700, textTransform: "uppercase" }}>Network &amp; Location</div>
+                        <div style={{ fontWeight: 700, color: "#0f172a", marginTop: "2px" }}>🌐 {inspectingStudent.lastIp || inspectingStudent.deviceSpecs?.ip || "N/A"}</div>
+                        <div style={{ fontSize: "0.7rem", color: "#475569" }}>📍 {inspectingStudent.lastLocation || inspectingStudent.deviceSpecs?.location || "India"}{inspectingStudent.deviceSpecs?.isp ? ` • ${inspectingStudent.deviceSpecs.isp}` : ""}</div>
+                      </div>
+                    </div>
+
+                    {inspectingStudent.deviceSpecs && (
+                      <div style={{ background: "#ffffff", border: "1px solid #cbd5e1", borderRadius: "10px", padding: "12px" }}>
+                        <div style={{ fontSize: "0.68rem", color: "#475569", fontWeight: 800, textTransform: "uppercase", marginBottom: "6px" }}>
+                          💻 Last Captured Hardware Telemetry
+                        </div>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", fontSize: "0.75rem" }}>
+                          <div><strong>Device &amp; OS:</strong> {formatOsDisplay(inspectingStudent.deviceSpecs.deviceName || inspectingStudent.deviceSpecs.os || "Device")}</div>
+                          <div><strong>CPU &amp; RAM:</strong> {inspectingStudent.deviceSpecs.cores ? `${inspectingStudent.deviceSpecs.cores}T • ` : ""}{formatRamDisplay(inspectingStudent.deviceSpecs)} {formatArchDisplay(inspectingStudent.deviceSpecs.architecture)}</div>
+                          <div><strong>🎮 GPU:</strong> {formatGpuDisplay(inspectingStudent.deviceSpecs.gpuRenderer) || "Standard Renderer"}</div>
+                          <div><strong>💾 Storage:</strong> {getDisplayRom(inspectingStudent.deviceSpecs)}{inspectingStudent.deviceSpecs.browserQuotaGB > 0 ? ` (Quota: ${inspectingStudent.deviceSpecs.browserQuotaGB} GB)` : ""}</div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                      <div style={{ background: "#eff6ff", border: "1px solid #bae6fd", borderRadius: "10px", padding: "10px", maxHeight: "180px", overflowY: "auto" }}>
+                        <div style={{ fontWeight: 800, color: "#0369a1", marginBottom: "6px" }}>
+                          👁️ Viewed / Read Notes ({inspectingStudent.viewsCount || inspectingStudent.viewedNotes?.length || 0})
+                        </div>
+                        {Array.isArray(inspectingStudent.viewedNotes) && inspectingStudent.viewedNotes.length > 0 ? (
+                          inspectingStudent.viewedNotes.slice(0, 12).map((vn, i) => (
+                            <div key={i} style={{ fontSize: "0.72rem", color: "#0f172a", marginBottom: "3px" }}>
+                              • {vn.title || "Note"} {vn.subject ? `(${vn.subject})` : ""}
+                            </div>
+                          ))
+                        ) : (
+                          <div style={{ fontSize: "0.72rem", color: "#64748b" }}>No note views recorded before purge.</div>
+                        )}
+                      </div>
+
+                      <div style={{ background: "#ecfdf5", border: "1px solid #a7f3d0", borderRadius: "10px", padding: "10px", maxHeight: "180px", overflowY: "auto" }}>
+                        <div style={{ fontWeight: 800, color: "#047857", marginBottom: "6px" }}>
+                          📥 Downloaded Notes ({inspectingStudent.downloadsCount || inspectingStudent.downloadedNotes?.length || 0})
+                        </div>
+                        {Array.isArray(inspectingStudent.downloadedNotes) && inspectingStudent.downloadedNotes.length > 0 ? (
+                          inspectingStudent.downloadedNotes.slice(0, 12).map((dn, i) => (
+                            <div key={i} style={{ fontSize: "0.72rem", color: "#0f172a", marginBottom: "3px" }}>
+                              • {dn.title || "Note"} {dn.subject ? `(${dn.subject})` : ""}
+                            </div>
+                          ))
+                        ) : (
+                          <div style={{ fontSize: "0.72rem", color: "#64748b" }}>No downloads recorded before purge.</div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: "8px", borderTop: "1px solid #e2e8f0" }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const targetId = inspectingStudent.id;
+                          setInspectingStudent(null);
+                          handleRestoreItem(targetId);
+                        }}
+                        className="btn-primary"
+                        style={{ padding: "7px 14px", fontSize: "0.8rem" }}
+                      >
+                        ♻️ Restore Student Account
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setInspectingStudent(null)}
+                        className="btn-secondary"
+                        style={{ padding: "7px 14px", fontSize: "0.8rem" }}
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </AdminSubModal>
             </div>
   );
 }

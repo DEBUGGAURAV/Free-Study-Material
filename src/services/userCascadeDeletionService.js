@@ -25,7 +25,11 @@
  */
 
 const { db } = require("../firebase");
-const { decryptUserObject } = require("../utils/cryptoVault");
+const { decryptUserObject, resolveReadableMobile } = require("../utils/cryptoVault");
+const {
+  sanitizeStoredDeviceSpecs,
+  cleanStorageLabel,
+} = require("./studentSessionService");
 const { purgeUserFromTurso, archiveUserNotesInTurso } = require("./tursoService");
 const { updateUserNotesInTursoCache } = require("./tursoNotesCacheService");
 const { sendTelegramAuthNotice } = require("./emailService");
@@ -69,19 +73,20 @@ async function cascadeDeleteUserAccount({
     throw new Error("User ID is required for cascade deletion.");
   }
 
-  // 1. Fetch & decrypt target user if not provided
+  // 1. Fetch & decrypt target user cleanly (even if caller passed raw un-decrypted Firestore doc!)
   markUserAsCascadeDeleted(userId);
-  let userData = targetUser;
-  if (!userData) {
+  let rawUserDoc = targetUser || null;
+  if (!rawUserDoc) {
     const userDoc = await db.collection("users").doc(userId).get();
     if (!userDoc.exists) {
       throw new Error(`Student account with ID "${userId}" does not exist.`);
     }
-    userData = decryptUserObject(userDoc.data());
+    rawUserDoc = userDoc.data();
   }
+  const userData = decryptUserObject(rawUserDoc) || {};
 
   const cleanEmail = (userData.email || "").toLowerCase().trim();
-  const cleanMobile = (userData.mobile || "").trim();
+  const cleanMobile = resolveReadableMobile(userData, "") || "N/A";
 
   // 🛡️ IMMUNITY CHECK: Master Admin can NEVER be deleted!
   if (
@@ -130,9 +135,13 @@ async function cascadeDeleteUserAccount({
     console.warn(`[CASCADE-DELETE] Note query notice for ${cleanEmail}:`, noteErr.message);
   }
 
-  // 3. Extract downloaded notes & activities from student profile
-  const downloadActivities = (userData.activities || []).filter(
-    (a) => a.type === "download" || a.action === "download" || (a.detail && a.detail.toLowerCase().includes("download"))
+  // 3. Extract downloaded notes, viewed/read notes & hardware telemetry from student profile
+  const actsList = Array.isArray(userData.activities) ? userData.activities : [];
+  const downloadActivities = actsList.filter(
+    (a) => a && (a.type === "download" || a.action === "NOTE_DOWNLOAD" || a.action === "download" || (a.detail && a.detail.toLowerCase().includes("downloaded")))
+  );
+  const viewActivities = actsList.filter(
+    (a) => a && (a.type === "view" || a.action === "NOTE_VIEW" || a.action === "view" || (a.detail && a.detail.toLowerCase().includes("read note")))
   );
 
   const downloadedNotesMap = new Map();
@@ -140,8 +149,8 @@ async function cascadeDeleteUserAccount({
     const key = act.noteId || act.noteTitle || act.detail || act.id;
     if (key && !downloadedNotesMap.has(key)) {
       downloadedNotesMap.set(key, {
-        id: act.noteId || act.id,
-        title: act.noteTitle || (act.detail ? act.detail.replace(/^Downloaded:\s*/i, "") : "Academic Document"),
+        id: act.noteId || act.id || "",
+        title: act.noteTitle || (act.detail ? act.detail.replace(/^Downloaded(?:\s*Note)?:\s*/i, "") : "Academic Document"),
         subject: act.subject || "General",
         course: act.course || "",
         branch: act.branch || "",
@@ -155,7 +164,7 @@ async function cascadeDeleteUserAccount({
       const key = d.id || d.title;
       if (key && !downloadedNotesMap.has(key)) {
         downloadedNotesMap.set(key, {
-          id: d.id,
+          id: d.id || "",
           title: d.title || "Academic Document",
           subject: d.subject || "General",
           course: d.course || "",
@@ -166,9 +175,67 @@ async function cascadeDeleteUserAccount({
     });
   }
 
+  const viewedNotesMap = new Map();
+  viewActivities.forEach((act) => {
+    const key = act.noteId || act.noteTitle || act.detail || act.id;
+    if (key && !viewedNotesMap.has(key)) {
+      viewedNotesMap.set(key, {
+        id: act.noteId || act.id || "",
+        title: act.noteTitle || (act.detail ? act.detail.replace(/^Read(?:\s*Note)?:\s*/i, "") : "Academic Document"),
+        subject: act.subject || "General",
+        course: act.course || "",
+        branch: act.branch || "",
+        page: act.page || null,
+        viewedAt: act.timestamp || "",
+      });
+    }
+  });
+
+  if (Array.isArray(userData.viewedNotes)) {
+    userData.viewedNotes.forEach((v) => {
+      const key = v.id || v.title;
+      if (key && !viewedNotesMap.has(key)) {
+        viewedNotesMap.set(key, {
+          id: v.id || "",
+          title: v.title || "Academic Document",
+          subject: v.subject || "General",
+          course: v.course || "",
+          branch: v.branch || "",
+          page: v.page || null,
+          viewedAt: v.viewedAt || v.timestamp || "",
+        });
+      }
+    });
+  }
+
   const downloadedNotes = Array.from(downloadedNotesMap.values());
+  const viewedNotes = Array.from(viewedNotesMap.values());
   const effectiveDownloadsCount = Math.max(downloadActivities.length, downloadedNotes.length, Number(userData.downloadsCount || 0));
-  const totalActivitiesCount = (userData.activities || []).length;
+  const effectiveViewsCount = Math.max(viewActivities.length, viewedNotes.length, Number(userData.viewsCount || 0));
+  const totalActivitiesCount = actsList.length;
+  const latestNoteAct = actsList.find((a) => a && (a.type === "download" || a.type === "view" || a.action === "NOTE_DOWNLOAD" || a.action === "NOTE_VIEW")) || null;
+  const lastNoteActivity = latestNoteAct
+    ? {
+        type: String(latestNoteAct.type || (latestNoteAct.action === "NOTE_DOWNLOAD" ? "download" : "view")).toLowerCase(),
+        action: String(latestNoteAct.action || (latestNoteAct.type === "download" ? "NOTE_DOWNLOAD" : "NOTE_VIEW")).toUpperCase(),
+        noteId: latestNoteAct.noteId || "",
+        noteTitle: latestNoteAct.noteTitle || latestNoteAct.title || "Academic Document",
+        subject: latestNoteAct.subject || "",
+        timestamp: latestNoteAct.timestamp || (latestNoteAct.createdAt ? new Date(latestNoteAct.createdAt).toISOString() : ""),
+      }
+    : null;
+
+  const latestSession = Array.isArray(userData.activeSessions) && userData.activeSessions.length > 0 ? userData.activeSessions[0] : null;
+  const cleanDeviceSpecs = typeof sanitizeStoredDeviceSpecs === "function"
+    ? sanitizeStoredDeviceSpecs(userData.deviceSpecs || userData.deviceInfo || null, latestSession)
+    : (userData.deviceSpecs || userData.deviceInfo || null);
+  const resolvedIp = cleanDeviceSpecs?.ip || userData.lastIp || userData.lastLoginIp || userData.ip || userData.clientIp || latestSession?.ipAddress || "N/A";
+  const resolvedLocation = cleanDeviceSpecs?.location || userData.lastLocation || userData.location || latestSession?.location || "";
+  const resolvedIsp = cleanDeviceSpecs?.isp || userData.isp || "";
+  const passkeysCount = Array.isArray(userData.passkeys) ? userData.passkeys.length : Number(userData.passkeysCount || 0);
+  const cleanStorageSummary = cleanDeviceSpecs
+    ? cleanStorageLabel(cleanDeviceSpecs)
+    : (userData.deviceStorage || userData.storage || "");
 
   // 4. Gather Chat History for this student
   let chatMessagesCount = 0;
@@ -302,36 +369,59 @@ async function cascadeDeleteUserAccount({
     }
   } catch (_) {}
 
-  // 7. Save to Universal Restore Vault (deleted_records)
+  // 7. Save to Universal Restore Vault (deleted_records) with complete sanitized telemetry & read/download dossier
   const archivedAt = new Date().toISOString();
-  await db.collection("deleted_records").doc(`users_${userId}`).set({
-    ...userData,
+  const archivePayload = {
+    ...rawUserDoc,
     originalId: userId,
     collectionName: "users",
     typeLabel: isAutoPurge ? "Student Account (Purged)" : "Student",
     title: userData.name || userData.email || "Student Account",
+    resolvedMobile: cleanMobile,
+    lastIp: resolvedIp,
+    lastLocation: resolvedLocation,
+    deviceSpecs: cleanDeviceSpecs,
+    passkeysCount,
+    canDownloadNotes: Boolean(userData.canDownloadNotes),
     archivedAt,
     archivedBy: admin?.email || (isAutoPurge ? "Automated Lifecycle Sweeper" : "Admin"),
     deletionReason: reason,
     uploadedNotesCount: uploadedNotes.length,
+    uploadedNotes,
     downloadsCount: effectiveDownloadsCount,
     downloadedNotesCount: downloadedNotes.length,
-    downloadedNotes: downloadedNotes,
+    downloadedNotes,
+    viewsCount: effectiveViewsCount,
+    viewedNotesCount: viewedNotes.length,
+    viewedNotes,
+    lastNoteActivity,
     tursoRowsDeleted: tursoDeletedCount,
     chatMessagesDeleted: chatMessagesCount,
-  }).catch(() => {});
+  };
+  await db.collection("deleted_records").doc(`users_${userId}`).set(archivePayload).catch(() => {});
 
   if (isAutoPurge && cleanEmail) {
     await db.collection("purged_accounts").doc(cleanEmail).set({
       userId,
       email: cleanEmail,
       name: userData.name || "Student Scholar",
+      mobile: cleanMobile !== "N/A" ? cleanMobile : "",
       college: userData.college || "N/A",
+      course: userData.course || "",
+      branch: userData.branch || userData.department || "",
+      year: userData.year || "",
       purgedAt: archivedAt,
       reason: `inactivity_${thresholdDays || 90}_days`,
       inactivityDays: inactivityDays || 90,
       thresholdDays: thresholdDays || 90,
       totalUploadedNotes: uploadedNotes.length,
+      downloadsCount: effectiveDownloadsCount,
+      downloadedNotesCount: downloadedNotes.length,
+      viewsCount: effectiveViewsCount,
+      viewedNotesCount: viewedNotes.length,
+      lastIp: resolvedIp,
+      lastLocation: resolvedLocation,
+      deviceSpecs: cleanDeviceSpecs,
     }).catch(() => {});
   }
 
@@ -351,15 +441,22 @@ async function cascadeDeleteUserAccount({
         id: userId,
         name: userData.name || "Student Scholar",
         email: cleanEmail,
-        mobile: userData.mobile || "N/A",
+        role: userData.role || "student",
+        authProvider: userData.authProvider || "email",
+        passkeysCount,
+        canDownloadNotes: Boolean(userData.canDownloadNotes),
+        mobile: cleanMobile,
         college: userData.college || "N/A",
         course: userData.course || "N/A",
-        branch: userData.branch || "N/A",
+        branch: userData.branch || userData.department || "N/A",
         year: userData.year || "N/A",
+        semester: userData.semester || "",
         rollNumber: userData.rollNumber || userData.rollNo || "N/A",
-        ip: userData.lastLoginIp || userData.ip || userData.clientIp || "N/A",
-        deviceInfo: userData.deviceInfo || userData.deviceSpecs || null,
-        storage: userData.deviceStorage || userData.storage || userData.deviceInfo?.storage || null,
+        ip: resolvedIp,
+        location: resolvedLocation,
+        isp: resolvedIsp,
+        deviceSpecs: cleanDeviceSpecs,
+        storage: cleanStorageSummary || null,
         telegramDetails: userData.telegramDetails || null,
         telegramName: userData.telegramName || userData.telegramDetails?.username || "N/A",
         telegramId: userData.telegramDetails?.id || userData.telegramId || userData.tgId || null,
@@ -367,13 +464,17 @@ async function cascadeDeleteUserAccount({
         lastLoginDate: userData.lastLoginAt ? new Date(userData.lastLoginAt).toLocaleDateString("en-IN") : "Never Logged In",
         inactivityDays: inactivityDays !== null && inactivityDays !== undefined ? inactivityDays : undefined,
         thresholdDays: thresholdDays !== null && thresholdDays !== undefined ? thresholdDays : undefined,
-        uploadedNotes: uploadedNotes,
-        downloadedNotes: downloadedNotes,
+        uploadedNotes,
+        downloadedNotes,
         downloadsCount: effectiveDownloadsCount,
+        viewedNotes,
+        viewsCount: effectiveViewsCount,
+        lastNoteActivity,
         totalActivities: totalActivitiesCount,
         reason: reason || (isAutoPurge ? "Automated 90-Day Inactivity Purge" : "Admin Manual Deletion"),
         actionType: isAutoPurge ? "AUTO_PURGE" : (admin ? "ADMIN_DELETE" : "USER_DELETE"),
       },
+      deviceSpecs: cleanDeviceSpecs,
       method: isAutoPurge
         ? `${thresholdDays || 90}-Day Automated Lifecycle Sweeper`
         : `Admin Deletion by ${admin?.email || "Admin"}`,
@@ -390,8 +491,16 @@ async function cascadeDeleteUserAccount({
         id: userId,
         name: userData.name,
         email: cleanEmail,
-        mobile: userData.mobile,
+        mobile: cleanMobile,
         college: userData.college,
+        course: userData.course,
+        branch: userData.branch || userData.department,
+        year: userData.year,
+        ip: resolvedIp,
+        location: resolvedLocation,
+        deviceSpecs: cleanDeviceSpecs,
+        viewsCount: effectiveViewsCount,
+        downloadsCount: effectiveDownloadsCount,
         inactivityDays: inactivityDays !== null && inactivityDays !== undefined ? inactivityDays : undefined,
         thresholdDays: thresholdDays !== null && thresholdDays !== undefined ? thresholdDays : undefined,
       },
@@ -455,10 +564,16 @@ async function cascadeDeleteUserAccount({
       userId,
       email: cleanEmail,
       name: userData.name,
+      mobile: cleanMobile,
       uploadedNotesCount: uploadedNotes.length,
       downloadsCount: effectiveDownloadsCount,
       downloadedNotesCount: downloadedNotes.length,
-      downloadedNotes: downloadedNotes,
+      downloadedNotes,
+      viewsCount: effectiveViewsCount,
+      viewedNotesCount: viewedNotes.length,
+      viewedNotes,
+      lastLocation: resolvedLocation,
+      hardwareDevice: cleanDeviceSpecs?.deviceName || "",
       chatMessagesDeleted: chatMessagesCount,
       tursoRowsDeleted: tursoDeletedCount,
     },
