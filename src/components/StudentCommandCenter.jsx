@@ -4,6 +4,7 @@ import {
   Zap,
   BookOpen,
   ArrowRight,
+  ArrowUpRight,
   Sparkles,
   Bot,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
 } from "lucide-react";
 import { playPop, playSuccess } from "../utils/soundEffects";
 import { formatClock } from "../utils/formatUtils";
+import { TelegramPaperPlane3D, useTelegramCommunity } from "./TelegramCommunityWidgets";
 
 // Offline Web Audio Synthesizer for Deep Study Focus (Pink Noise Gentle Rain)
 function createAmbientAudio() {
@@ -108,6 +110,7 @@ export default function StudentCommandCenter({
   onOpenUpload,
   onBrowseMaterials,
 }) {
+  const { enabled: telegramEnabled, url: telegramUrl, handle: telegramHandle } = useTelegramCommunity();
   const [streakCount, setStreakCount] = useState(19);
   const [xpPoints, setXpPoints] = useState(1450);
   const [aiPromptText, setAiPromptText] = useState("");
@@ -1289,23 +1292,39 @@ export default function StudentCommandCenter({
             <Layers size={16} color="#4f46e5" />
             <span>Academic Vault Library: All Semester Lecture Notes, PYQs &amp; Mind Maps</span>
           </div>
-          <button
-            type="button"
-            onClick={onOpenUpload}
-            style={{
-              background: "#ffffff",
-              border: "1.5px solid #e2e8f0",
-              color: "#0f172a",
-              padding: "5px 12px",
-              borderRadius: "999px",
-              fontSize: "0.78rem",
-              fontWeight: 800,
-              cursor: "pointer",
-              boxShadow: "0 2px 6px rgba(0, 0, 0, 0.05)",
-            }}
-          >
-            + Upload My Class Notes
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            {telegramEnabled && (
+              <a
+                href={telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="telegram-command-pill-3d"
+                onClick={() => playSuccess()}
+                title={`Join Official Telegram Group (${telegramHandle})`}
+              >
+                <TelegramPaperPlane3D size={15} />
+                <span>Telegram Vault • {telegramHandle}</span>
+                <ArrowUpRight size={13} strokeWidth={2.4} />
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              style={{
+                background: "#ffffff",
+                border: "1.5px solid #e2e8f0",
+                color: "#0f172a",
+                padding: "5px 12px",
+                borderRadius: "999px",
+                fontSize: "0.78rem",
+                fontWeight: 800,
+                cursor: "pointer",
+                boxShadow: "0 2px 6px rgba(0, 0, 0, 0.05)",
+              }}
+            >
+              + Upload My Class Notes
+            </button>
+          </div>
         </div>
       </div>
     </section>

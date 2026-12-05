@@ -335,6 +335,7 @@ function NoteCard({
       setIsCachedOffline(true);
       playChime();
       window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
+      window.dispatchEvent(new CustomEvent("fsm:note-downloaded", { detail: { note } }));
     } catch (err) {
       if (err.name === "AbortError" || err.message?.includes("aborted")) {
         console.log("[DOWNLOAD] User cancelled active stream.");

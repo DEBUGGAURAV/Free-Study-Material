@@ -4840,8 +4840,39 @@ let techSettings = {
   enablePdfBranding: true,
   pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
 
+  // ✈️ Official Telegram Community Connect Link & 3D Website Placements
+  enableTelegramConnect: true,
+  telegramGroupUrl: (process.env.TELEGRAM_GROUP_URL || process.env.VITE_TELEGRAM_GROUP_URL || "https://t.me/AKTUNOTESGROUP").trim(),
+
   updatedAt: new Date().toISOString(),
 };
+
+function normalizeServerTelegramUrl(rawInput, fallback = "https://t.me/AKTUNOTESGROUP") {
+  const cleaned = String(rawInput ?? "")
+    .replace(/[\r\n\t<>'"`\\\s]/g, "")
+    .trim();
+  if (!cleaned || /^(?:javascript|data|vbscript):/i.test(cleaned)) {
+    return fallback;
+  }
+  if (cleaned.startsWith("@")) {
+    const handle = cleaned.slice(1).replace(/[^a-zA-Z0-9_/+_-]/g, "");
+    return handle ? `https://t.me/${handle}` : fallback;
+  }
+  if (/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\//i.test(cleaned)) {
+    return `https://${cleaned.replace(/^https?:\/\//i, "").replace(/^www\./i, "").replace(/\/+$/, "")}`;
+  }
+  if (/^[a-zA-Z0-9_]{3,64}$/.test(cleaned)) {
+    return `https://t.me/${cleaned}`;
+  }
+  try {
+    const withProto = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+    const parsed = new URL(withProto);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString().replace(/\/+$/, "");
+    }
+  } catch (_) {}
+  return fallback;
+}
 
 function applyTechSettings(data) {
   if (!data) return;
@@ -4943,6 +4974,12 @@ router.post("/tech-controls", authenticateToken, checkAdminOrPermission("all"), 
     }
     if (payload.enablePdfBranding !== undefined) {
       payload.enablePdfBranding = Boolean(payload.enablePdfBranding);
+    }
+    if (payload.enableTelegramConnect !== undefined) {
+      payload.enableTelegramConnect = Boolean(payload.enableTelegramConnect);
+    }
+    if (payload.telegramGroupUrl !== undefined) {
+      payload.telegramGroupUrl = normalizeServerTelegramUrl(payload.telegramGroupUrl).slice(0, 160);
     }
 
     techSettings = {
@@ -5096,9 +5133,11 @@ router.get("/tech-flags", (req, res) => {
     enableShareRevisionCard: techSettings.enableShareRevisionCard !== false,
     enablePdfBranding: techSettings.enablePdfBranding !== false,
     pdfBrandingSiteUrl: String(techSettings.pdfBrandingSiteUrl || "").trim(),
+    enableTelegramConnect: techSettings.enableTelegramConnect !== false,
+    telegramGroupUrl: normalizeServerTelegramUrl(techSettings.telegramGroupUrl),
   };
 
-  const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}-${flags.enablePdfBranding}-${flags.pdfBrandingSiteUrl}`;
+  const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}-${flags.enablePdfBranding}-${flags.pdfBrandingSiteUrl}-${flags.enableTelegramConnect}-${flags.telegramGroupUrl}`;
   const etag = `W/"flags-${crypto.createHash("sha1").update(etagSeed).digest("hex").slice(0, 12)}"`;
   res.setHeader("ETag", etag);
   // CRITICAL: Never allow Cloudflare Edge or browser proxy to serve stale maintenanceMode=false!
@@ -5341,6 +5380,8 @@ router.post("/maintenance/sync", (req, res) => {
       syncToken,
       enablePdfBranding,
       pdfBrandingSiteUrl,
+      enableTelegramConnect,
+      telegramGroupUrl,
     } = body;
 
     if (!isValidClusterSyncRequest(req, syncToken)) {
@@ -5362,6 +5403,12 @@ router.post("/maintenance/sync", (req, res) => {
     if (enablePdfBranding !== undefined) techSettings.enablePdfBranding = Boolean(enablePdfBranding);
     if (pdfBrandingSiteUrl !== undefined) {
       techSettings.pdfBrandingSiteUrl = String(pdfBrandingSiteUrl || "").trim().slice(0, 120);
+    }
+    if (enableTelegramConnect !== undefined) {
+      techSettings.enableTelegramConnect = Boolean(enableTelegramConnect);
+    }
+    if (telegramGroupUrl !== undefined) {
+      techSettings.telegramGroupUrl = normalizeServerTelegramUrl(telegramGroupUrl).slice(0, 160);
     }
     techSettings.updatedAt = new Date().toISOString();
 

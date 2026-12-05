@@ -22,6 +22,63 @@ export const SITE_DESCRIPTION =
   import.meta.env.VITE_SITE_DESCRIPTION ||
   `${SITE_NAME} — High performance university study notes, engineering blueprints, and cloud lecture archives.`;
 
+export const FALLBACK_TELEGRAM_GROUP_URL = "https://t.me/AKTUNOTESGROUP";
+
+/**
+ * Safely normalizes any Telegram group/channel link or @handle into an https://t.me/... URL.
+ * Rejects dangerous protocols and falls back cleanly when invalid or empty.
+ */
+export function normalizeTelegramUrl(rawInput, fallback = FALLBACK_TELEGRAM_GROUP_URL) {
+  const safeFallback = fallback || FALLBACK_TELEGRAM_GROUP_URL;
+  const cleaned = String(rawInput ?? "")
+    .replace(/[\r\n\t<>'"`\\\s]/g, "")
+    .trim();
+  if (!cleaned || /^(?:javascript|data|vbscript):/i.test(cleaned)) {
+    return safeFallback;
+  }
+  if (cleaned.startsWith("@")) {
+    const handle = cleaned.slice(1).replace(/[^a-zA-Z0-9_/+_-]/g, "");
+    return handle ? `https://t.me/${handle}` : safeFallback;
+  }
+  if (/^(?:https?:\/\/)?(?:www\.)?(?:t\.me|telegram\.me)\//i.test(cleaned)) {
+    const withoutProto = cleaned.replace(/^https?:\/\//i, "").replace(/^www\./i, "");
+    return `https://${withoutProto.replace(/\/+$/, "")}`;
+  }
+  if (/^[a-zA-Z0-9_]{3,64}$/.test(cleaned)) {
+    return `https://t.me/${cleaned}`;
+  }
+  try {
+    const withProto = /^https?:\/\//i.test(cleaned) ? cleaned : `https://${cleaned}`;
+    const parsed = new URL(withProto);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString().replace(/\/+$/, "");
+    }
+  } catch (_) {}
+  return safeFallback;
+}
+
+/**
+ * Extracts a compact display handle (e.g. @AKTUNOTESGROUP or "Community") from a Telegram URL.
+ */
+export function getTelegramHandle(url) {
+  const normalized = normalizeTelegramUrl(url);
+  try {
+    const parsed = new URL(normalized);
+    const segment = parsed.pathname.replace(/^\/+/, "").split("/")[0] || "";
+    if (!segment || segment.startsWith("+") || segment === "joinchat") {
+      return "Official Group";
+    }
+    return `@${segment}`;
+  } catch (_) {
+    return "@AKTUNOTESGROUP";
+  }
+}
+
+export const DEFAULT_TELEGRAM_GROUP_URL = normalizeTelegramUrl(
+  import.meta.env.VITE_TELEGRAM_GROUP_URL || FALLBACK_TELEGRAM_GROUP_URL,
+  FALLBACK_TELEGRAM_GROUP_URL
+);
+
 export const DEFAULT_CLUSTER_URLS = [
   "https://freestudymaterial.onrender.com",
   "https://freestudymaterial1.onrender.com",

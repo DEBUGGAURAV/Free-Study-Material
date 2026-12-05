@@ -4,6 +4,7 @@
  * immediately when Admin toggles features ON/OFF without prop-drilling everywhere.
  */
 import { useEffect, useState } from "react";
+import { DEFAULT_TELEGRAM_GROUP_URL, normalizeTelegramUrl } from "../config/clientConfig";
 
 const DEFAULT_FLAGS = {
   enableAiMermaid: true,
@@ -11,6 +12,8 @@ const DEFAULT_FLAGS = {
   enableShareRevisionCard: true,
   enablePdfBranding: true,
   pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+  enableTelegramConnect: true,
+  telegramGroupUrl: DEFAULT_TELEGRAM_GROUP_URL,
 };
 
 export function readCachedTechFlags() {
@@ -26,6 +29,8 @@ export function readCachedTechFlags() {
       enableShareRevisionCard: flags.enableShareRevisionCard !== false,
       enablePdfBranding: flags.enablePdfBranding !== false,
       pdfBrandingSiteUrl: typeof flags.pdfBrandingSiteUrl === "string" ? flags.pdfBrandingSiteUrl.trim() : "",
+      enableTelegramConnect: flags.enableTelegramConnect !== false,
+      telegramGroupUrl: normalizeTelegramUrl(flags.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL),
     };
   } catch {
     return { ...DEFAULT_FLAGS };

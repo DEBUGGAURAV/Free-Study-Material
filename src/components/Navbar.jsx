@@ -27,8 +27,9 @@ import FsmHexLogo from "./FsmHexLogo";
 import { useTechFlags } from "../utils/techFlagsStore";
 import { getWebPushStatus, subscribeWebPush, unsubscribeWebPush } from "../utils/webPushClient";
 import { getCampusContributionTier } from "../utils/studentStudyContext";
-import { playPop } from "../utils/soundEffects";
+import { playPop, playSuccess } from "../utils/soundEffects";
 import SpotlightModal from "./SpotlightModal";
+import { TelegramPaperPlane3D, useTelegramCommunity } from "./TelegramCommunityWidgets";
 
 function checkIsStandalone() {
   if (typeof window === "undefined") return false;
@@ -141,6 +142,7 @@ export default function Navbar({
     return () => window.removeEventListener("fsm:campus-contributions-updated", handleTierUpdate);
   }, []);
   const { enableWebPush } = useTechFlags();
+  const { enabled: telegramEnabled, url: telegramUrl, handle: telegramHandle } = useTelegramCommunity();
   const [pushStatus, setPushStatus] = useState({ supported: false, subscribed: false });
   const [pushBusy, setPushBusy] = useState(false);
 
@@ -439,6 +441,21 @@ export default function Navbar({
                 )}
               </button>
 
+              {telegramEnabled && (
+                <a
+                  href={telegramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-telegram-mobile-orb"
+                  onClick={() => playSuccess()}
+                  title={`Join Telegram (${telegramHandle})`}
+                  aria-label={`Join Telegram (${telegramHandle})`}
+                >
+                  <TelegramPaperPlane3D size={14} />
+                  <span className="telegram-live-dot" aria-hidden="true" />
+                </a>
+              )}
+
               {currentUser && !isAdminOrManager && (
                 <button
                   type="button"
@@ -503,6 +520,23 @@ export default function Navbar({
                 <Sun size={16} className="theme-icon sun-icon" strokeWidth={2.4} />
               )}
             </button>
+
+            {telegramEnabled && (
+              <a
+                href={telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-telegram-nav-3d"
+                onClick={() => playSuccess()}
+                title={`Connect on Telegram (${telegramHandle}) — Live Notes & PYQ Alerts`}
+              >
+                <span className="btn-telegram-nav-plane">
+                  <TelegramPaperPlane3D size={15} />
+                </span>
+                <span>Telegram</span>
+                <span className="telegram-live-dot" aria-hidden="true" />
+              </a>
+            )}
 
             {currentUser && (
               <button
@@ -1028,6 +1062,31 @@ export default function Navbar({
                         <small>Security, notes, vault &amp; telemetry</small>
                       </div>
                     </button>
+                  )}
+
+                  {/* Official Telegram Community */}
+                  {telegramEnabled && (
+                    <a
+                      href={telegramUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mobile-more-card mobile-more-card-telegram"
+                      onClick={() => {
+                        playSuccess();
+                        setShowMobileMoreSheet(false);
+                      }}
+                    >
+                      <div className="more-card-icon telegram-drawer-icon">
+                        <TelegramPaperPlane3D size={20} />
+                      </div>
+                      <div className="more-card-info">
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                          <strong style={{ color: "#0369a1" }}>Telegram Vault</strong>
+                          <span className="telegram-drawer-badge">LIVE</span>
+                        </div>
+                        <small>Join {telegramHandle} for instant PDFs &amp; PYQs</small>
+                      </div>
+                    </a>
                   )}
 
                   {/* Help Desk */}

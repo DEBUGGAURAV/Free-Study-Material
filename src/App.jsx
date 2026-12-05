@@ -7,7 +7,7 @@ import NoteCard from "./components/NoteCard";
 import "./components/GlobalErrorBoundary";
 import QueueStatusPill from "./components/QueueStatusPill";
 import { api, getCurrentUser, getAuthToken, restoreAuthSessionFromStorage, clearLocalAuthSession } from "./api";
-import { BookOpen, ChevronDown, ChevronUp, Bell, Lock, ShieldCheck, Zap, Share2, Sparkles, FileText, CheckCircle, ArrowRight, Cpu, Database, X, Clock, MessageSquare, HelpCircle, Fingerprint, UploadCloud } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronUp, Bell, Lock, ShieldCheck, Zap, Share2, Sparkles, FileText, CheckCircle, ArrowRight, ArrowUpRight, Cpu, Database, X, Clock, MessageSquare, HelpCircle, Fingerprint, UploadCloud } from "lucide-react";
 import { playPop } from "./utils/soundEffects";
 import { startP2PBackgroundSeeder, getCachedNoteIdsSet } from "./utils/p2pMesh";
 import { formatFileSize, getNotePdfFileName } from "./utils/formatUtils";
@@ -26,6 +26,13 @@ import {
   hasLocalCatalogReady,
 } from "./utils/smartNotesSearchCache";
 import GeminiIcon from "./components/GeminiIcon";
+import {
+  TelegramPreFooterBento,
+  TelegramPostDownloadToast,
+  TelegramFooterCluster,
+  TelegramPaperPlane3D,
+  useTelegramCommunity,
+} from "./components/TelegramCommunityWidgets";
 
 import ModalErrorBoundary from "./components/ModalErrorBoundary";
 // AdminModal is dynamically lazy-loaded below
@@ -298,6 +305,7 @@ function getCachedArray(key) {
 }
 
 export default function App() {
+  const { enabled: telegramEnabled, url: telegramUrl, handle: telegramHandle } = useTelegramCommunity();
   const [notes, setNotes] = useState(() => getCachedArray("fsm_cached_notes"));
   const [branches, setBranches] = useState(() => getCachedArray("fsm_cached_branches"));
   const [loading, setLoading] = useState(() => getCachedArray("fsm_cached_notes").length === 0);
@@ -2826,6 +2834,26 @@ export default function App() {
                   <Lock size={16} />
                   <span>Already a student? Sign in</span>
                 </button>
+
+                {telegramEnabled && (
+                  <a
+                    href={telegramUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-telegram-3d-hero"
+                    onClick={() => playPop()}
+                    title={`Connect on Telegram (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
+                  >
+                    <span className="btn-telegram-3d-icon-orb" aria-hidden="true">
+                      <TelegramPaperPlane3D size={16} />
+                    </span>
+                    <span className="btn-telegram-3d-label">
+                      <strong>Join Telegram Vault</strong>
+                      <small>{telegramHandle}</small>
+                    </span>
+                    <ArrowUpRight size={15} strokeWidth={2.4} className="btn-telegram-3d-arrow" />
+                  </a>
+                )}
               </div>
 
               {/* Quick Trust Points */}
@@ -3444,6 +3472,9 @@ export default function App() {
         )}
       </main>
 
+      {/* ✈️ Placement #4: Pre-Footer 3D Isometric Telegram Showcase Card */}
+      <TelegramPreFooterBento totalNotes={notes.length} />
+
       {/* Footer */}
       <footer
         className="app-footer"
@@ -3460,6 +3491,8 @@ export default function App() {
           <div>
             {SITE_VAULT_NAME} • Domain: <strong>{getClientDomain()}</strong>
           </div>
+
+          <TelegramFooterCluster />
 
           <div>
             100% Free Lifetime Academic Cloud • High-Speed Distributed Storage
@@ -3824,8 +3857,45 @@ export default function App() {
             borderGradient="rgba(254, 215, 170, 0.55)"
             badge={<span style={{ position: "absolute", top: "-2px", right: "-2px", width: "7px", height: "7px", borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 8px #ffffff" }} />}
           />
+
+          {/* 5. ✈️ Bottom-Left Mirror Balance: Movable 3D Telegram Vault Orb */}
+          {telegramEnabled && (
+            <Movable3DFloatingWidget
+              id="telegram"
+              animIndex={3}
+              defaultPos={{ bottom: 24, left: 16 }}
+              onClick={() => {
+                playPop();
+                window.open(telegramUrl, "_blank", "noopener,noreferrer");
+              }}
+              title={`Join Telegram Vault (${telegramHandle}) — Instant PDFs & PYQs`}
+              icon={<TelegramPaperPlane3D size={18} />}
+              label="Telegram"
+              className="movable-3d-telegram"
+              bgGradient="linear-gradient(135deg, #0284c7 0%, #0ea5e9 45%, #2563eb 100%)"
+              glowColor="rgba(14, 165, 233, 0.55)"
+              borderGradient="rgba(186, 230, 253, 0.72)"
+              badge={
+                <span
+                  style={{
+                    position: "absolute",
+                    top: "-3px",
+                    right: "-3px",
+                    width: "8px",
+                    height: "8px",
+                    borderRadius: "50%",
+                    background: "#34d399",
+                    boxShadow: "0 0 8px #34d399",
+                  }}
+                />
+              }
+            />
+          )}
         </>
       )}
+
+      {/* Placement #5A: Respectful 7s Smart Post-Download Telegram Toast */}
+      <TelegramPostDownloadToast />
 
       {/* ✏️ Global Live Screen Freehand Pencil Overlay (Identical to Read PDF Circle Search!) */}
       <FreehandCircleOverlay

@@ -3,6 +3,7 @@ import { X, Trash2, Search, Clock, Save, RefreshCw, Database, Cpu, HardDrive, Gl
 import { api } from "../../../api";
 import { detectClientHardwareProfile, DEFAULT_TECH_SETTINGS } from "../../../utils/hardwareAdaptiveEngine";
 import { broadcastTechFlagsUpdate } from "../../../utils/techFlagsStore";
+import { DEFAULT_TELEGRAM_GROUP_URL, normalizeTelegramUrl, getTelegramHandle } from "../../../config/clientConfig";
 
 export default function TabTechNexus(props) {
   const {
@@ -59,12 +60,15 @@ export default function TabTechNexus(props) {
       .trim()
       .replace(/^https?:\/\//i, "")
       .replace(/\/+$/, "");
+    const cleanTelegramUrl = normalizeTelegramUrl(merged.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL);
     broadcastTechFlagsUpdate({
       enableAiMermaid: merged.enableAiMermaid !== false,
       enableWebPush: merged.enableWebPush !== false,
       enableShareRevisionCard: merged.enableShareRevisionCard !== false,
       enablePdfBranding: merged.enablePdfBranding !== false,
       pdfBrandingSiteUrl: cleanPdfSite,
+      enableTelegramConnect: merged.enableTelegramConnect !== false,
+      telegramGroupUrl: cleanTelegramUrl,
     });
     return saveTechSettings(overrideObj);
   };
@@ -1785,6 +1789,134 @@ export default function TabTechNexus(props) {
                         {String(techSettings.pdfBrandingSiteUrl || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "freestudymaterial.pages.dev"}
                       </span>
                     </div>
+                  </div>
+                </div>
+
+                {/* 5. ✈️ Official Telegram Community Link & 3D Website Connect Control */}
+                <div
+                  style={{
+                    marginTop: "14px",
+                    padding: "16px",
+                    borderRadius: "12px",
+                    background: "rgba(2, 6, 23, 0.58)",
+                    border: techSettings.enableTelegramConnect !== false ? "1px solid rgba(14, 165, 233, 0.5)" : "1px solid rgba(148, 163, 184, 0.25)",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "9px" }}>
+                      <Send size={19} color="#38bdf8" />
+                      <div>
+                        <div style={{ fontSize: "0.9rem", fontWeight: 800, color: "#fff", display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                          <span>Official Telegram Community Link (3D Connect UI)</span>
+                          <span style={{ fontSize: "0.66rem", fontWeight: 700, color: "#7dd3fc", background: "rgba(14, 165, 233, 0.16)", border: "1px solid rgba(56, 189, 248, 0.35)", padding: "2px 7px", borderRadius: "999px" }}>
+                            {getTelegramHandle(techSettings.telegramGroupUrl)}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: "0.73rem", color: "#94a3b8", marginTop: "2px" }}>
+                          Syncs Navbar 3D Pill, Hero Vault Capsule, Bottom-Left Orb, Pre-Footer Bento Card, Post-Download Toast &amp; PDF Covers.
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextVal = techSettings.enableTelegramConnect === false;
+                        handleUpdateTechValue("enableTelegramConnect", nextVal);
+                        handleCommitTechSettings({ enableTelegramConnect: nextVal });
+                      }}
+                      disabled={techSaving}
+                      style={{
+                        padding: "6px 14px",
+                        borderRadius: "999px",
+                        border: "none",
+                        fontWeight: 800,
+                        fontSize: "0.74rem",
+                        cursor: techSaving ? "wait" : "pointer",
+                        background: techSettings.enableTelegramConnect !== false ? "#0ea5e9" : "#475569",
+                        color: "#fff",
+                        minWidth: "62px",
+                      }}
+                    >
+                      {techSettings.enableTelegramConnect !== false ? "ON" : "OFF"}
+                    </button>
+                  </div>
+
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                    <input
+                      type="text"
+                      value={techSettings.telegramGroupUrl ?? DEFAULT_TELEGRAM_GROUP_URL}
+                      onChange={(e) => handleUpdateTechValue("telegramGroupUrl", e.target.value)}
+                      placeholder={DEFAULT_TELEGRAM_GROUP_URL}
+                      maxLength={160}
+                      style={{
+                        flex: 1,
+                        minWidth: "230px",
+                        padding: "8px 11px",
+                        borderRadius: "8px",
+                        border: "1px solid rgba(56, 189, 248, 0.35)",
+                        background: "rgba(15, 23, 42, 0.9)",
+                        color: "#fff",
+                        fontSize: "0.8rem",
+                        fontFamily: "var(--font-mono, monospace)",
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const normalized = normalizeTelegramUrl(techSettings.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL);
+                        handleUpdateTechValue("telegramGroupUrl", normalized);
+                        handleCommitTechSettings({
+                          enableTelegramConnect: techSettings.enableTelegramConnect !== false,
+                          telegramGroupUrl: normalized,
+                        });
+                      }}
+                      disabled={techSaving}
+                      style={{
+                        padding: "8px 14px",
+                        borderRadius: "8px",
+                        border: "none",
+                        background: "linear-gradient(135deg, #0284c7, #2563eb)",
+                        color: "#fff",
+                        fontWeight: 800,
+                        fontSize: "0.76rem",
+                        cursor: techSaving ? "wait" : "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px",
+                      }}
+                    >
+                      <Save size={13} />
+                      <span>{techSaving ? "Saving..." : "Save Telegram Link"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleUpdateTechValue("telegramGroupUrl", DEFAULT_TELEGRAM_GROUP_URL);
+                        handleCommitTechSettings({
+                          enableTelegramConnect: true,
+                          telegramGroupUrl: DEFAULT_TELEGRAM_GROUP_URL,
+                        });
+                      }}
+                      disabled={techSaving}
+                      title="Reset to default Telegram link"
+                      style={{
+                        padding: "8px 10px",
+                        borderRadius: "8px",
+                        border: "1px solid rgba(148, 163, 184, 0.3)",
+                        background: "rgba(15, 23, 42, 0.7)",
+                        color: "#cbd5e1",
+                        fontWeight: 700,
+                        fontSize: "0.74rem",
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                      }}
+                    >
+                      <RotateCcw size={12} />
+                      <span>Default</span>
+                    </button>
                   </div>
                 </div>
 

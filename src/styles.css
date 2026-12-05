@@ -8787,6 +8787,946 @@ body:has(.modal-overlay) .mobile-floating-island-dock {
   gap: 10px;
 }
 
+/* ==========================================================================
+   ✈️ 3D TELEGRAM CONNECT SYSTEM (Navbar Pill, Hero Vault, Bento Showcase,
+      Post-Download Smart Toast & Footer — Full Light / Sepia / Dark Support)
+   ========================================================================== */
+
+.telegram-plane-3d-svg {
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1), filter 0.28s ease;
+}
+
+.telegram-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 8px #34d399;
+  display: inline-block;
+  flex-shrink: 0;
+  animation: pulseAnim 2s infinite ease-in-out;
+}
+
+/* 1. Top Navbar 3D Live Sapphire Pill */
+.btn-telegram-nav-3d {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  text-decoration: none;
+  background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 60%, #4f46e5 100%);
+  border: 1px solid rgba(186, 230, 253, 0.55);
+  color: #ffffff;
+  font-size: 0.77rem;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow:
+    0 6px 16px -3px rgba(14, 165, 233, 0.45),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.5),
+    inset 0 -2px 3px rgba(3, 105, 161, 0.45);
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
+}
+
+.btn-telegram-nav-3d:hover {
+  transform: translateY(-2px) scale(1.03);
+  color: #ffffff;
+  box-shadow:
+    0 10px 22px -3px rgba(14, 165, 233, 0.6),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.68),
+    inset 0 -2px 3px rgba(3, 105, 161, 0.45);
+}
+
+.btn-telegram-nav-3d:hover .telegram-plane-3d-svg {
+  transform: translate3d(2px, -2px, 6px) rotate(-8deg) scale(1.08);
+}
+
+.btn-telegram-nav-plane {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Mobile Compact Header 3D Orb & Drawer Card */
+.btn-telegram-mobile-orb {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+  border: 1.5px solid rgba(186, 230, 253, 0.72);
+  box-shadow:
+    0 4px 12px rgba(14, 165, 233, 0.42),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.55);
+}
+
+.btn-telegram-mobile-orb .telegram-live-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid #ffffff;
+}
+
+.mobile-more-card-telegram {
+  background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%) !important;
+  border: 1.5px solid #7dd3fc !important;
+  box-shadow: 0 4px 14px rgba(14, 165, 233, 0.14) !important;
+  text-decoration: none !important;
+}
+
+.telegram-drawer-icon {
+  background: linear-gradient(135deg, #0284c7, #2563eb) !important;
+  box-shadow: 0 4px 10px rgba(2, 132, 199, 0.35), inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.telegram-drawer-badge {
+  font-size: 0.6rem;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #10b981, #0ea5e9);
+  color: #ffffff;
+}
+
+/* 2. Hero 3D Extruded Sapphire Capsule */
+.btn-telegram-3d-hero {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 8px 10px;
+  border-radius: 14px;
+  text-decoration: none;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 46%, #2563eb 100%);
+  border: 1px solid rgba(186, 230, 253, 0.6);
+  box-shadow:
+    0 10px 24px -4px rgba(2, 132, 199, 0.45),
+    0 4px 0 0 #075985,
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.65);
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
+}
+
+.btn-telegram-3d-hero:hover {
+  transform: translateY(-3px) scale(1.02);
+  color: #ffffff;
+  box-shadow:
+    0 16px 32px -4px rgba(14, 165, 233, 0.58),
+    0 6px 0 0 #075985,
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.78);
+}
+
+.btn-telegram-3d-hero:active {
+  transform: translateY(2px);
+  box-shadow:
+    0 4px 12px -2px rgba(2, 132, 199, 0.4),
+    0 1px 0 0 #075985,
+    inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.btn-telegram-3d-hero:hover .telegram-plane-3d-svg {
+  transform: translate3d(2px, -3px, 10px) rotate(-10deg) scale(1.12);
+}
+
+.btn-telegram-3d-icon-orb {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.08));
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
+}
+
+.btn-telegram-3d-label {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  text-align: left;
+}
+
+.btn-telegram-3d-label strong {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.btn-telegram-3d-label small {
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: rgba(224, 242, 254, 0.94);
+}
+
+.btn-telegram-3d-arrow {
+  opacity: 0.92;
+  transition: transform 0.2s ease;
+}
+
+.btn-telegram-3d-hero:hover .btn-telegram-3d-arrow {
+  transform: translate(2px, -2px);
+}
+
+/* Signed-in StudentCommandCenter Telegram Vault Pill */
+.telegram-command-pill-3d {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 0.77rem;
+  font-weight: 800;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 50%, #2563eb 100%);
+  border: 1px solid rgba(186, 230, 253, 0.65);
+  box-shadow:
+    0 5px 14px -3px rgba(14, 165, 233, 0.42),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.52);
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
+}
+
+.telegram-command-pill-3d:hover {
+  transform: translateY(-2px);
+  color: #ffffff;
+  box-shadow: 0 9px 20px -3px rgba(14, 165, 233, 0.56);
+}
+
+.movable-3d-telegram:hover .telegram-plane-3d-svg {
+  transform: translate3d(2px, -2px, 8px) rotate(-8deg) scale(1.1);
+}
+
+/* 3. Pre-Footer 3D Isometric Glassmorphism Bento Card */
+.telegram-bento-section {
+  max-width: 1380px;
+  margin: 26px auto 34px;
+  padding: 0 24px;
+  box-sizing: border-box;
+}
+
+.telegram-bento-card {
+  position: relative;
+  overflow: hidden;
+  border-radius: 26px;
+  padding: clamp(22px, 3.4vw, 38px);
+  background:
+    radial-gradient(ellipse at 12% 14%, rgba(56, 189, 248, 0.22), transparent 52%),
+    radial-gradient(ellipse at 92% 86%, rgba(99, 102, 241, 0.26), transparent 55%),
+    linear-gradient(135deg, #081226 0%, #0d1d3e 54%, #09152c 100%);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  box-shadow:
+    0 28px 64px -22px rgba(2, 132, 199, 0.4),
+    0 14px 32px -12px rgba(15, 23, 42, 0.52),
+    inset 0 1px 1px rgba(255, 255, 255, 0.2);
+  transform-style: preserve-3d;
+  transition: transform 0.22s ease-out, box-shadow 0.25s ease;
+  color: #f8fafc;
+}
+
+.telegram-bento-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+  mask-image: radial-gradient(ellipse at 70% 50%, #000 30%, transparent 85%);
+  -webkit-mask-image: radial-gradient(ellipse at 70% 50%, #000 30%, transparent 85%);
+}
+
+.telegram-bento-glare {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+  z-index: 1;
+}
+
+.telegram-bento-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(46px);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.telegram-bento-orb.orb-left {
+  width: 240px;
+  height: 240px;
+  top: -70px;
+  left: -40px;
+  background: rgba(14, 165, 233, 0.28);
+}
+
+.telegram-bento-orb.orb-right {
+  width: 260px;
+  height: 260px;
+  bottom: -90px;
+  right: 8%;
+  background: rgba(99, 102, 241, 0.28);
+}
+
+.telegram-bento-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+}
+
+.telegram-bento-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  color: #7dd3fc;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  margin-bottom: 14px;
+}
+
+.telegram-bento-title {
+  margin: 0 0 10px;
+  font-size: clamp(1.45rem, 2.7vw, 2.15rem);
+  font-weight: 900;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
+  color: #ffffff !important;
+}
+
+.telegram-bento-title-accent {
+  background: linear-gradient(135deg, #38bdf8 0%, #60a5fa 48%, #a5b4fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.telegram-bento-desc {
+  margin: 0 0 18px;
+  max-width: 540px;
+  font-size: 0.94rem;
+  line-height: 1.62;
+  color: #cbd5e1 !important;
+  font-weight: 500;
+}
+
+.telegram-bento-perks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.telegram-perk-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  backdrop-filter: blur(8px);
+}
+
+.telegram-bento-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.telegram-bento-cta-3d {
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 18px 10px 12px;
+  border-radius: 16px;
+  text-decoration: none;
+  color: #ffffff;
+  background: linear-gradient(135deg, #0284c7 0%, #0ea5e9 45%, #2563eb 100%);
+  border: 1px solid rgba(186, 230, 253, 0.65);
+  box-shadow:
+    0 12px 28px -4px rgba(14, 165, 233, 0.52),
+    0 5px 0 0 #075985,
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.7);
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.22s ease;
+}
+
+.telegram-bento-cta-3d:hover {
+  transform: translateY(-3px);
+  color: #ffffff;
+  box-shadow:
+    0 18px 36px -4px rgba(14, 165, 233, 0.68),
+    0 7px 0 0 #075985,
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.78);
+}
+
+.telegram-bento-cta-3d:active {
+  transform: translateY(3px);
+  box-shadow: 0 5px 14px rgba(14, 165, 233, 0.4), 0 1px 0 0 #075985;
+}
+
+.telegram-bento-cta-3d:hover .telegram-plane-3d-svg {
+  transform: translate3d(2px, -3px, 10px) rotate(-10deg) scale(1.1);
+}
+
+.telegram-bento-cta-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.telegram-bento-cta-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.telegram-bento-cta-text strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.telegram-bento-cta-text small {
+  font-size: 0.7rem;
+  color: #e0f2fe;
+  font-weight: 600;
+}
+
+.telegram-bento-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #f1f5f9;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  transition: all 0.2s ease;
+}
+
+.telegram-bento-copy-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(125, 211, 252, 0.55);
+  transform: translateY(-1px);
+}
+
+.telegram-bento-copy-btn.is-copied {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.16);
+}
+
+/* Right 3D Isometric Depth Stage */
+.telegram-bento-stage {
+  position: relative;
+  min-height: 250px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  perspective: 900px;
+}
+
+.telegram-stage-backdrop-ring {
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  border-radius: 50%;
+  border: 1.5px dashed rgba(56, 189, 248, 0.32);
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.14) 0%, transparent 70%);
+  animation: orbitSpin 26s linear infinite;
+}
+
+.telegram-3d-shield-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  z-index: 3;
+  animation: tgFloatSlow 4.5s ease-in-out infinite;
+}
+
+.telegram-3d-shield {
+  width: 124px;
+  height: 124px;
+  border-radius: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, rgba(56, 189, 248, 0.34), rgba(37, 99, 235, 0.62));
+  border: 1.5px solid rgba(186, 230, 253, 0.68);
+  box-shadow:
+    0 24px 44px -10px rgba(2, 132, 199, 0.68),
+    inset 0 2px 3px rgba(255, 255, 255, 0.62),
+    inset 0 -8px 16px rgba(7, 89, 133, 0.55);
+  transform: rotateX(12deg) rotateY(-12deg) rotateZ(-4deg);
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  backdrop-filter: blur(16px);
+}
+
+.telegram-bento-card:hover .telegram-3d-shield {
+  transform: rotateX(4deg) rotateY(-4deg) rotateZ(0deg) scale(1.06);
+}
+
+.telegram-3d-shield-inner {
+  width: 92px;
+  height: 92px;
+  border-radius: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow:
+    inset 0 2px 4px rgba(255, 255, 255, 0.5),
+    0 8px 18px rgba(15, 23, 42, 0.35);
+}
+
+.telegram-shield-shadow {
+  width: 92px;
+  height: 14px;
+  margin-top: 12px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(2, 132, 199, 0.55), transparent 72%);
+  filter: blur(4px);
+}
+
+.telegram-iso-card {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(14px);
+  z-index: 4;
+}
+
+.telegram-iso-card strong {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.telegram-iso-card small {
+  display: block;
+  font-size: 0.65rem;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.telegram-iso-card.iso-card-top {
+  top: 8px;
+  left: 4px;
+  transform: rotate(-5deg);
+  animation: tgFloatSlow 5.2s ease-in-out infinite reverse;
+}
+
+.telegram-iso-card.iso-card-bottom {
+  bottom: 12px;
+  left: 8px;
+  transform: rotate(3deg);
+  animation: tgFloatSlow 4.8s ease-in-out infinite;
+}
+
+.iso-pdf-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #f43f5e, #e11d48);
+  color: #ffffff;
+  font-size: 0.62rem;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.iso-pdf-badge.is-emerald {
+  background: linear-gradient(135deg, #10b981, #059669);
+}
+
+.iso-live-tag {
+  font-size: 0.6rem;
+  font-weight: 900;
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+
+.telegram-bento-qr-card {
+  position: absolute;
+  right: 4px;
+  bottom: 8px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 7px 6px;
+  border-radius: 14px;
+  background: #ffffff;
+  border: 2px solid #bae6fd;
+  text-decoration: none;
+  box-shadow: 0 16px 32px rgba(2, 132, 199, 0.42);
+  transform: rotate(3.5deg);
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.telegram-bento-qr-card:hover {
+  transform: rotate(0deg) scale(1.06);
+}
+
+.telegram-bento-qr-card img {
+  display: block;
+  border-radius: 6px;
+}
+
+.telegram-bento-qr-card span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #0369a1;
+}
+
+/* 4. Post-Download 7s Smart Toast */
+.telegram-download-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1320;
+  width: min(560px, calc(100vw - 380px));
+  min-width: 340px;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 13px 13px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgba(9, 15, 30, 0.94);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 20px 44px -10px rgba(0, 0, 0, 0.62),
+    0 0 22px rgba(14, 165, 233, 0.25);
+  color: #f8fafc;
+  animation: tgToastSlideUp 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.telegram-toast-orb {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  border: 1px solid rgba(186, 230, 253, 0.55);
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.45);
+}
+
+.telegram-toast-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.telegram-toast-body strong {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.telegram-toast-body small {
+  font-size: 0.7rem;
+  color: #94a3b8;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.telegram-toast-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  text-decoration: none;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  color: #ffffff;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(14, 165, 233, 0.42), inset 0 1px 1px rgba(255, 255, 255, 0.45);
+  transition: transform 0.18s ease;
+}
+
+.telegram-toast-btn:hover {
+  transform: translateY(-1px);
+  color: #ffffff;
+}
+
+.telegram-toast-close {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.telegram-toast-close:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.telegram-toast-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2.5px;
+  width: 100%;
+  background: linear-gradient(90deg, #38bdf8, #3b82f6, #34d399);
+  transform-origin: left center;
+  animation: tgToastTimer 6.8s linear forwards;
+}
+
+.telegram-toast-progress.is-paused {
+  animation-play-state: paused;
+}
+
+/* 5. Footer 3D Telegram Pill Cluster */
+.telegram-footer-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.telegram-footer-pill-3d {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  text-decoration: none;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #0369a1;
+  background: linear-gradient(145deg, #ffffff 0%, #e0f2fe 100%);
+  border: 1.5px solid #7dd3fc;
+  box-shadow:
+    0 6px 16px -4px rgba(14, 165, 233, 0.28),
+    inset 0 1.5px 1px #ffffff;
+  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
+}
+
+.telegram-footer-pill-3d:hover {
+  transform: translateY(-2px);
+  color: #0284c7;
+  box-shadow: 0 10px 22px -4px rgba(14, 165, 233, 0.38);
+}
+
+.telegram-footer-pill-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  box-shadow: 0 2px 6px rgba(14, 165, 233, 0.4);
+}
+
+.telegram-footer-copy-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #475569;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+
+.telegram-footer-copy-btn:hover {
+  transform: translateY(-1px);
+  border-color: #38bdf8;
+  color: #0284c7;
+}
+
+/* Dark & Sepia Theme Overrides */
+[data-theme="dark"] .telegram-footer-pill-3d,
+.dark-theme .telegram-footer-pill-3d {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.2), rgba(37, 99, 235, 0.25)) !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+  color: #e0f2fe !important;
+  box-shadow: 0 8px 20px -4px rgba(14, 165, 233, 0.32) !important;
+}
+
+[data-theme="dark"] .telegram-footer-copy-btn,
+.dark-theme .telegram-footer-copy-btn {
+  background: rgba(30, 41, 59, 0.9) !important;
+  border-color: rgba(148, 163, 184, 0.3) !important;
+  color: #cbd5e1 !important;
+}
+
+[data-theme="sepia"] .telegram-footer-pill-3d,
+.sepia-theme .telegram-footer-pill-3d {
+  background: linear-gradient(145deg, #fffdf8, #f3e7cf) !important;
+  border-color: rgba(161, 120, 65, 0.38) !important;
+  color: #4a3520 !important;
+}
+
+[data-theme="sepia"] .telegram-footer-copy-btn,
+.sepia-theme .telegram-footer-copy-btn {
+  background: #fbf5e8 !important;
+  border-color: rgba(161, 120, 65, 0.3) !important;
+  color: #5c4938 !important;
+}
+
+/* Keyframes */
+@keyframes tgFloatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+@keyframes tgToastSlideUp {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes tgToastTimer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* Responsive Adjustments */
+@media (max-width: 960px) {
+  .telegram-bento-grid {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+  .telegram-bento-stage {
+    min-height: 215px;
+  }
+  .telegram-download-toast {
+    width: min(500px, calc(100vw - 32px));
+    min-width: 0;
+  }
+}
+
+@media (max-width: 768px) {
+  .telegram-bento-section {
+    padding: 0 14px;
+    margin: 20px auto 24px;
+  }
+  .telegram-download-toast {
+    bottom: 82px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    min-width: 0;
+    transform: none;
+    animation: none;
+  }
+  .telegram-iso-card.iso-card-top {
+    left: 0;
+    top: 2px;
+  }
+  .telegram-iso-card.iso-card-bottom {
+    left: 0;
+    bottom: 4px;
+  }
+  .telegram-bento-qr-card {
+    right: 0;
+    bottom: 4px;
+  }
+}
+
+@media (max-width: 640px) {
+  .btn-telegram-3d-hero {
+    width: 100%;
+    justify-content: center;
+  }
+  .telegram-bento-cta-3d,
+  .telegram-bento-copy-btn {
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .telegram-3d-shield-wrap,
+  .telegram-iso-card,
+  .telegram-stage-backdrop-ring,
+  .telegram-live-dot,
+  .telegram-download-toast {
+    animation: none !important;
+  }
+}
+
+
 
 
 

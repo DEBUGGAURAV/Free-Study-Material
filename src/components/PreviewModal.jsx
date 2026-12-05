@@ -110,6 +110,7 @@ export default function PreviewModal({
     recordStudentAcademicDownload(note);
     try {
       await api.downloadNoteWithProgress(note.id, finalFileName, undefined, null, null, note);
+      window.dispatchEvent(new CustomEvent("fsm:note-downloaded", { detail: { note } }));
     } catch (err) {
       if (
         err?.status === 401 ||

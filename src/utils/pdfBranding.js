@@ -5,12 +5,11 @@
  * - Runs `pdf-lib` stamping inside a dedicated background Web Worker (with automatic main-thread fallback)
  * - Guarantees safe fallback to original PDF if anything fails (downloads/prints NEVER break!)
  */
-import { SITE_NAME } from "../config/clientConfig";
+import { SITE_NAME, DEFAULT_TELEGRAM_GROUP_URL, normalizeTelegramUrl } from "../config/clientConfig";
 import { applyPdfBrandingCore } from "./pdfBrandingCore";
 import { readCachedTechFlags, broadcastTechFlagsUpdate } from "./techFlagsStore";
 
 const DEFAULT_PUBLIC_ORIGIN = "https://freestudymaterial.pages.dev";
-const DEFAULT_TELEGRAM_GROUP_URL = "https://t.me/AKTUNOTESGROUP";
 
 /**
  * Resolves live Admin PDF Branding settings (ON/OFF + custom site name/URL below QR).
@@ -234,7 +233,7 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
     }
 
     const { origin, siteDomain, noteUrl } = resolvePublicSiteInfo(note, brandingFlags.pdfBrandingSiteUrl);
-    const telegramUrl = DEFAULT_TELEGRAM_GROUP_URL;
+    const telegramUrl = normalizeTelegramUrl(brandingFlags.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL);
     const cleanTitle = (note?.title || options.fileName || "Academic Study Notes")
       .replace(/\.pdf$/i, "")
       .replace(/_/g, " ")

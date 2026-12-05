@@ -1,8 +1,10 @@
 import { useMemo } from "react";
-import { ArrowRight, BookOpen, FileText, Search, ShieldCheck, Sparkles, Flame } from "lucide-react";
-import { playPop } from "../utils/soundEffects";
+import { ArrowRight, ArrowUpRight, BookOpen, FileText, Search, ShieldCheck, Sparkles, Flame } from "lucide-react";
+import { playPop, playSuccess } from "../utils/soundEffects";
+import { TelegramPaperPlane3D, useTelegramCommunity } from "./TelegramCommunityWidgets";
 
 export default function HeroBanner({ totalNotes = 0, currentUser = null, onOpenUpload, onBrowsePapers, onOpenAiStudy, onOpenSwipeToRevise }) {
+  const { enabled: telegramEnabled, url: telegramUrl, handle: telegramHandle } = useTelegramCommunity();
   const browseMaterials = () => {
     playPop();
     document.getElementById("study-materials")?.scrollIntoView({
@@ -139,6 +141,26 @@ export default function HeroBanner({ totalNotes = 0, currentUser = null, onOpenU
             >
               Share Your Notes
             </button>
+
+            {telegramEnabled && (
+              <a
+                href={telegramUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-telegram-3d-hero"
+                onClick={() => playSuccess()}
+                title={`Connect on Telegram (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
+              >
+                <span className="btn-telegram-3d-icon-orb" aria-hidden="true">
+                  <TelegramPaperPlane3D size={16} />
+                </span>
+                <span className="btn-telegram-3d-label">
+                  <strong>Join Telegram Vault</strong>
+                  <small>{telegramHandle}</small>
+                </span>
+                <ArrowUpRight size={15} strokeWidth={2.4} className="btn-telegram-3d-arrow" />
+              </a>
+            )}
           </div>
 
           <p className="hero-reassurance" style={{ marginTop: "16px", color: "#475569", fontSize: "0.84rem", fontWeight: 600 }}>
