@@ -448,8 +448,8 @@ export default function Navbar({
                   rel="noopener noreferrer"
                   className="btn-telegram-mobile-orb"
                   onClick={() => playSuccess()}
-                  title={`Join Telegram (${telegramHandle})`}
-                  aria-label={`Join Telegram (${telegramHandle})`}
+                  title={`Join Us (${telegramHandle})`}
+                  aria-label={`Join Us (${telegramHandle})`}
                 >
                   <TelegramPaperPlane3D size={14} />
                   <span className="telegram-live-dot" aria-hidden="true" />
@@ -528,12 +528,12 @@ export default function Navbar({
                 rel="noopener noreferrer"
                 className="btn-telegram-nav-3d"
                 onClick={() => playSuccess()}
-                title={`Connect on Telegram (${telegramHandle}) — Live Notes & PYQ Alerts`}
+                title={`Join Us (${telegramHandle}) — Live Notes & PYQ Alerts`}
               >
                 <span className="btn-telegram-nav-plane">
                   <TelegramPaperPlane3D size={15} />
                 </span>
-                <span>Telegram</span>
+                <span>Join Us</span>
                 <span className="telegram-live-dot" aria-hidden="true" />
               </a>
             )}
@@ -1081,10 +1081,10 @@ export default function Navbar({
                       </div>
                       <div className="more-card-info">
                         <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                          <strong style={{ color: "#0369a1" }}>Telegram Vault</strong>
+                          <strong style={{ color: "#0369a1" }}>Join Us</strong>
                           <span className="telegram-drawer-badge">LIVE</span>
                         </div>
-                        <small>Join {telegramHandle} for instant PDFs &amp; PYQs</small>
+                        <small>{telegramHandle} • Instant PDFs &amp; PYQs</small>
                       </div>
                     </a>
                   )}

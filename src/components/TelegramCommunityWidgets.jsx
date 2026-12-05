@@ -179,12 +179,12 @@ export function TelegramPreFooterBento({ totalNotes = 0 }) {
           <div className="telegram-bento-copy">
             <div className="telegram-bento-kicker">
               <span className="pulse-dot-green" />
-              <span>OFFICIAL TELEGRAM STUDY VAULT • LIVE DROPS</span>
+              <span>OFFICIAL COMMUNITY VAULT • LIVE DROPS</span>
             </div>
 
             <h2 className="telegram-bento-title">
-              Connect With Us on{" "}
-              <span className="telegram-bento-title-accent">Telegram</span>
+              Connect &amp;{" "}
+              <span className="telegram-bento-title-accent">Join Us</span>
             </h2>
 
             <p className="telegram-bento-desc">
@@ -218,8 +218,8 @@ export function TelegramPreFooterBento({ totalNotes = 0 }) {
                   <TelegramPaperPlane3D size={20} />
                 </span>
                 <span className="telegram-bento-cta-text">
-                  <strong>Join {handle}</strong>
-                  <small>Open Telegram Group</small>
+                  <strong>Join Us</strong>
+                  <small>{handle} • Instant Access</small>
                 </span>
                 <ArrowUpRight size={17} strokeWidth={2.4} className="telegram-bento-cta-arrow" />
               </a>
@@ -363,10 +363,10 @@ export function TelegramPostDownloadToast() {
       </div>
 
       <div className="telegram-toast-body">
-        <strong>PDF Ready! Get next Unit notes first on Telegram</strong>
+        <strong>PDF Ready! Join Us for next Unit notes &amp; PYQs</strong>
         <small>
           {toastData.noteTitle ? `${toastData.noteTitle} • ` : ""}
-          Join {handle} for solved PYQs
+          {handle} • Instant Alerts
         </small>
       </div>
 
@@ -377,7 +377,7 @@ export function TelegramPostDownloadToast() {
         className="telegram-toast-btn"
         onClick={() => playSuccess()}
       >
-        <span>Join Now</span>
+        <span>Join Us</span>
         <ArrowUpRight size={13} strokeWidth={2.5} />
       </a>
 
@@ -422,12 +422,12 @@ export function TelegramFooterCluster() {
         rel="noopener noreferrer"
         className="telegram-footer-pill-3d"
         onClick={() => playPop()}
-        title={`Connect on Telegram (${url})`}
+        title={`Join Us (${url})`}
       >
         <span className="telegram-footer-pill-icon">
           <TelegramPaperPlane3D size={14} />
         </span>
-        <span>Telegram • {handle}</span>
+        <span>Join Us • {handle}</span>
         <span className="telegram-live-dot" aria-hidden="true" />
       </a>
 

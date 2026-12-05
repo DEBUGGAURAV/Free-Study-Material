@@ -149,13 +149,13 @@ export default function HeroBanner({ totalNotes = 0, currentUser = null, onOpenU
                 rel="noopener noreferrer"
                 className="btn-telegram-3d-hero"
                 onClick={() => playSuccess()}
-                title={`Connect on Telegram (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
+                title={`Join Us (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
               >
                 <span className="btn-telegram-3d-icon-orb" aria-hidden="true">
                   <TelegramPaperPlane3D size={16} />
                 </span>
                 <span className="btn-telegram-3d-label">
-                  <strong>Join Telegram Vault</strong>
+                  <strong>Join Us</strong>
                   <small>{telegramHandle}</small>
                 </span>
                 <ArrowUpRight size={15} strokeWidth={2.4} className="btn-telegram-3d-arrow" />

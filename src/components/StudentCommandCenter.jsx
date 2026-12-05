@@ -1300,10 +1300,10 @@ export default function StudentCommandCenter({
                 rel="noopener noreferrer"
                 className="telegram-command-pill-3d"
                 onClick={() => playSuccess()}
-                title={`Join Official Telegram Group (${telegramHandle})`}
+                title={`Join Us (${telegramHandle})`}
               >
                 <TelegramPaperPlane3D size={15} />
-                <span>Telegram Vault • {telegramHandle}</span>
+                <span>Join Us • {telegramHandle}</span>
                 <ArrowUpRight size={13} strokeWidth={2.4} />
               </a>
             )}

@@ -316,6 +316,7 @@ export default function App() {
   const [selectedBranch, setSelectedBranch] = useState("All");
   const NOTES_PAGE_SIZE = 18;
   const [visibleNotesCount, setVisibleNotesCount] = useState(NOTES_PAGE_SIZE);
+  const [autoPaginatePaused, setAutoPaginatePaused] = useState(false);
   const loadMoreSentinelRef = useRef(null);
   const [viewMode, setViewMode] = useState("grid"); // 'grid' or 'table'
   const [sortBy, setSortBy] = useState("recent"); // 'recent' | 'popular' | 'size' | 'title'
@@ -2046,6 +2047,7 @@ export default function App() {
   // ⚡ Progressive Pagination + Full-Catalog Sort (Never renders 1000+ DOM nodes at once on mobile!)
   useEffect(() => {
     setVisibleNotesCount(NOTES_PAGE_SIZE);
+    setAutoPaginatePaused(false);
   }, [selectedCourse, selectedYear, selectedBranch, deferredSearchTerm, sortBy, showOnlyOffline]);
 
   const sortedNotes = useMemo(() => {
@@ -2068,7 +2070,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (loading || sortedNotes.length <= visibleNotesCount) return;
+    if (loading || autoPaginatePaused || sortedNotes.length <= visibleNotesCount) return;
     const target = loadMoreSentinelRef.current;
     if (!target || typeof IntersectionObserver === "undefined") return;
 
@@ -2082,7 +2084,7 @@ export default function App() {
     );
     observer.observe(target);
     return () => observer.disconnect();
-  }, [loading, sortedNotes.length, visibleNotesCount]);
+  }, [loading, autoPaginatePaused, sortedNotes.length, visibleNotesCount]);
 
   const isAdminUser = currentUser?.role === "admin" || currentUser?.role === "half_admin" || isMasterAdminUser(currentUser);
 
@@ -2842,13 +2844,13 @@ export default function App() {
                     rel="noopener noreferrer"
                     className="btn-telegram-3d-hero"
                     onClick={() => playPop()}
-                    title={`Connect on Telegram (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
+                    title={`Join Us (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
                   >
                     <span className="btn-telegram-3d-icon-orb" aria-hidden="true">
                       <TelegramPaperPlane3D size={16} />
                     </span>
                     <span className="btn-telegram-3d-label">
-                      <strong>Join Telegram Vault</strong>
+                      <strong>Join Us</strong>
                       <small>{telegramHandle}</small>
                     </span>
                     <ArrowUpRight size={15} strokeWidth={2.4} className="btn-telegram-3d-arrow" />
@@ -3298,9 +3300,10 @@ export default function App() {
                             type="button"
                             className="btn-secondary"
                             style={{ padding: "10px 22px", fontSize: "0.88rem", fontWeight: 700 }}
-                            onClick={() =>
-                              setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE))
-                            }
+                            onClick={() => {
+                              setAutoPaginatePaused(false);
+                              setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE));
+                            }}
                           >
                             <span>
                               Load {Math.min(NOTES_PAGE_SIZE, sortedNotes.length - displayedNotes.length)} More Notes
@@ -3312,7 +3315,10 @@ export default function App() {
                               type="button"
                               className="btn-secondary"
                               style={{ padding: "10px 18px", fontSize: "0.84rem", fontWeight: 600 }}
-                              onClick={() => setVisibleNotesCount(sortedNotes.length)}
+                              onClick={() => {
+                                setAutoPaginatePaused(false);
+                                setVisibleNotesCount(sortedNotes.length);
+                              }}
                             >
                               <span>Show All ({sortedNotes.length})</span>
                             </button>
@@ -3325,8 +3331,11 @@ export default function App() {
                           className="btn-secondary"
                           style={{ padding: "10px 18px", fontSize: "0.84rem", fontWeight: 600 }}
                           onClick={() => {
+                            setAutoPaginatePaused(true);
                             setVisibleNotesCount(NOTES_PAGE_SIZE);
-                            document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            requestAnimationFrame(() => {
+                              document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                            });
                           }}
                         >
                           <span>Collapse to {NOTES_PAGE_SIZE}</span>
@@ -3868,9 +3877,9 @@ export default function App() {
                 playPop();
                 window.open(telegramUrl, "_blank", "noopener,noreferrer");
               }}
-              title={`Join Telegram Vault (${telegramHandle}) — Instant PDFs & PYQs`}
+              title={`Join Us (${telegramHandle}) — Instant PDFs & PYQs`}
               icon={<TelegramPaperPlane3D size={18} />}
-              label="Telegram"
+              label="Join Us"
               className="movable-3d-telegram"
               bgGradient="linear-gradient(135deg, #0284c7 0%, #0ea5e9 45%, #2563eb 100%)"
               glowColor="rgba(14, 165, 233, 0.55)"
