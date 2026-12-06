@@ -250,6 +250,7 @@ const CampusAirdropModal = lazyWithRetry(() => import("./components/CampusAirdro
 const SwipeToReviseModal = lazyWithRetry(() => import("./components/SwipeToReviseModal"));
 const AiStudyPodModal = lazyWithRetry(() => import("./components/AiStudyPodModal"));
 const CircleSearchModal = lazyWithRetry(() => import("./components/CircleSearchModal"));
+const StickyScratchpadDrawer = lazyWithRetry(() => import("./components/StickyScratchpadDrawer"));
 import FreehandCircleOverlay from "./components/FreehandCircleOverlay";
 import Movable3DFloatingWidget from "./components/Movable3DFloatingWidget";
 
@@ -351,6 +352,24 @@ export default function App() {
   const [isScreenPencilActive, setIsScreenPencilActive] = useState(false);
   const [isCircleSearchOpen, setIsCircleSearchOpen] = useState(false);
   const [circleSearchData, setCircleSearchData] = useState(null);
+
+  // 📝 Quick Formula Scratchpad & Highlighter Scroll Progress
+  const [isScratchpadOpen, setIsScratchpadOpen] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
+
+  useEffect(() => {
+    const updateScrollProgress = () => {
+      const scrollable = document.documentElement.scrollHeight - window.innerHeight;
+      setScrollProgress(scrollable > 0 ? Math.min(100, (window.scrollY / scrollable) * 100) : 0);
+    };
+    updateScrollProgress();
+    window.addEventListener("scroll", updateScrollProgress, { passive: true });
+    window.addEventListener("resize", updateScrollProgress);
+    return () => {
+      window.removeEventListener("scroll", updateScrollProgress);
+      window.removeEventListener("resize", updateScrollProgress);
+    };
+  }, []);
 
   // User & Notices
   const [currentUser, setCurrentUser] = useState(getCurrentUser());
@@ -2324,6 +2343,10 @@ export default function App() {
 
   return (
     <div className={`app-shell ${currentUser ? "authenticated" : "guest"}`} style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
+      {/* Top Highlighter Reading Progress Bar */}
+      <div className="highlighter-scroll-track" aria-hidden="true">
+        <div className="highlighter-scroll-fill" style={{ width: `${scrollProgress}%` }} />
+      </div>
       {/* Top Navbar */}
       <Navbar
         searchTerm={searchTerm}
@@ -3100,6 +3123,7 @@ export default function App() {
                   setIsHomeAiPodOpen(true);
                 }}
                 onOpenUpload={() => setIsUploadOpen(true)}
+                onOpenScratchpad={() => setIsScratchpadOpen(true)}
                 onBrowseMaterials={() => {
                   document.getElementById("study-materials")?.scrollIntoView({
                     behavior: "smooth",
@@ -3244,10 +3268,10 @@ export default function App() {
                   </div>
                 ) : (
                   /* Compact Table / List View */
-                  <div style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", overflow: "hidden", background: "var(--bg-glass-card)" }}>
+                  <div className="notes-table-shell" style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius-md)", overflowX: "auto", background: "var(--bg-glass-card)" }}>
                     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
                       <thead>
-                        <tr style={{ background: "#f8faff", color: "var(--text-dim)", textAlign: "left" }}>
+                        <tr className="notes-table-header" style={{ textAlign: "left" }}>
                           <th style={{ padding: "12px 16px" }}>Material Title & Subject</th>
                           <th style={{ padding: "12px 16px" }}>Program & Branch</th>
                           <th style={{ padding: "12px 16px" }}>File Size</th>
@@ -3547,19 +3571,20 @@ export default function App() {
 
       {/* Footer */}
       <footer
-        className="app-footer"
+        className="app-footer arcade-footer"
         style={{
-          borderTop: "1px solid #e1e7f0",
+          borderTop: "1px solid var(--border-subtle)",
           padding: "24px",
           textAlign: "center",
           fontSize: "0.8rem",
-          color: "#526179",
-          background: "linear-gradient(110deg, #f8faff, #f0f7f7)",
         }}
       >
         <div style={{ maxWidth: "1380px", margin: "0 auto", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "14px" }}>
           <div>
-            {SITE_VAULT_NAME} • Domain: <strong>{getClientDomain()}</strong>
+            <strong>{SITE_VAULT_NAME}</strong> • Domain: <strong>{getClientDomain()}</strong>{" "}
+            <span className="arcade-hand" style={{ fontSize: "1.05rem", color: "#3b4cca", marginLeft: "8px" }}>
+              Padhai bhi, progress bhi. ✦
+            </span>
           </div>
 
           <TelegramFooterCluster />
@@ -3572,6 +3597,12 @@ export default function App() {
 
       {/* Modals & Overlays - Ultra-Fast Lazy Loaded */}
       <React.Suspense fallback={null}>
+        {isScratchpadOpen && (
+          <StickyScratchpadDrawer
+            isOpen={isScratchpadOpen}
+            onClose={() => setIsScratchpadOpen(false)}
+          />
+        )}
         {isUploadOpen && (
           <UploadModal
             isOpen={isUploadOpen}

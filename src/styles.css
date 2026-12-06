@@ -9868,6 +9868,352 @@ body:has(.modal-overlay) .mobile-floating-island-dock {
   }
 }
 
+/* =========================================================================
+   WARM PAPER STUDY ARCADE THEME (LIGHT PARITY + DARK & SEPIA OVERRIDES)
+   ========================================================================= */
+
+:root {
+  --bg-primary: #faf7f0;
+  --bg-surface: #fffdf8;
+  --bg-surface-elevated: #f3ece0;
+  --bg-glass: rgba(250, 247, 240, 0.92);
+  --bg-glass-card: #fffdf8;
+  --border-subtle: #e5dccb;
+  --accent-indigo: #3b4cca;
+  --text-main: #1c1917;
+  --text-muted: #57534e;
+  --text-dim: #78716c;
+  --shadow-card: 0 12px 28px -20px rgba(28, 25, 23, 0.25);
+  --shadow-card-hover: 0 18px 34px -20px rgba(59, 76, 202, 0.22), 0 0 0 1px rgba(59, 76, 202, 0.12);
+}
+
+/* Subtle dot-grid paper sheet behind main app shell (Light Mode) */
+.app-shell {
+  background-color: var(--bg-primary);
+  background-image: radial-gradient(rgba(120, 113, 108, 0.16) 1.05px, transparent 1.05px);
+  background-size: 22px 22px;
+  color: var(--text-main);
+}
+
+/* Highlighter Scroll Progress Bar */
+.highlighter-scroll-track {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: transparent;
+  z-index: 1250;
+  pointer-events: none;
+}
+
+.highlighter-scroll-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #fde047 0%, #facc15 65%, #3b4cca 100%);
+  box-shadow: 0 1px 8px rgba(250, 204, 21, 0.45);
+  transition: width 140ms ease-out;
+}
+
+/* Tactile Notebook Typography */
+.font-arcade-display {
+  font-family: "Fraunces", "Plus Jakarta Sans", Georgia, serif !important;
+  font-variation-settings: "opsz" 32;
+}
+
+.arcade-hand {
+  font-family: "Caveat", cursive !important;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* Yellow Highlighter Swatch Underline */
+.mark-highlight {
+  position: relative;
+  display: inline-block;
+  z-index: 1;
+  background: linear-gradient(120deg, rgba(253, 224, 71, 0) 0%, rgba(253, 224, 71, 0.72) 10%, rgba(253, 224, 71, 0.62) 92%, rgba(253, 224, 71, 0) 100%);
+  background-repeat: no-repeat;
+  background-size: 100% 42%;
+  background-position: 0 88%;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+/* Ruled Paper Background for Hero Vault Card & Cheat Pad */
+.arcade-notebook-lines {
+  background-color: #fffdf8;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    rgba(59, 76, 202, 0.085) 27px,
+    rgba(59, 76, 202, 0.085) 28px
+  );
+}
+
+/* Tactile Paper Cards & Sticky Pastels */
+.arcade-hero-paper {
+  background: linear-gradient(180deg, rgba(250, 247, 240, 0.75) 0%, rgba(243, 236, 224, 0.45) 100%);
+  border-bottom: 1.5px solid #e5dccb;
+}
+
+.arcade-paper-card {
+  background: #fffdf8 !important;
+  border: 1.5px solid #e5dccb !important;
+  box-shadow: 0 12px 26px -18px rgba(28, 25, 23, 0.28), 0 3px 0 rgba(229, 220, 203, 0.65) !important;
+}
+
+.arcade-sticky-sky {
+  background: #e0f2fe !important;
+  border: 1.5px solid #bae6fd !important;
+  box-shadow: 0 10px 22px -18px rgba(3, 105, 161, 0.25);
+}
+
+.arcade-sticky-sky-box {
+  background: rgba(224, 242, 254, 0.85) !important;
+  border: 1.5px solid #7dd3fc !important;
+  color: #0c4a6e !important;
+}
+
+.arcade-sticky-sun {
+  background: #fef3c7 !important;
+  border: 1.5px solid #fde68a !important;
+  box-shadow: 0 10px 22px -18px rgba(180, 83, 9, 0.24);
+}
+
+.arcade-sticky-badge {
+  background: #fef3c7 !important;
+  border: 1px solid #f59e0b !important;
+  color: #78350f !important;
+  font-weight: 800;
+}
+
+.arcade-highlighter-badge {
+  background: #fde047 !important;
+  color: #1c1917 !important;
+  border: 1.5px solid #ca8a04 !important;
+  transform: rotate(-3deg);
+  box-shadow: 0 3px 0 rgba(161, 98, 7, 0.25);
+}
+
+.arcade-sticky-card-mint {
+  background: #dcfce7 !important;
+  border: 1.5px solid #86efac !important;
+  color: #064e3b !important;
+}
+
+.arcade-sticky-card-sun {
+  background: #fef3c7 !important;
+  border: 1.5px solid #fcd34d !important;
+  color: #78350f !important;
+}
+
+.arcade-sticky-card-sky {
+  background: #e0f2fe !important;
+  border: 1.5px solid #7dd3fc !important;
+  color: #0c4a6e !important;
+}
+
+.arcade-btn-tactile {
+  box-shadow: 0 4px 0 rgba(30, 58, 138, 0.35), 0 10px 20px -10px rgba(59, 76, 202, 0.45) !important;
+  transition: transform 0.14s ease, box-shadow 0.14s ease !important;
+}
+
+.arcade-btn-tactile:active {
+  transform: translateY(2px) !important;
+  box-shadow: 0 2px 0 rgba(30, 58, 138, 0.35) !important;
+}
+
+/* Table View & Footer Paper Polish */
+.notes-table-header {
+  background: #f3ece0;
+  color: var(--text-muted);
+}
+
+.arcade-footer {
+  background: linear-gradient(110deg, #f3ece0 0%, #faf7f0 100%);
+  color: var(--text-muted);
+}
+
+.scratchpad-modal-card {
+  border: 2px solid #f59e0b !important;
+  background: #fffdf8 !important;
+  box-shadow: 0 24px 48px -20px rgba(28, 25, 23, 0.35) !important;
+}
+
+.scratchpad-textarea {
+  color: #1c1917 !important;
+  background-color: #fffdf8 !important;
+  border: 1.5px solid #e5dccb !important;
+}
+
+/* =========================================================================
+   DARK MODE OVERRIDES FOR STUDY ARCADE PAPER & STICKY ELEMENTS
+   ========================================================================= */
+[data-theme="dark"] .app-shell,
+.dark-theme .app-shell {
+  background-color: var(--bg-primary);
+  background-image: radial-gradient(rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+[data-theme="dark"] .arcade-hero-paper,
+.dark-theme .arcade-hero-paper {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.72) 0%, rgba(9, 13, 22, 0.9) 100%);
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+[data-theme="dark"] .mark-highlight,
+.dark-theme .mark-highlight {
+  background: linear-gradient(120deg, rgba(250, 204, 21, 0) 0%, rgba(250, 204, 21, 0.28) 12%, rgba(250, 204, 21, 0.22) 90%, rgba(250, 204, 21, 0) 100%);
+  background-repeat: no-repeat;
+  background-size: 100% 42%;
+  background-position: 0 88%;
+}
+
+[data-theme="dark"] .arcade-notebook-lines,
+.dark-theme .arcade-notebook-lines {
+  background-color: #0f172a;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    rgba(148, 163, 184, 0.1) 27px,
+    rgba(148, 163, 184, 0.1) 28px
+  );
+}
+
+[data-theme="dark"] .arcade-paper-card,
+.dark-theme .arcade-paper-card {
+  background: #0f172a !important;
+  border-color: rgba(148, 163, 184, 0.18) !important;
+  box-shadow: 0 16px 32px -20px rgba(0, 0, 0, 0.85) !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .arcade-command-wrap h1,
+[data-theme="dark"] .arcade-command-wrap h2,
+[data-theme="dark"] .arcade-command-wrap h3,
+[data-theme="dark"] .arcade-command-wrap h4,
+.dark-theme .arcade-command-wrap h1,
+.dark-theme .arcade-command-wrap h2,
+.dark-theme .arcade-command-wrap h3,
+.dark-theme .arcade-command-wrap h4 {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .arcade-sticky-sky,
+[data-theme="dark"] .arcade-sticky-sky-box,
+.dark-theme .arcade-sticky-sky,
+.dark-theme .arcade-sticky-sky-box {
+  background: rgba(14, 116, 144, 0.2) !important;
+  border-color: rgba(56, 189, 248, 0.32) !important;
+  color: #e0f2fe !important;
+}
+
+[data-theme="dark"] .arcade-sticky-sun,
+.dark-theme .arcade-sticky-sun {
+  background: rgba(180, 83, 9, 0.2) !important;
+  border-color: rgba(251, 191, 36, 0.32) !important;
+  color: #fef3c7 !important;
+}
+
+[data-theme="dark"] .arcade-sticky-card-mint,
+.dark-theme .arcade-sticky-card-mint {
+  background: rgba(6, 95, 70, 0.25) !important;
+  border-color: rgba(52, 211, 153, 0.3) !important;
+  color: #d1fae5 !important;
+}
+
+[data-theme="dark"] .arcade-sticky-card-sun,
+.dark-theme .arcade-sticky-card-sun {
+  background: rgba(146, 64, 14, 0.25) !important;
+  border-color: rgba(251, 191, 36, 0.3) !important;
+  color: #fef3c7 !important;
+}
+
+[data-theme="dark"] .arcade-sticky-card-sky,
+.dark-theme .arcade-sticky-card-sky {
+  background: rgba(7, 89, 133, 0.25) !important;
+  border-color: rgba(56, 189, 248, 0.3) !important;
+  color: #e0f2fe !important;
+}
+
+[data-theme="dark"] .arcade-hand,
+.dark-theme .arcade-hand {
+  color: #93c5fd !important;
+}
+
+[data-theme="dark"] .arcade-sticky-sky input,
+.dark-theme .arcade-sticky-sky input {
+  background: #0f172a !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .notes-table-header,
+.dark-theme .notes-table-header {
+  background: #1e293b !important;
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .arcade-footer,
+.dark-theme .arcade-footer {
+  background: #0b1120 !important;
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .scratchpad-modal-card,
+.dark-theme .scratchpad-modal-card {
+  background: #0f172a !important;
+  border-color: rgba(251, 191, 36, 0.45) !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .scratchpad-textarea,
+.dark-theme .scratchpad-textarea {
+  background-color: #0b1120 !important;
+  border-color: rgba(148, 163, 184, 0.24) !important;
+  color: #f8fafc !important;
+}
+
+/* =========================================================================
+   SEPIA EYE-CARE MODE OVERRIDES FOR STUDY ARCADE
+   ========================================================================= */
+[data-theme="sepia"] .app-shell,
+.sepia-theme .app-shell {
+  background-color: #f5ebd6 !important;
+  background-image: radial-gradient(rgba(120, 80, 40, 0.14) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+[data-theme="sepia"] .arcade-hero-paper,
+.sepia-theme .arcade-hero-paper {
+  background: linear-gradient(180deg, rgba(245, 235, 214, 0.8) 0%, rgba(235, 220, 190, 0.55) 100%) !important;
+  border-bottom-color: #dccaa9 !important;
+}
+
+[data-theme="sepia"] .arcade-paper-card,
+[data-theme="sepia"] .arcade-notebook-lines,
+.sepia-theme .arcade-paper-card,
+.sepia-theme .arcade-notebook-lines {
+  background-color: #fbf3e4 !important;
+  border-color: #d8c39e !important;
+}
+
+[data-theme="sepia"] .notes-table-header,
+.sepia-theme .notes-table-header {
+  background: #efe2c8 !important;
+  color: #5c4328 !important;
+}
+
+[data-theme="sepia"] .arcade-footer,
+.sepia-theme .arcade-footer {
+  background: #efe2c8 !important;
+  color: #5c4328 !important;
+}
+
+
 
 
 

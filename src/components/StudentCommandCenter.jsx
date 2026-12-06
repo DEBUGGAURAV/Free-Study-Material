@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   Flame,
   Zap,
@@ -22,10 +22,99 @@ import {
   Check,
   Brain,
   Timer,
+  StickyNote,
+  Repeat,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { playPop, playSuccess } from "../utils/soundEffects";
 import { formatClock } from "../utils/formatUtils";
+import { getReadingProgressSync } from "../utils/readerStudyStore";
 import { TelegramPaperPlane3D, useTelegramCommunity } from "./TelegramCommunityWidgets";
+
+const ARCADE_FLASHCARDS = [
+  {
+    id: "fc-deadlock",
+    subject: "OS • 98% Exam Chance",
+    front: "Which 4 Coffman conditions are required for Deadlock?",
+    back: "Desi Trick M-H-N-C: Mutual Exclusion, Hold & Wait, No Preemption, Circular Wait!",
+  },
+  {
+    id: "fc-acid",
+    subject: "DBMS • 10 Marks",
+    front: "ACID Properties ka 10-second Exam Summary kya hai?",
+    back: "Atomicity (All/Nothing), Consistency (Valid state), Isolation (Zero interference), Durability (Crash-safe commit).",
+  },
+  {
+    id: "fc-bcnf",
+    subject: "DBMS • BCNF Rule",
+    front: "Kaunsi ek condition relation ko 3NF se BCNF banati hai?",
+    back: "Har non-trivial FD (X -> Y) me LHS X hamesha ek Superkey hona chahiye.",
+  },
+  {
+    id: "fc-master",
+    subject: "DAA • Master Theorem",
+    front: "T(n) = 2T(n/2) + n ka time complexity kitna hota hai?",
+    back: "Case 2: a=2, b=2 -> n^(log_2 2) = n matches f(n)=n, isliye T(n) = O(n log n).",
+  },
+];
+
+const POTD_CHALLENGES = [
+  {
+    id: "deadlock",
+    tag: "CAMPUS POTD • UNIVERSITY PYQ (2024, 2022)",
+    prefix: "Q: Which of the following is ",
+    highlight: "NOT",
+    suffix: " one of Coffman's 4 conditions required for Deadlock?",
+    options: [
+      { id: "A", text: "Mutual Exclusion", correct: false },
+      { id: "B", text: "Preemption Allowed", correct: true },
+      { id: "C", text: "Hold and Wait", correct: false },
+      { id: "D", text: "Circular Wait", correct: false },
+    ],
+    explanation:
+      'Deadlock requires "No Preemption" (resources cannot be forcibly taken). If the OS allows preemption, it can break the deadlock cycle!',
+    hint: 'Hint: Coffman\'s 4 conditions yaad karo: M-H-N-C ("No Preemption" zaroori hota hai, "Preemption Allowed" nahi)!',
+  },
+  {
+    id: "bcnf",
+    tag: "DBMS PYQ • NORMALIZATION",
+    prefix: "Q: Every binary relation (only 2 attributes) is ",
+    highlight: "ALWAYS",
+    suffix: " in which highest normal form?",
+    options: [
+      { id: "A", text: "1NF only", correct: false },
+      { id: "B", text: "BCNF", correct: true },
+      { id: "C", text: "2NF only", correct: false },
+      { id: "D", text: "3NF but never BCNF", correct: false },
+    ],
+    explanation:
+      "Any 2-attribute relation R(A,B) can only have FDs A->B, B->A, or trivial FDs — in every case, the determinant is a superkey, guaranteeing BCNF!",
+    hint: "Hint: Sirf 2 attributes (A, B) hain — non-trivial FD ke LHS me ya to A hoga ya B!",
+  },
+  {
+    id: "dijkstra",
+    tag: "DAA PYQ • GRAPH ALGORITHMS",
+    prefix: "Q: Dijkstra's greedy shortest path algorithm ",
+    highlight: "FAILS",
+    suffix: " when the graph has:",
+    options: [
+      { id: "A", text: "Cycles with positive weights", correct: false },
+      { id: "B", text: "Parallel undirected edges", correct: false },
+      { id: "C", text: "Negative-weight edges", correct: true },
+      { id: "D", text: "More than 10 vertices", correct: false },
+    ],
+    explanation:
+      "Greedy Dijkstra permanently locks the minimum vertex assuming path weights never decrease later. Negative edges violate this invariant — use Bellman-Ford!",
+    hint: "Hint: Greedy choice assumes adding an edge never reduces total distance.",
+  },
+];
+
+const INITIAL_CHECKLIST = [
+  { id: "c1", label: "OS Unit 3: Deadlock & Memory", done: false },
+  { id: "c2", label: "DBMS Unit 4: BCNF & 2PL", done: false },
+  { id: "c3", label: "CN Unit 2: Subnetting PYQs", done: false },
+];
 
 // Offline Web Audio Synthesizer for Deep Study Focus (Pink Noise Gentle Rain)
 function createAmbientAudio() {
@@ -109,12 +198,22 @@ export default function StudentCommandCenter({
   onOpenAiStudyPod,
   onOpenUpload,
   onBrowseMaterials,
+  onOpenScratchpad,
 }) {
   const { enabled: telegramEnabled, url: telegramUrl, handle: telegramHandle } = useTelegramCommunity();
   const [streakCount, setStreakCount] = useState(19);
   const [xpPoints, setXpPoints] = useState(1450);
+  const [xpBurst, setXpBurst] = useState(null);
   const [aiPromptText, setAiPromptText] = useState("");
-  const [activeHostelPeers, setActiveHostelPeers] = useState(6);
+  const [quickTrickReply, setQuickTrickReply] = useState("");
+  const [activeHostelPeers] = useState(6);
+
+  // Flip Flashcard Mini Arcade State
+  const [cardIdx, setCardIdx] = useState(0);
+  const [cardFlipped, setCardFlipped] = useState(false);
+
+  // Interactive Sprint Checklist State
+  const [sprintChecklist, setSprintChecklist] = useState(INITIAL_CHECKLIST);
 
   // Pomodoro Focus Timer State
   const [pomoSeconds, setPomoSeconds] = useState(25 * 60);
@@ -123,11 +222,29 @@ export default function StudentCommandCenter({
   const [isAmbientSoundOn, setIsAmbientSoundOn] = useState(false);
   const ambientAudioRef = useRef(null);
 
-  // Campus POTD State
+  // Multi-Question Campus POTD State
+  const [potdIndex, setPotdIndex] = useState(0);
   const [potdSelected, setPotdSelected] = useState(null);
   const [potdAnswered, setPotdAnswered] = useState(false);
   const [potdIsCorrect, setPotdIsCorrect] = useState(false);
   const [potdShowHint, setPotdShowHint] = useState(false);
+
+  const awardXp = useCallback((amount) => {
+    const val = Number(amount) || 0;
+    if (!val) return;
+    setXpPoints((prev) => {
+      const next = prev + val;
+      try { localStorage.setItem("fsm_swipe_xp", String(next)); } catch (_) {}
+      return next;
+    });
+    setXpBurst(val);
+  }, []);
+
+  useEffect(() => {
+    if (xpBurst === null) return;
+    const t = setTimeout(() => setXpBurst(null), 1600);
+    return () => clearTimeout(t);
+  }, [xpBurst]);
 
   // Sync with localStorage
   useEffect(() => {
@@ -155,7 +272,7 @@ export default function StudentCommandCenter({
     };
   }, []);
 
-  // Pomodoro Interval Timer
+  // Pomodoro Interval Timer (+30 XP when focus completes)
   useEffect(() => {
     let interval = null;
     if (isPomoRunning && pomoSeconds > 0) {
@@ -165,6 +282,7 @@ export default function StudentCommandCenter({
     } else if (pomoSeconds === 0 && isPomoRunning) {
       playSuccess();
       if (pomoMode === "focus") {
+        awardXp(30);
         setPomoMode("break");
         setPomoSeconds(5 * 60);
       } else {
@@ -174,7 +292,7 @@ export default function StudentCommandCenter({
       setIsPomoRunning(false);
     }
     return () => clearInterval(interval);
-  }, [isPomoRunning, pomoSeconds, pomoMode]);
+  }, [isPomoRunning, pomoSeconds, pomoMode, awardXp]);
 
   const togglePomodoro = () => {
     playPop();
@@ -201,15 +319,12 @@ export default function StudentCommandCenter({
     }
   };
 
-  // Format seconds to MM:SS
   const formatTime = formatClock;
 
-  // Compute student level from XP
   const studentLevel = useMemo(() => {
     return Math.max(1, Math.floor(xpPoints / 180) + 1);
   }, [xpPoints]);
 
-  // Find recent / continue reading note from notes array or localStorage
   const continueReadingNote = useMemo(() => {
     try {
       const lastId = localStorage.getItem("fsm_last_read_note_id");
@@ -240,14 +355,24 @@ export default function StudentCommandCenter({
     };
   }, [notes]);
 
+  const savedReaderProgress = useMemo(
+    () => getReadingProgressSync(continueReadingNote?.id),
+    [continueReadingNote?.id]
+  );
+
+  const resumeTargetPage = savedReaderProgress?.lastPage > 1 ? savedReaderProgress.lastPage : 34;
+
   const readingProgress = useMemo(() => {
+    if (savedReaderProgress?.numPages > 0 && savedReaderProgress?.lastPage >= 1) {
+      return Math.min(100, Math.round((savedReaderProgress.lastPage / savedReaderProgress.numPages) * 100));
+    }
     return 74 + ((streakCount * 3) % 18);
-  }, [streakCount]);
+  }, [savedReaderProgress, streakCount]);
 
   const handleResumeReading = () => {
     playSuccess();
     if (onOpenPreview && continueReadingNote) {
-      onOpenPreview(continueReadingNote, 34);
+      onOpenPreview(continueReadingNote, resumeTargetPage);
     }
   };
 
@@ -261,22 +386,26 @@ export default function StudentCommandCenter({
     setAiPromptText("");
   };
 
-  const handleSelectPotdOption = (optionId) => {
+  const triggerInstantTrick = (label, trickText) => {
+    playPop();
+    setAiPromptText(label);
+    setQuickTrickReply(trickText);
+  };
+
+  const currentPotd = POTD_CHALLENGES[potdIndex % POTD_CHALLENGES.length];
+
+  const handleSelectPotdOption = (option) => {
     if (potdAnswered) return;
-    setPotdSelected(optionId);
-    if (optionId === "B") {
+    setPotdSelected(option.id);
+    if (option.correct) {
       playSuccess();
       setPotdIsCorrect(true);
       setPotdAnswered(true);
       setPotdShowHint(false);
-      setXpPoints((prev) => {
-        const nextXp = prev + 50;
-        try {
-          localStorage.setItem("fsm_swipe_xp", String(nextXp));
-          localStorage.setItem("fsm_potd_deadlock_solved", "true");
-        } catch (_) {}
-        return nextXp;
-      });
+      awardXp(50);
+      if (currentPotd.id === "deadlock") {
+        try { localStorage.setItem("fsm_potd_deadlock_solved", "true"); } catch (_) {}
+      }
     } else {
       playPop();
       setPotdIsCorrect(false);
@@ -284,13 +413,33 @@ export default function StudentCommandCenter({
     }
   };
 
+  const switchPotd = (delta) => {
+    playPop();
+    setPotdSelected(null);
+    setPotdAnswered(false);
+    setPotdIsCorrect(false);
+    setPotdShowHint(false);
+    setPotdIndex((prev) => (prev + delta + POTD_CHALLENGES.length) % POTD_CHALLENGES.length);
+  };
+
+  const toggleSprintUnit = (id) => {
+    playPop();
+    setSprintChecklist((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        if (!item.done) awardXp(15);
+        return { ...item, done: !item.done };
+      })
+    );
+  };
+
+  const activeFlashcard = ARCADE_FLASHCARDS[cardIdx % ARCADE_FLASHCARDS.length];
   const studentName = currentUser?.name?.split(" ")[0] || "Scholar";
   const studentCollege = currentUser?.college || "Academic Institute";
   const studentCourse = currentUser?.year || "B.Tech CSE • 5th Sem";
 
   return (
-    <section className="student-command-center-section" style={{ position: "relative", overflow: "hidden", padding: "20px 0 32px" }}>
-      {/* Ambient background glows */}
+    <section className="student-command-center-section arcade-command-wrap" style={{ position: "relative", overflow: "hidden", padding: "18px 0 28px" }}>
       <div className="ambient-aurora-mesh" aria-hidden="true" style={{ pointerEvents: "none" }}>
         <div className="aurora-orb aurora-orb-indigo" style={{ top: "-10%", left: "15%", opacity: 0.12 }} />
         <div className="aurora-orb aurora-orb-cyan" style={{ top: "10%", right: "10%", opacity: 0.1 }} />
@@ -298,8 +447,7 @@ export default function StudentCommandCenter({
       </div>
 
       <div className="command-center-layout" style={{ maxWidth: "1280px", margin: "0 auto", padding: "0 16px", position: "relative", zIndex: 1 }}>
-        
-        {/* ROW 1: HEADER & 3D TELEMETRY TILES */}
+        {/* ROW 1: HEADER & TACTILE TELEMETRY DOCK */}
         <div
           className="command-header-row"
           style={{
@@ -307,13 +455,11 @@ export default function StudentCommandCenter({
             alignItems: "center",
             justifyContent: "space-between",
             flexWrap: "wrap",
-            gap: "18px",
-            marginBottom: "22px",
+            gap: "16px",
+            marginBottom: "20px",
           }}
         >
-          {/* Student Welcome & 3D Orbit Avatar */}
           <div style={{ display: "flex", alignItems: "center", gap: "16px", minWidth: "280px" }}>
-            {/* 3D Rotating Golden Orbit Ring Avatar */}
             <div
               className="student-avatar-orbit-3d"
               style={{
@@ -326,7 +472,6 @@ export default function StudentCommandCenter({
                 flexShrink: 0,
               }}
             >
-              {/* Outer Golden Orbit Ring */}
               <div
                 style={{
                   position: "absolute",
@@ -334,17 +479,14 @@ export default function StudentCommandCenter({
                   borderRadius: "50%",
                   border: "2.5px dashed #f59e0b",
                   animation: "orbitSpin 12s linear infinite",
-                  boxShadow: "0 0 16px rgba(245, 158, 11, 0.35)",
                 }}
               />
-              {/* Inner Avatar Sphere */}
               <div
                 style={{
                   width: "52px",
                   height: "52px",
                   borderRadius: "50%",
-                  background: "linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%)",
-                  boxShadow: "0 6px 16px rgba(79, 70, 229, 0.4), inset 0 2px 2px rgba(255, 255, 255, 0.7)",
+                  background: "linear-gradient(135deg, #3b4cca 0%, #06b6d4 100%)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -355,63 +497,68 @@ export default function StudentCommandCenter({
               >
                 {studentName ? studentName[0].toUpperCase() : "G"}
               </div>
-              {/* Level Chip */}
               <span
                 style={{
                   position: "absolute",
                   bottom: "-4px",
                   right: "-4px",
-                  background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                  color: "#000000",
+                  background: "#fde047",
+                  color: "#1c1917",
                   fontSize: "0.66rem",
                   fontWeight: 900,
                   padding: "2px 6px",
                   borderRadius: "999px",
                   border: "1.5px solid #ffffff",
-                  boxShadow: "0 2px 6px rgba(0, 0, 0, 0.2)",
                 }}
               >
                 LVL {studentLevel}
               </span>
             </div>
 
-            {/* Greeting & Subtext */}
             <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <h1 style={{ fontSize: "1.55rem", fontWeight: 900, color: "#0f172a", margin: 0, letterSpacing: "-0.02em" }}>
-                  Welcome back, {studentName}! 🚀
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", position: "relative" }}>
+                <h1 className="font-arcade-display" style={{ fontSize: "1.6rem", fontWeight: 800, color: "#1c1917", margin: 0 }}>
+                  Welcome back, <span className="mark-highlight">{studentName}</span>!
                 </h1>
                 <span
                   style={{
-                    background: "linear-gradient(135deg, #e0e7ff, #f5f3ff)",
-                    border: "1px solid #c7d2fe",
-                    color: "#4338ca",
-                    fontSize: "0.72rem",
+                    position: "relative",
+                    background: "#fef3c7",
+                    border: "1px solid #f59e0b",
+                    color: "#92400e",
+                    fontSize: "0.74rem",
                     fontWeight: 800,
-                    padding: "3px 9px",
+                    padding: "3px 10px",
                     borderRadius: "999px",
                   }}
                 >
-                  Level {studentLevel} Scholar • {xpPoints} XP
+                  Level {studentLevel} • {xpPoints.toLocaleString()} XP
+                  {xpBurst !== null && (
+                    <span
+                      style={{
+                        position: "absolute",
+                        top: "-18px",
+                        right: "-8px",
+                        background: "#16a34a",
+                        color: "#ffffff",
+                        fontSize: "0.7rem",
+                        fontWeight: 900,
+                        padding: "2px 7px",
+                        borderRadius: "999px",
+                      }}
+                    >
+                      +{xpBurst} XP
+                    </span>
+                  )}
                 </span>
               </div>
-              <p style={{ margin: "4px 0 0", fontSize: "0.86rem", color: "#64748b", fontWeight: 600 }}>
+              <p style={{ margin: "4px 0 0", fontSize: "0.86rem", color: "#57534e", fontWeight: 600 }}>
                 {studentCourse} • {studentCollege}
               </p>
             </div>
           </div>
 
-          {/* 3D Telemetry Stats Dock */}
-          <div
-            className="command-telemetry-dock"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "12px",
-              flexWrap: "wrap",
-            }}
-          >
-            {/* 1. 3D Flame Streak Card */}
+          <div className="command-telemetry-dock" style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
             <div
               className="telemetry-tile tile-amber-3d"
               onClick={onOpenSwipeToRevise}
@@ -419,40 +566,25 @@ export default function StudentCommandCenter({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "10px",
-                padding: "8px 16px",
+                padding: "8px 14px",
                 borderRadius: "16px",
-                background: "linear-gradient(145deg, #ffffff, #fffbeb)",
+                background: "#fef3c7",
                 border: "1.5px solid #fde68a",
-                boxShadow: "0 6px 18px -2px rgba(245, 158, 11, 0.22), inset 0 2px 2px #ffffff",
                 cursor: "pointer",
-                transition: "transform 0.2s ease",
               }}
               title="Click to Revise & Boost Daily Streak"
             >
-              <div
-                className="icon-3d-amber"
-                style={{
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "10px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <Flame size={18} color="#d97706" fill="#f59e0b" />
-              </div>
+              <Flame size={18} color="#d97706" fill="#f59e0b" />
               <div>
-                <div style={{ fontSize: "0.86rem", fontWeight: 900, color: "#92400e", lineHeight: 1.2 }}>
+                <div style={{ fontSize: "0.84rem", fontWeight: 900, color: "#92400e", lineHeight: 1.2 }}>
                   {streakCount} Day Streak
                 </div>
-                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#b45309" }}>
-                  Campus Rank #3 • 420 XP Today
+                <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#b45309" }}>
+                  Campus Rank #3
                 </div>
               </div>
             </div>
 
-            {/* 2. 3D Hostel AirDrop Mesh Card */}
             <div
               className="telemetry-tile tile-emerald-3d"
               onClick={onOpenAirDrop}
@@ -460,99 +592,98 @@ export default function StudentCommandCenter({
                 display: "inline-flex",
                 alignItems: "center",
                 gap: "10px",
-                padding: "8px 16px",
+                padding: "8px 14px",
                 borderRadius: "16px",
-                background: "linear-gradient(145deg, #ffffff, #ecfdf5)",
+                background: "#dcfce7",
                 border: "1.5px solid #a7f3d0",
-                boxShadow: "0 6px 18px -2px rgba(16, 185, 129, 0.22), inset 0 2px 2px #ffffff",
                 cursor: "pointer",
-                transition: "transform 0.2s ease",
               }}
               title="Campus AirDrop: Peer-to-Peer Zero-Internet Offline Transfer"
             >
-              <div
-                className="icon-3d-emerald"
-                style={{
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "10px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  position: "relative",
-                }}
-              >
-                <Zap size={18} color="#059669" />
-              </div>
+              <Zap size={18} color="#059669" />
               <div>
-                <div style={{ fontSize: "0.86rem", fontWeight: 900, color: "#065f46", lineHeight: 1.2 }}>
+                <div style={{ fontSize: "0.84rem", fontWeight: 900, color: "#065f46", lineHeight: 1.2 }}>
                   {activeHostelPeers} Peers Active
                 </div>
-                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#047857" }}>
-                  AirDrop P2P Mesh • 0 KB Data
+                <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#047857" }}>
+                  AirDrop P2P Mesh
                 </div>
               </div>
             </div>
 
-            {/* 3. 3D Cloud Cluster Health Pill */}
+            {onOpenScratchpad && (
+              <button
+                type="button"
+                className="telemetry-tile tile-cyan-3d"
+                onClick={onOpenScratchpad}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "8px 14px",
+                  borderRadius: "16px",
+                  background: "#e0f2fe",
+                  border: "1.5px solid #bae6fd",
+                  cursor: "pointer",
+                }}
+                title="Open Quick Exam Formula Cheat Pad"
+              >
+                <StickyNote size={17} color="#0284c7" />
+                <div style={{ textAlign: "left" }}>
+                  <div style={{ fontSize: "0.84rem", fontWeight: 900, color: "#0369a1", lineHeight: 1.2 }}>
+                    Cheat Pad
+                  </div>
+                  <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0284c7" }}>
+                    Quick Formulas
+                  </div>
+                </div>
+              </button>
+            )}
+
             <div
               className="telemetry-tile tile-cyan-3d"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "10px",
-                padding: "8px 16px",
+                gap: "8px",
+                padding: "8px 14px",
                 borderRadius: "16px",
-                background: "linear-gradient(145deg, #ffffff, #f0fdfa)",
-                border: "1.5px solid #99f6e4",
-                boxShadow: "0 6px 18px -2px rgba(13, 148, 136, 0.2), inset 0 2px 2px #ffffff",
+                background: "#fffdf8",
+                border: "1.5px solid #e5dccb",
               }}
               title="Global Edge + 3-Node Triple Failover Active"
             >
-              <div
-                className="icon-3d-cyan"
-                style={{
-                  width: "32px",
-                  height: "32px",
-                  borderRadius: "10px",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <TrendingUp size={16} color="#0891b2" />
-              </div>
+              <TrendingUp size={16} color="#0891b2" />
               <div>
-                <div style={{ fontSize: "0.86rem", fontWeight: 900, color: "#115e59", lineHeight: 1.2 }}>
-                  3-Node Global Edge
+                <div style={{ fontSize: "0.82rem", fontWeight: 900, color: "#1c1917", lineHeight: 1.2 }}>
+                  3-Node Edge
                 </div>
-                <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#0f766e" }}>
-                  0.4ms Edge Latency • 100% Up
+                <div style={{ fontSize: "0.68rem", fontWeight: 700, color: "#0f766e" }}>
+                  0.4ms • Online
                 </div>
               </div>
             </div>
           </div>
         </div>
 
-        {/* ROW 2: TWO-COLUMN FLAGSHIP MATRIX (Continue Learning + Today's Swipe-to-Revise) */}
+        {/* ROW 2: FLAGSHIP BENTO MATRIX (Continue Learning + Interactive Flip Card / Swipe Deck) */}
         <div
           className="command-matrix-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))",
-            gap: "20px",
-            marginBottom: "20px",
+            gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+            gap: "18px",
+            marginBottom: "18px",
           }}
         >
-          {/* COLUMN 1: CONTINUE LEARNING (Last Read Bookmark) */}
+          {/* COLUMN 1: CONTINUE LEARNING (Sticky Sky Card) */}
           <div
-            className="command-center-card continue-reading-card"
+            className="command-center-card continue-reading-card arcade-sticky-sky"
             style={{
-              background: "#ffffff",
-              borderRadius: "24px",
-              border: "1.5px solid #e2e8f0",
+              background: "#e0f2fe",
+              borderRadius: "26px",
+              border: "1.5px solid #bae6fd",
               padding: "22px",
-              boxShadow: "0 10px 30px -8px rgba(15, 23, 42, 0.08), inset 0 1px 1px #ffffff",
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
@@ -560,18 +691,16 @@ export default function StudentCommandCenter({
               overflow: "hidden",
             }}
           >
-            <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: "4px", background: "linear-gradient(90deg, #0284c7, #06b6d4, #10b981)" }} />
-
             <div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
                 <span
                   style={{
-                    background: "rgba(2, 132, 199, 0.1)",
+                    background: "rgba(255, 255, 255, 0.85)",
                     border: "1px solid rgba(2, 132, 199, 0.25)",
                     color: "#0369a1",
                     fontSize: "0.72rem",
                     fontWeight: 800,
-                    padding: "3px 10px",
+                    padding: "4px 10px",
                     borderRadius: "999px",
                     display: "inline-flex",
                     alignItems: "center",
@@ -582,25 +711,24 @@ export default function StudentCommandCenter({
                   <span>CONTINUE LEARNING</span>
                 </span>
 
-                <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#0284c7" }}>
-                  {readingProgress}% Completed
+                <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#0369a1" }}>
+                  {readingProgress}% • Pg {resumeTargetPage}
                 </span>
               </div>
 
-              <h2 style={{ fontSize: "1.18rem", fontWeight: 900, color: "#0f172a", margin: "0 0 6px", lineHeight: 1.35 }}>
+              <h2 className="font-arcade-display" style={{ fontSize: "1.28rem", fontWeight: 800, color: "#0f172a", margin: "0 0 6px", lineHeight: 1.28 }}>
                 {continueReadingNote.title}
               </h2>
-              <p style={{ margin: "0 0 16px", fontSize: "0.82rem", color: "#64748b", fontWeight: 600 }}>
+              <p style={{ margin: "0 0 14px", fontSize: "0.82rem", color: "#334155", fontWeight: 600 }}>
                 {continueReadingNote.subject} • Solved Lecture Notes &amp; Visual Diagrams
               </p>
 
-              {/* Progress Bar */}
-              <div className="continue-progress-track" style={{ width: "100%", height: "8px", background: "#f1f5f9", borderRadius: "999px", overflow: "hidden", marginBottom: "20px" }}>
+              <div className="continue-progress-track" style={{ width: "100%", height: "8px", background: "rgba(255,255,255,0.7)", borderRadius: "999px", overflow: "hidden", marginBottom: "16px" }}>
                 <div
                   style={{
                     width: `${readingProgress}%`,
                     height: "100%",
-                    background: "linear-gradient(90deg, #0284c7, #06b6d4, #10b981)",
+                    background: "linear-gradient(90deg, #0284c7, #3b4cca)",
                     borderRadius: "999px",
                     transition: "width 0.4s ease",
                   }}
@@ -608,7 +736,6 @@ export default function StudentCommandCenter({
               </div>
             </div>
 
-            {/* Resume Button */}
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <button
                 type="button"
@@ -616,13 +743,13 @@ export default function StudentCommandCenter({
                 onClick={handleResumeReading}
                 style={{
                   flex: 1,
-                  padding: "11px 20px",
-                  fontSize: "0.88rem",
+                  padding: "10px 18px",
+                  fontSize: "0.86rem",
                   justifyContent: "center",
-                  background: "linear-gradient(135deg, #0284c7 0%, #2563eb 50%, #4f46e5 100%)",
+                  background: "linear-gradient(135deg, #3b4cca 0%, #0284c7 100%)",
                 }}
               >
-                <span>⚡ Resume 0ms Reader (Page 34)</span>
+                <span>⚡ Resume Reader (Page {resumeTargetPage})</span>
                 <ArrowRight size={16} />
               </button>
 
@@ -632,31 +759,30 @@ export default function StudentCommandCenter({
                 onClick={onBrowseMaterials}
                 title="Explore Full Syllabus"
                 style={{
-                  width: "44px",
-                  height: "44px",
+                  width: "42px",
+                  height: "42px",
                   borderRadius: "14px",
-                  background: "#f8fafc",
-                  border: "1.5px solid #e2e8f0",
+                  background: "#ffffff",
+                  border: "1.5px solid #bae6fd",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   cursor: "pointer",
                 }}
               >
-                <Compass size={18} color="#475569" />
+                <Compass size={18} color="#0369a1" />
               </button>
             </div>
           </div>
 
-          {/* COLUMN 2: TODAY'S SWIPE-TO-REVISE (STUDY TINDER MINI DECK) */}
+          {/* COLUMN 2: INTERACTIVE FLIP CARD + STUDY TINDER DECK */}
           <div
-            className="command-center-card swipe-deck-widget"
+            className="command-center-card swipe-deck-widget arcade-paper-card"
             style={{
-              background: "#ffffff",
-              borderRadius: "24px",
-              border: "1.5px solid #fde68a",
+              background: "#fffdf8",
+              borderRadius: "26px",
+              border: "1.5px solid #e5dccb",
               padding: "22px",
-              boxShadow: "0 10px 30px -8px rgba(245, 158, 11, 0.12), inset 0 1px 1px #ffffff",
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
@@ -664,113 +790,137 @@ export default function StudentCommandCenter({
               overflow: "hidden",
             }}
           >
-            <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: "4px", background: "linear-gradient(90deg, #f59e0b, #ec4899, #6366f1)" }} />
-
             <div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
                 <span
                   style={{
-                    background: "rgba(245, 158, 11, 0.12)",
-                    border: "1px solid rgba(245, 158, 11, 0.35)",
-                    color: "#b45309",
+                    background: "#fef3c7",
+                    border: "1px solid #f59e0b",
+                    color: "#92400e",
                     fontSize: "0.72rem",
                     fontWeight: 800,
-                    padding: "3px 10px",
+                    padding: "4px 10px",
                     borderRadius: "999px",
                     display: "inline-flex",
                     alignItems: "center",
                     gap: "5px",
                   }}
                 >
-                  <Flame size={13} color="#f59e0b" fill="#f59e0b" />
-                  <span>STUDY TINDER • SWIPE-TO-REVISE</span>
+                  <Flame size={13} color="#d97706" fill="#f59e0b" />
+                  <span>QUICK FLIP ARCADE • {activeFlashcard.subject}</span>
                 </span>
 
-                <span className="swipe-cards-left-badge" style={{ fontSize: "0.72rem", fontWeight: 800, color: "#92400e", background: "#fef3c7", padding: "2px 8px", borderRadius: "6px" }}>
-                  3 Cards Left
+                <span className="swipe-cards-left-badge" style={{ fontSize: "0.72rem", fontWeight: 800, color: "#78350f", background: "#fef3c7", padding: "2px 8px", borderRadius: "999px" }}>
+                  {(cardIdx % ARCADE_FLASHCARDS.length) + 1}/{ARCADE_FLASHCARDS.length}
                 </span>
               </div>
 
-              {/* Mini Card Preview Stack */}
+              {/* Click-to-flip Flashcard */}
               <div
                 className="command-center-mini-preview"
-                style={{
-                  background: "linear-gradient(145deg, #f8fafc, #ffffff)",
-                  borderRadius: "16px",
-                  border: "1.5px solid #e2e8f0",
-                  padding: "14px 16px",
-                  marginBottom: "16px",
-                  boxShadow: "0 4px 12px rgba(0, 0, 0, 0.04)",
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  playPop();
+                  setCardFlipped((f) => !f);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") setCardFlipped((f) => !f);
+                }}
+                style={{
+                  background: cardFlipped ? "#dcfce7" : "#faf7f0",
+                  borderRadius: "16px",
+                  border: cardFlipped ? "1.5px dashed #16a34a" : "1.5px dashed #d6cbb8",
+                  padding: "14px 16px",
+                  marginBottom: "12px",
+                  cursor: "pointer",
+                  minHeight: "94px",
+                  display: "flex",
+                  flexDirection: "column",
+                  justifyContent: "center",
+                  transition: "background 0.2s ease",
+                }}
+                title="Tap to flip answer!"
               >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
-                  <span className="swipe-subject-pill" style={{ fontSize: "0.72rem", fontWeight: 800, color: "#4338ca", background: "#e0e7ff", padding: "2px 8px", borderRadius: "999px" }}>
-                    B.Tech CSE • Sem 4
-                  </span>
-                  <span className="swipe-chance-tag" style={{ fontSize: "0.7rem", fontWeight: 800, color: "#d97706" }}>
-                    🔥 98% Exam Chance
-                  </span>
+                <div style={{ fontSize: "0.66rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: cardFlipped ? "#166534" : "#3b4cca", marginBottom: "4px" }}>
+                  {cardFlipped ? "💡 Exam Answer (Tap to flip back)" : "Tap Card to Reveal Answer"}
                 </div>
-                <h4 className="swipe-card-question" style={{ fontSize: "0.96rem", fontWeight: 900, color: "#0f172a", margin: "0 0 6px" }}>
-                  Which 4 Coffman conditions are required for Deadlock?
+                <h4 className="swipe-card-question" style={{ fontSize: "0.94rem", fontWeight: 800, color: "#1c1917", margin: 0, lineHeight: 1.4 }}>
+                  {cardFlipped ? activeFlashcard.back : activeFlashcard.front}
                 </h4>
-                <p className="swipe-card-trick" style={{ margin: 0, fontSize: "0.78rem", color: "#64748b", fontWeight: 600 }}>
-                  💡 Desi Trick: &quot;M-H-N-C: Mera Hostel Nahi Chala&quot;
-                </p>
               </div>
             </div>
 
-            {/* Launch Swipe Revision Button */}
-            <button
-              type="button"
-              className="btn-download-3d"
-              onClick={onOpenSwipeToRevise}
-              style={{
-                width: "100%",
-                padding: "11px 20px",
-                fontSize: "0.88rem",
-                justifyContent: "center",
-                background: "linear-gradient(135deg, #f59e0b 0%, #ea580c 50%, #dc2626 100%)",
-                boxShadow: "0 6px 18px -2px rgba(234, 88, 12, 0.4), inset 0 1.5px 1px #ffffff",
-              }}
-            >
-              <span>🔥 Start Thumb Swipe Revision (+15 XP)</span>
-              <ArrowRight size={16} />
-            </button>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  playPop();
+                  setCardFlipped((f) => !f);
+                }}
+                className="btn-secondary"
+                style={{ padding: "8px 12px", fontSize: "0.78rem", display: "inline-flex", alignItems: "center", gap: "5px" }}
+              >
+                <Repeat size={13} /> Flip
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playSuccess();
+                  awardXp(15);
+                  setCardFlipped(false);
+                  setCardIdx((i) => (i + 1) % ARCADE_FLASHCARDS.length);
+                }}
+                className="btn-secondary"
+                style={{ padding: "8px 12px", fontSize: "0.78rem", fontWeight: 800, color: "#166534" }}
+              >
+                Got It (+15 XP)
+              </button>
+              <button
+                type="button"
+                className="btn-download-3d"
+                onClick={onOpenSwipeToRevise}
+                style={{
+                  flex: 1,
+                  padding: "9px 14px",
+                  fontSize: "0.82rem",
+                  justifyContent: "center",
+                  background: "linear-gradient(135deg, #f59e0b 0%, #ea580c 100%)",
+                }}
+              >
+                <span>🔥 Full Swipe Deck</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* ROW 3: EXAM COUNTDOWN RADAR + HOSTEL FOCUS POMODORO POD */}
+        {/* ROW 3: EXAM RADAR + CHECKLIST & FOCUS POMODORO */}
         <div
           className="command-radar-grid"
           style={{
             display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))",
-            gap: "20px",
-            marginBottom: "20px",
+            gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))",
+            gap: "18px",
+            marginBottom: "18px",
           }}
         >
-          {/* WIDGET 1: PARIKSHA RADAR & SYLLABUS COMPLETION */}
+          {/* WIDGET 1: EXAM RADAR + INTERACTIVE CHECKLIST */}
           <div
-            className="command-center-card exam-radar-widget"
+            className="command-center-card exam-radar-widget arcade-paper-card"
             style={{
-              background: "#ffffff",
-              borderRadius: "24px",
-              border: "1.5px solid #cbd5e1",
+              background: "#fffdf8",
+              borderRadius: "26px",
+              border: "1.5px solid #e5dccb",
               padding: "22px",
-              boxShadow: "0 10px 30px -8px rgba(15, 23, 42, 0.08), inset 0 1px 1px #ffffff",
-              position: "relative",
-              overflow: "hidden",
             }}
           >
-            <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: "4px", background: "linear-gradient(90deg, #ec4899, #8b5cf6, #3b82f6)" }} />
-
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
               <span
                 style={{
-                  background: "rgba(236, 72, 153, 0.1)",
-                  border: "1px solid rgba(236, 72, 153, 0.25)",
-                  color: "#be185d",
+                  background: "#ffe4e6",
+                  border: "1px solid #fecdd3",
+                  color: "#be123c",
                   fontSize: "0.72rem",
                   fontWeight: 800,
                   padding: "3px 10px",
@@ -780,16 +930,16 @@ export default function StudentCommandCenter({
                   gap: "5px",
                 }}
               >
-                <Target size={13} color="#ec4899" />
+                <Target size={13} color="#e11d48" />
                 <span>EXAM RADAR • SEMESTER FINALS</span>
               </span>
 
               <span
                 className="exam-countdown-badge"
                 style={{
-                  fontSize: "0.74rem",
-                  fontWeight: 900,
-                  color: "#e11d48",
+                  fontSize: "0.72rem",
+                  fontWeight: 800,
+                  color: "#be123c",
                   background: "#ffe4e6",
                   padding: "3px 9px",
                   borderRadius: "999px",
@@ -803,44 +953,57 @@ export default function StudentCommandCenter({
               </span>
             </div>
 
-            <h3 style={{ fontSize: "1.1rem", fontWeight: 900, color: "#0f172a", margin: "0 0 14px" }}>
-              Target: 8.5+ CGPA Syllabus Tracker
+            <h3 className="font-arcade-display" style={{ fontSize: "1.18rem", fontWeight: 800, color: "#1c1917", margin: "0 0 12px" }}>
+              Target: 8.5+ CGPA Syllabus &amp; Sprint Checklist
             </h3>
 
-            {/* Subject Completion Bars */}
-            <div style={{ display: "flex", flexDirection: "column", gap: "10px", marginBottom: "16px" }}>
-              {/* OS */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "12px" }}>
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", fontWeight: 700, marginBottom: "3px" }}>
                   <span className="exam-radar-sub-name" style={{ color: "#334155" }}>Operating Systems</span>
-                  <span style={{ color: "#059669", fontWeight: 800 }}>84% • 🔥 On Track</span>
+                  <span style={{ color: "#059669", fontWeight: 800 }}>84% • On Track</span>
                 </div>
-                <div className="exam-radar-track" style={{ height: "6px", background: "#f1f5f9", borderRadius: "999px", overflow: "hidden" }}>
+                <div className="exam-radar-track" style={{ height: "6px", background: "#f3ece0", borderRadius: "999px", overflow: "hidden" }}>
                   <div style={{ width: "84%", height: "100%", background: "#10b981", borderRadius: "999px" }} />
                 </div>
               </div>
 
-              {/* DBMS */}
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
-                  <span className="exam-radar-sub-name" style={{ color: "#334155" }}>Database Management (DBMS)</span>
-                  <span style={{ color: "#2563eb", fontWeight: 800 }}>72% • ⚡ Moderate</span>
-                </div>
-                <div className="exam-radar-track" style={{ height: "6px", background: "#f1f5f9", borderRadius: "999px", overflow: "hidden" }}>
-                  <div style={{ width: "72%", height: "100%", background: "#3b82f6", borderRadius: "999px" }} />
-                </div>
-              </div>
-
-              {/* CN */}
-              <div>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.76rem", fontWeight: 700, marginBottom: "3px" }}>
                   <span className="exam-radar-sub-name" style={{ color: "#334155" }}>Computer Networks</span>
-                  <span style={{ color: "#dc2626", fontWeight: 900 }}>48% • ⚠️ Revision Due!</span>
+                  <span style={{ color: "#dc2626", fontWeight: 800 }}>48% • Revision Due!</span>
                 </div>
-                <div className="exam-radar-track" style={{ height: "6px", background: "#f1f5f9", borderRadius: "999px", overflow: "hidden" }}>
+                <div className="exam-radar-track" style={{ height: "6px", background: "#f3ece0", borderRadius: "999px", overflow: "hidden" }}>
                   <div style={{ width: "48%", height: "100%", background: "#ef4444", borderRadius: "999px" }} />
                 </div>
               </div>
+            </div>
+
+            {/* Interactive Unit Sprint Checkboxes */}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "14px" }}>
+              {sprintChecklist.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => toggleSprintUnit(item.id)}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "5px",
+                    padding: "5px 10px",
+                    borderRadius: "999px",
+                    fontSize: "0.72rem",
+                    fontWeight: 700,
+                    border: item.done ? "1px solid #16a34a" : "1px solid #d6cbb8",
+                    background: item.done ? "#dcfce7" : "#faf7f0",
+                    color: item.done ? "#166534" : "#44403c",
+                    cursor: "pointer",
+                  }}
+                >
+                  <CheckCircle2 size={12} color={item.done ? "#16a34a" : "#78716c"} />
+                  <span style={{ textDecoration: item.done ? "line-through" : "none" }}>{item.label}</span>
+                </button>
+              ))}
             </div>
 
             <button
@@ -855,35 +1018,30 @@ export default function StudentCommandCenter({
                 background: "linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%)",
               }}
             >
-              <span>🚀 1-Click Revise Computer Networks (Weak Subject)</span>
+              <span>🚀 1-Click Revise Computer Networks</span>
             </button>
           </div>
 
-          {/* WIDGET 2: HOSTEL VIRTUAL STUDY ROOM & POMODORO TIMER */}
+          {/* WIDGET 2: POMODORO SPRINT + SOFT RAIN AUDIO (Sticky Sun Card) */}
           <div
-            className="command-center-card pomodoro-widget"
+            className="command-center-card pomodoro-widget arcade-sticky-sun"
             style={{
-              background: "#ffffff",
-              borderRadius: "24px",
-              border: "1.5px solid #c7d2fe",
+              background: "#fef3c7",
+              borderRadius: "26px",
+              border: "1.5px solid #fde68a",
               padding: "22px",
-              boxShadow: "0 10px 30px -8px rgba(99, 102, 241, 0.12), inset 0 1px 1px #ffffff",
-              position: "relative",
-              overflow: "hidden",
               display: "flex",
               flexDirection: "column",
               justifyContent: "space-between",
             }}
           >
-            <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: "4px", background: "linear-gradient(90deg, #6366f1, #06b6d4, #10b981)" }} />
-
             <div>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "10px" }}>
                 <span
                   style={{
-                    background: "rgba(99, 102, 241, 0.1)",
-                    border: "1px solid rgba(99, 102, 241, 0.25)",
-                    color: "#4338ca",
+                    background: "rgba(255,255,255,0.82)",
+                    border: "1px solid rgba(180, 83, 9, 0.25)",
+                    color: "#92400e",
                     fontSize: "0.72rem",
                     fontWeight: 800,
                     padding: "3px 10px",
@@ -893,36 +1051,25 @@ export default function StudentCommandCenter({
                     gap: "5px",
                   }}
                 >
-                  <Timer size={13} color="#6366f1" />
-                  <span>CAMPUS STUDY POD • 25M FOCUS</span>
+                  <Timer size={13} color="#b45309" />
+                  <span>CAMPUS FOCUS POD (+30 XP)</span>
                 </span>
 
-                {/* Social indicator */}
-                <span className="pomo-peers-badge" style={{ fontSize: "0.72rem", fontWeight: 700, color: "#059669", background: "#ecfdf5", padding: "2px 8px", borderRadius: "999px" }}>
-                  🟢 38 Peers Studying Now
+                <span className="pomo-peers-badge" style={{ fontSize: "0.72rem", fontWeight: 700, color: "#065f46", background: "#dcfce7", padding: "2px 8px", borderRadius: "999px" }}>
+                  🟢 38 Studying Now
                 </span>
               </div>
 
-              {/* Timer Display & Circular Focus Ring Controls Row */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", margin: "14px 0", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "14px", margin: "12px 0", flexWrap: "wrap" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-                  {/* Circular Animated Focus Ring */}
-                  <div style={{ position: "relative", width: "84px", height: "84px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                    <svg width="84" height="84" viewBox="0 0 84 84" style={{ transform: "rotate(-90deg)" }}>
-                      <circle
-                        className="pomo-ring-track"
-                        cx="42"
-                        cy="42"
-                        r="36"
-                        stroke="#e2e8f0"
-                        strokeWidth="5"
-                        fill="none"
-                      />
+                  <div style={{ position: "relative", width: "80px", height: "80px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                    <svg width="80" height="80" viewBox="0 0 84 84" style={{ transform: "rotate(-90deg)" }}>
+                      <circle className="pomo-ring-track" cx="42" cy="42" r="36" stroke="rgba(146,64,14,0.18)" strokeWidth="5" fill="none" />
                       <circle
                         cx="42"
                         cy="42"
                         r="36"
-                        stroke={isPomoRunning ? "url(#pomoGlowGrad)" : "#6366f1"}
+                        stroke={isPomoRunning ? "#059669" : "#b45309"}
                         strokeWidth="5"
                         fill="none"
                         strokeDasharray={226.19}
@@ -930,30 +1077,23 @@ export default function StudentCommandCenter({
                         strokeLinecap="round"
                         style={{ transition: "stroke-dashoffset 0.5s ease" }}
                       />
-                      <defs>
-                        <linearGradient id="pomoGlowGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                          <stop offset="0%" stopColor="#6366f1" />
-                          <stop offset="50%" stopColor="#06b6d4" />
-                          <stop offset="100%" stopColor="#10b981" />
-                        </linearGradient>
-                      </defs>
                     </svg>
                     <div style={{ position: "absolute", textAlign: "center" }}>
-                      <div className="pomo-time-text" style={{ fontSize: "1.05rem", fontWeight: 900, color: "#0f172a", fontFamily: "monospace", letterSpacing: "-0.03em", lineHeight: 1 }}>
+                      <div className="pomo-time-text" style={{ fontSize: "1.02rem", fontWeight: 900, color: "#451a03", fontFamily: "monospace", lineHeight: 1 }}>
                         {formatTime(pomoSeconds)}
                       </div>
-                      <div className="pomo-status-text" style={{ fontSize: "0.6rem", color: isPomoRunning ? "#059669" : "#64748b", fontWeight: 700, marginTop: "2px" }}>
-                        {isPomoRunning ? "LIVE ⚡" : "PAUSED"}
+                      <div className="pomo-status-text" style={{ fontSize: "0.58rem", color: isPomoRunning ? "#059669" : "#78350f", fontWeight: 800, marginTop: "2px" }}>
+                        {isPomoRunning ? "LIVE ⚡" : "READY"}
                       </div>
                     </div>
                   </div>
 
                   <div>
-                    <div className="pomo-title-text" style={{ fontSize: "0.92rem", fontWeight: 800, color: "#0f172a" }}>
-                      {pomoMode === "focus" ? "🎯 Deep Focus Session" : "☕ Chill Break"}
+                    <div className="pomo-title-text" style={{ fontSize: "0.94rem", fontWeight: 800, color: "#451a03" }}>
+                      {pomoMode === "focus" ? "🎯 Deep Focus Sprint" : "☕ Break Time"}
                     </div>
-                    <div className="pomo-sub-text" style={{ fontSize: "0.72rem", color: "#64748b", fontWeight: 600, marginTop: "2px" }}>
-                      {isPomoRunning ? "Stay locked in • 0 tab distraction" : "25 min Pomodoro study interval"}
+                    <div className="pomo-sub-text" style={{ fontSize: "0.72rem", color: "#78350f", fontWeight: 600, marginTop: "2px" }}>
+                      {isPomoRunning ? "0 tab distraction active" : "Complete sprint for +30 XP"}
                     </div>
                   </div>
                 </div>
@@ -964,12 +1104,12 @@ export default function StudentCommandCenter({
                     onClick={togglePomodoro}
                     className="btn-download-3d"
                     style={{
-                      padding: "10px 16px",
-                      fontSize: "0.85rem",
-                      background: isPomoRunning ? "linear-gradient(135deg, #ef4444, #dc2626)" : "linear-gradient(135deg, #4f46e5, #06b6d4)",
+                      padding: "9px 15px",
+                      fontSize: "0.84rem",
+                      background: isPomoRunning ? "#dc2626" : "#3b4cca",
                     }}
                   >
-                    {isPomoRunning ? <Pause size={16} /> : <Play size={16} />}
+                    {isPomoRunning ? <Pause size={15} /> : <Play size={15} />}
                     <span>{isPomoRunning ? "Pause" : "Start"}</span>
                   </button>
 
@@ -979,56 +1119,46 @@ export default function StudentCommandCenter({
                     title="Reset Timer"
                     className="pomo-reset-btn"
                     style={{
-                      width: "38px",
-                      height: "38px",
+                      width: "36px",
+                      height: "36px",
                       borderRadius: "12px",
-                      background: "#f8fafc",
-                      border: "1.5px solid #e2e8f0",
+                      background: "rgba(255,255,255,0.75)",
+                      border: "1.5px solid #f59e0b",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
                       cursor: "pointer",
                     }}
                   >
-                    <RotateCcw size={15} color="#64748b" />
+                    <RotateCcw size={15} color="#78350f" />
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* Offline Ambient Sound Generator (Web Audio Soft Rain) */}
             <div
               className="pomo-ambient-box"
               style={{
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "space-between",
-                padding: "10px 14px",
-                background: "#f8fafc",
+                padding: "9px 12px",
+                background: "rgba(255,255,255,0.72)",
                 borderRadius: "14px",
-                border: "1.5px solid #e2e8f0",
+                border: "1px solid rgba(180, 83, 9, 0.22)",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                {isAmbientSoundOn ? <Volume2 size={16} color="#0284c7" /> : <VolumeX size={16} color="#94a3b8" />}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                {isAmbientSoundOn ? <Volume2 size={16} color="#0284c7" /> : <VolumeX size={16} color="#78716c" />}
                 <div>
-                  <div className="pomo-ambient-title" style={{ fontSize: "0.78rem", fontWeight: 800, color: "#1e293b" }}>
-                    🎧 Soft Rain Ambient Audio
+                  <div className="pomo-ambient-title" style={{ fontSize: "0.76rem", fontWeight: 800, color: "#1c1917" }}>
+                    🎧 Soft Rain Focus Audio
                   </div>
-                  <div className="pomo-ambient-sub" style={{ fontSize: "0.68rem", color: "#64748b" }}>
-                    Synthesized 100% Offline • 0 KB Data
+                  <div className="pomo-ambient-sub" style={{ fontSize: "0.66rem", color: "#57534e" }}>
+                    100% Offline • 0 KB Data
                   </div>
                 </div>
               </div>
-
-              {/* Animated wave bars if playing */}
-              {isAmbientSoundOn && (
-                <div style={{ display: "flex", alignItems: "center", gap: "3px", height: "18px" }}>
-                  <span className="audio-bar-anim" style={{ width: "3px", background: "#0284c7", borderRadius: "2px" }} />
-                  <span className="audio-bar-anim" style={{ width: "3px", background: "#06b6d4", borderRadius: "2px", animationDelay: "0.2s" }} />
-                  <span className="audio-bar-anim" style={{ width: "3px", background: "#3b82f6", borderRadius: "2px", animationDelay: "0.4s" }} />
-                </div>
-              )}
 
               <button
                 type="button"
@@ -1039,9 +1169,9 @@ export default function StudentCommandCenter({
                   borderRadius: "999px",
                   fontSize: "0.74rem",
                   fontWeight: 800,
-                  background: isAmbientSoundOn ? "#e0f2fe" : "#ffffff",
-                  color: isAmbientSoundOn ? "#0369a1" : "#475569",
-                  border: isAmbientSoundOn ? "1px solid #7dd3fc" : "1px solid #cbd5e1",
+                  background: isAmbientSoundOn ? "#0284c7" : "#ffffff",
+                  color: isAmbientSoundOn ? "#ffffff" : "#44403c",
+                  border: "1px solid rgba(28, 25, 23, 0.16)",
                   cursor: "pointer",
                 }}
               >
@@ -1051,246 +1181,234 @@ export default function StudentCommandCenter({
           </div>
         </div>
 
-        {/* ROW 4: CAMPUS POTD (PROBLEM OF THE DAY - INTERACTIVE PYQ QUIZ) */}
+        {/* ROW 4: DAILY PYQ CHALLENGE + DOUBT DESTROYER SPLIT PANEL */}
         <div
-          className="command-center-card potd-widget"
+          className="command-center-card potd-widget arcade-paper-card"
           style={{
-            background: "#ffffff",
-            borderRadius: "24px",
-            border: "1.5px solid #fed7aa",
-            padding: "22px",
-            boxShadow: "0 10px 30px -8px rgba(249, 115, 22, 0.1), inset 0 1px 1px #ffffff",
-            marginBottom: "20px",
+            background: "#fffdf8",
+            borderRadius: "28px",
+            border: "1.5px solid #e5dccb",
+            padding: "24px",
+            marginBottom: "18px",
             position: "relative",
             overflow: "hidden",
           }}
         >
-          <div style={{ position: "absolute", top: 0, left: 0, right: 0, height: "4px", background: "linear-gradient(90deg, #f97316, #eab308, #10b981)" }} />
-
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "14px" }}>
-            <span
-              style={{
-                background: "rgba(249, 115, 22, 0.1)",
-                border: "1px solid rgba(249, 115, 22, 0.3)",
-                color: "#c2410c",
-                fontSize: "0.72rem",
-                fontWeight: 800,
-                padding: "3px 10px",
-                borderRadius: "999px",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "5px",
-              }}
-            >
-              <Brain size={13} color="#f97316" />
-              <span>CAMPUS POTD • UNIVERSITY PYQ (2024, 2022)</span>
-            </span>
-
-            <span
-              style={{
-                fontSize: "0.74rem",
-                fontWeight: 900,
-                color: potdAnswered ? "#059669" : "#ea580c",
-                background: potdAnswered ? "#ecfdf5" : "#fff7ed",
-                padding: "3px 10px",
-                borderRadius: "999px",
-                border: potdAnswered ? "1px solid #a7f3d0" : "1px solid #fed7aa",
-              }}
-            >
-              {potdAnswered ? "✅ +50 XP Claimed!" : "🎁 Reward: +50 XP"}
-            </span>
-          </div>
-
-          <h3 style={{ fontSize: "1.05rem", fontWeight: 900, color: "#0f172a", margin: "0 0 12px", lineHeight: 1.4 }}>
-            Q: Which of the following is NOT one of Coffman&apos;s 4 conditions required for Deadlock?
-          </h3>
-
-          {/* Interactive Options Grid */}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "10px", marginBottom: "14px" }}>
-            {[
-              { id: "A", text: "Mutual Exclusion" },
-              { id: "B", text: "Preemption Allowed (Correct)" },
-              { id: "C", text: "Hold and Wait" },
-              { id: "D", text: "Circular Wait" },
-            ].map((opt) => {
-              const isSelected = potdSelected === opt.id;
-              const isOptionCorrect = opt.id === "B";
-              let btnBg = "#ffffff";
-              let btnBorder = "#e2e8f0";
-              let textColor = "#1e293b";
-
-              if (potdAnswered && isOptionCorrect) {
-                btnBg = "#ecfdf5";
-                btnBorder = "#10b981";
-                textColor = "#065f46";
-              } else if (isSelected && !isOptionCorrect) {
-                btnBg = "#fef2f2";
-                btnBorder = "#ef4444";
-                textColor = "#991b1b";
-              }
-
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleSelectPotdOption(opt.id)}
-                  disabled={potdAnswered}
-                  className="potd-option-btn"
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "22px" }}>
+            {/* Left: Multi-Question PYQ */}
+            <div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+                <span
                   style={{
-                    display: "flex",
+                    background: "#fef3c7",
+                    border: "1px solid #f59e0b",
+                    color: "#92400e",
+                    fontSize: "0.72rem",
+                    fontWeight: 800,
+                    padding: "4px 10px",
+                    borderRadius: "999px",
+                    display: "inline-flex",
                     alignItems: "center",
-                    gap: "10px",
-                    padding: "10px 14px",
-                    borderRadius: "14px",
-                    background: btnBg,
-                    border: `1.5px solid ${btnBorder}`,
-                    color: textColor,
-                    fontSize: "0.86rem",
-                    fontWeight: 700,
-                    cursor: potdAnswered ? "default" : "pointer",
-                    textAlign: "left",
+                    gap: "5px",
                   }}
                 >
+                  <Brain size={13} color="#d97706" />
+                  <span>{currentPotd.tag}</span>
+                </span>
+
+                <div style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
                   <span
                     style={{
-                      width: "24px",
-                      height: "24px",
-                      borderRadius: "8px",
-                      background: isSelected ? (isOptionCorrect ? "#10b981" : "#ef4444") : "#f1f5f9",
-                      color: isSelected ? "#ffffff" : "#475569",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: "0.75rem",
+                      fontSize: "0.72rem",
                       fontWeight: 900,
-                      flexShrink: 0,
+                      color: potdAnswered ? "#166534" : "#b45309",
+                      background: potdAnswered ? "#dcfce7" : "#fef3c7",
+                      padding: "3px 10px",
+                      borderRadius: "999px",
                     }}
                   >
-                    {opt.id}
+                    {potdAnswered ? "✅ +50 XP Claimed" : "🎁 +50 XP"}
                   </span>
-                  <span style={{ flex: 1 }}>{opt.text}</span>
-                  {potdAnswered && isOptionCorrect && <Check size={16} color="#10b981" />}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Explanation Box */}
-          {potdAnswered && (
-            <div
-              style={{
-                background: "#f0fdf4",
-                border: "1.5px solid #bbf7d0",
-                borderRadius: "14px",
-                padding: "12px 16px",
-                fontSize: "0.82rem",
-                color: "#166534",
-                fontWeight: 600,
-                display: "flex",
-                alignItems: "flex-start",
-                gap: "10px",
-              }}
-            >
-              <CheckCircle2 size={18} color="#16a34a" style={{ flexShrink: 0, marginTop: "2px" }} />
-              <div>
-                <strong style={{ color: "#14532d" }}>Shabaash! Exactly Correct (+50 XP Added):</strong>
-                <div style={{ marginTop: "3px" }}>
-                  Deadlock requires <em>&quot;No Preemption&quot;</em> (resources cannot be forcibly taken). If the OS allows preemption, it can simply snatch the resource and prevent deadlock!
+                  <button
+                    type="button"
+                    onClick={() => switchPotd(-1)}
+                    style={{ width: "26px", height: "26px", borderRadius: "50%", border: "1px solid #d6cbb8", background: "#faf7f0", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+                    title="Previous PYQ"
+                  >
+                    <ChevronLeft size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchPotd(1)}
+                    style={{ width: "26px", height: "26px", borderRadius: "50%", border: "1px solid #d6cbb8", background: "#faf7f0", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
+                    title="Next PYQ"
+                  >
+                    <ChevronRight size={14} />
+                  </button>
                 </div>
               </div>
-            </div>
-          )}
 
-          {potdShowHint && !potdAnswered && (
-            <div
-              style={{
-                background: "#fffbeb",
-                border: "1.5px solid #fde68a",
-                borderRadius: "14px",
-                padding: "10px 14px",
-                fontSize: "0.8rem",
-                color: "#92400e",
-                fontWeight: 600,
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <AlertCircle size={16} color="#d97706" />
-              <span>Hint: Coffman&apos;s 4 conditions yaad karo: M-H-N-C (&quot;No Preemption&quot; zaroori hota hai, &quot;Preemption Allowed&quot; nahi)! Try again.</span>
-            </div>
-          )}
-        </div>
+              <h3 className="font-arcade-display" style={{ fontSize: "1.22rem", fontWeight: 800, color: "#1c1917", margin: "0 0 14px", lineHeight: 1.3 }}>
+                {currentPotd.prefix}
+                <span className="mark-highlight">{currentPotd.highlight}</span>
+                {currentPotd.suffix}
+              </h3>
 
-        {/* ROW 5: 3D AI STUDY COMPANION BAR */}
-        <div
-          className="command-center-ai-bar"
-          style={{
-            background: "#ffffff",
-            borderRadius: "20px",
-            border: "1.5px solid #bae6fd",
-            padding: "8px 12px 8px 16px",
-            boxShadow: "0 8px 24px -4px rgba(2, 132, 199, 0.15), inset 0 1px 1px #ffffff",
-            display: "flex",
-            alignItems: "center",
-            gap: "12px",
-            flexWrap: "wrap",
-            marginBottom: "18px",
-          }}
-        >
-          {/* 3D AI Robot Orb */}
-          <div
-            className="icon-3d-cyan"
-            style={{
-              width: "36px",
-              height: "36px",
-              borderRadius: "12px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-            }}
-          >
-            <Bot size={20} color="#0284c7" />
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginBottom: "12px" }}>
+                {currentPotd.options.map((opt) => {
+                  const isSelected = potdSelected === opt.id;
+                  const showCorrect = potdAnswered && opt.correct;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectPotdOption(opt)}
+                      disabled={potdAnswered}
+                      className="potd-option-btn"
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "10px 13px",
+                        borderRadius: "14px",
+                        background: showCorrect ? "#dcfce7" : isSelected && !opt.correct ? "#ffe4e6" : "#faf7f0",
+                        border: showCorrect ? "2px solid #16a34a" : isSelected && !opt.correct ? "2px solid #dc2626" : "1.5px solid #e5dccb",
+                        color: "#1c1917",
+                        fontSize: "0.84rem",
+                        fontWeight: 700,
+                        cursor: potdAnswered ? "default" : "pointer",
+                        textAlign: "left",
+                      }}
+                    >
+                      <span
+                        style={{
+                          width: "26px",
+                          height: "26px",
+                          borderRadius: "50%",
+                          background: showCorrect ? "#16a34a" : "#f3ece0",
+                          color: showCorrect ? "#ffffff" : "#3b4cca",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          fontSize: "0.75rem",
+                          fontWeight: 900,
+                          flexShrink: 0,
+                        }}
+                      >
+                        {showCorrect ? <Check size={14} /> : opt.id}
+                      </span>
+                      <span style={{ flex: 1 }}>{opt.text}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {potdAnswered && (
+                <div style={{ background: "#dcfce7", border: "1px solid #86efac", borderRadius: "12px", padding: "10px 12px", fontSize: "0.8rem", color: "#14532d", fontWeight: 600, display: "flex", gap: "8px", alignItems: "flex-start" }}>
+                  <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0, marginTop: "2px" }} />
+                  <span>{currentPotd.explanation}</span>
+                </div>
+              )}
+
+              {potdShowHint && !potdAnswered && (
+                <div style={{ background: "#fef3c7", border: "1px solid #fde68a", borderRadius: "12px", padding: "10px 12px", fontSize: "0.8rem", color: "#92400e", fontWeight: 600, display: "flex", gap: "8px", alignItems: "center" }}>
+                  <AlertCircle size={15} color="#d97706" />
+                  <span>{currentPotd.hint}</span>
+                </div>
+              )}
+            </div>
+
+            {/* Right: Doubt Destroyer AI Helper Box (Sticky Sky Card) */}
+            <div className="arcade-sticky-sky" style={{ borderRadius: "22px", background: "#e0f2fe", border: "1.5px solid #bae6fd", padding: "18px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px" }}>
+                <span style={{ width: "36px", height: "36px", borderRadius: "10px", background: "#3b4cca", color: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", transform: "rotate(-3deg)" }}>
+                  <Bot size={19} />
+                </span>
+                <div>
+                  <h4 className="font-arcade-display" style={{ margin: 0, fontSize: "1.2rem", fontWeight: 800, color: "#0f172a" }}>
+                    Doubt Destroyer AI
+                  </h4>
+                  <span style={{ fontSize: "0.66rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: "#0369a1" }}>
+                    0ms Edge AI Tutor &amp; Hinglish Tricks
+                  </span>
+                </div>
+              </div>
+
+              <form onSubmit={handleAiPromptSubmit} style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                <input
+                  type="text"
+                  value={aiPromptText}
+                  onChange={(e) => setAiPromptText(e.target.value)}
+                  placeholder="Ask anything: Banker's Algo, OSI Layers, BCNF..."
+                  style={{
+                    width: "100%",
+                    borderRadius: "14px",
+                    border: "1.5px solid #7dd3fc",
+                    background: "#ffffff",
+                    padding: "10px 12px",
+                    fontSize: "0.86rem",
+                    color: "#0f172a",
+                    outline: "none",
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="btn-download-3d"
+                  style={{
+                    padding: "9px 14px",
+                    fontSize: "0.82rem",
+                    justifyContent: "center",
+                    background: "linear-gradient(135deg, #3b4cca 0%, #0284c7 100%)",
+                  }}
+                >
+                  <Sparkles size={14} />
+                  <span>Ask Full AI Study Pod</span>
+                </button>
+              </form>
+
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "8px" }}>
+                <button
+                  type="button"
+                  className="arcade-hand"
+                  onClick={() =>
+                    triggerInstantTrick(
+                      "ACID properties Hinglish trick",
+                      'Trick: "A-C-I-D" — Atomicity (Pura ya zero), Consistency (Valid rules), Isolation (Zero takraav), Durability (Crash-proof commit).'
+                    )
+                  }
+                  style={{ background: "none", border: "none", padding: 0, fontSize: "1.05rem", color: "#3b4cca", cursor: "pointer" }}
+                >
+                  Try: ACID trick →
+                </button>
+                <button
+                  type="button"
+                  className="arcade-hand"
+                  onClick={() =>
+                    triggerInstantTrick(
+                      "Banker's Algorithm trick",
+                      'Trick: Need = Max - Allocation. Har step me check karo Available >= Need, process run karo aur Allocation resources pool me wapas add karo!'
+                    )
+                  }
+                  style={{ background: "none", border: "none", padding: 0, fontSize: "1.05rem", color: "#0369a1", cursor: "pointer" }}
+                >
+                  Banker&apos;s trick →
+                </button>
+              </div>
+
+              {quickTrickReply && (
+                <div style={{ marginTop: "8px", padding: "8px 10px", borderRadius: "10px", background: "rgba(255,255,255,0.85)", fontSize: "0.76rem", color: "#0f172a", lineHeight: 1.45 }}>
+                  {quickTrickReply}
+                </div>
+              )}
+            </div>
           </div>
-
-          <form onSubmit={handleAiPromptSubmit} style={{ flex: 1, display: "flex", alignItems: "center", gap: "10px", minWidth: "260px" }}>
-            <input
-              type="text"
-              value={aiPromptText}
-              onChange={(e) => setAiPromptText(e.target.value)}
-              placeholder='Ask AI: "Explain Banker&apos;s Algorithm with 1 Hinglish memory trick..."'
-              style={{
-                flex: 1,
-                border: "none",
-                outline: "none",
-                background: "transparent",
-                fontSize: "0.92rem",
-                color: "#0f172a",
-                fontWeight: 600,
-              }}
-            />
-            <button
-              type="submit"
-              className="btn-download-3d"
-              style={{
-                padding: "8px 18px",
-                fontSize: "0.82rem",
-                background: "linear-gradient(135deg, #4f46e5 0%, #06b6d4 100%)",
-                boxShadow: "0 4px 14px rgba(79, 70, 229, 0.35)",
-              }}
-            >
-              <Sparkles size={14} />
-              <span>Ask AI ✨</span>
-            </button>
-          </form>
         </div>
 
-        {/* Quick Nav Anchor to explore materials */}
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", padding: "4px 8px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.86rem", fontWeight: 700, color: "#475569" }}>
-            <Layers size={16} color="#4f46e5" />
-            <span>Academic Vault Library: All Semester Lecture Notes, PYQs &amp; Mind Maps</span>
+        {/* Bottom Academic Quick Bar */}
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", padding: "4px 6px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.86rem", fontWeight: 700, color: "#44403c" }}>
+            <Layers size={16} color="#3b4cca" />
+            <span>Academic Vault Library: All Semester Notes, PYQs &amp; Interactive PDFs</span>
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
             {telegramEnabled && (
@@ -1311,18 +1429,17 @@ export default function StudentCommandCenter({
               type="button"
               onClick={onOpenUpload}
               style={{
-                background: "#ffffff",
-                border: "1.5px solid #e2e8f0",
-                color: "#0f172a",
-                padding: "5px 12px",
+                background: "#fffdf8",
+                border: "1.5px solid #e5dccb",
+                color: "#1c1917",
+                padding: "6px 14px",
                 borderRadius: "999px",
                 fontSize: "0.78rem",
                 fontWeight: 800,
                 cursor: "pointer",
-                boxShadow: "0 2px 6px rgba(0, 0, 0, 0.05)",
               }}
             >
-              + Upload My Class Notes
+              + Upload Class Notes
             </button>
           </div>
         </div>
