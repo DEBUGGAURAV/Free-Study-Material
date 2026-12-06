@@ -3353,35 +3353,19 @@ export default function App() {
                     </div>
                     <div className="notes-pagination-actions">
                       {displayedNotes.length < sortedNotes.length && (
-                        <>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            style={{ padding: "10px 22px", fontSize: "0.88rem", fontWeight: 700 }}
-                            onClick={() => {
-                              setAutoPaginatePaused(false);
-                              setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE));
-                            }}
-                          >
-                            <span>
-                              Load {Math.min(NOTES_PAGE_SIZE, sortedNotes.length - displayedNotes.length)} More Notes
-                            </span>
-                            <ChevronDown size={16} />
-                          </button>
-                          {sortedNotes.length - displayedNotes.length <= 120 && (
-                            <button
-                              type="button"
-                              className="btn-secondary"
-                              style={{ padding: "10px 18px", fontSize: "0.84rem", fontWeight: 600 }}
-                              onClick={() => {
-                                setAutoPaginatePaused(false);
-                                setVisibleNotesCount(sortedNotes.length);
-                              }}
-                            >
-                              <span>Show All ({sortedNotes.length})</span>
-                            </button>
-                          )}
-                        </>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "10px 22px", fontSize: "0.88rem", fontWeight: 700 }}
+                          onClick={() => {
+                            setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE));
+                          }}
+                        >
+                          <span>
+                            Load {Math.min(NOTES_PAGE_SIZE, sortedNotes.length - displayedNotes.length)} More Notes
+                          </span>
+                          <ChevronDown size={16} />
+                        </button>
                       )}
                       {displayedNotes.length > NOTES_PAGE_SIZE && (
                         <button
