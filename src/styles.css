@@ -7001,10 +7001,8 @@ body.dark-theme,
 }
 
 [data-theme="dark"] .command-center-card p,
-.dark-theme .command-center-card p,
-[data-theme="dark"] .command-center-card span,
-.dark-theme .command-center-card span {
-  color: #94a3b8 !important;
+.dark-theme .command-center-card p {
+  color: #cbd5e1 !important;
 }
 
 [data-theme="dark"] .telemetry-tile,
@@ -10521,6 +10519,381 @@ body:has(.modal-overlay) .mobile-floating-island-dock {
 .sepia-theme .note-card.arcade-note-card .note-title.font-arcade-display {
   color: #3d2814 !important;
 }
+
+/* =========================================================================
+   DARK MODE COMPLETE CONTRAST FIXES (NAVBAR PILLS, ADMIN, COMMAND CENTER & NOTES)
+   ========================================================================= */
+
+/* 1. Navbar Admin Studio Pill & All 8 Second-Row Feature Launchpad Pills */
+[data-theme="dark"] .nav-capsule-btn.btn-admin,
+.dark-theme .nav-capsule-btn.btn-admin {
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.22), rgba(168, 85, 247, 0.22)) !important;
+  border: 1.5px solid rgba(168, 85, 247, 0.55) !important;
+  color: #f8fafc !important;
+  box-shadow: 0 4px 16px rgba(99, 102, 241, 0.28) !important;
+}
+
+[data-theme="dark"] .nav-capsule-btn.btn-admin span,
+.dark-theme .nav-capsule-btn.btn-admin span {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .nav-capsule-btn.btn-admin svg,
+.dark-theme .nav-capsule-btn.btn-admin svg {
+  color: #c4b5fd !important;
+}
+
+[data-theme="dark"] .nav-feature-launchpad .launchpad-pill,
+.dark-theme .nav-feature-launchpad .launchpad-pill {
+  background: #131c31 !important;
+  border: 1.5px solid rgba(148, 163, 184, 0.28) !important;
+  color: #f8fafc !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-3d-swipe,
+.dark-theme .launchpad-pill.pill-3d-swipe {
+  background: rgba(245, 158, 11, 0.16) !important;
+  border-color: rgba(251, 191, 36, 0.48) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-airdrop,
+.dark-theme .launchpad-pill.pill-airdrop {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.42) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-chat,
+.dark-theme .launchpad-pill.pill-chat {
+  background: rgba(37, 99, 235, 0.18) !important;
+  border-color: rgba(96, 165, 250, 0.45) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-studypod,
+.dark-theme .launchpad-pill.pill-studypod {
+  background: rgba(124, 58, 237, 0.18) !important;
+  border-color: rgba(167, 139, 250, 0.45) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-notices,
+.dark-theme .launchpad-pill.pill-notices {
+  background: rgba(245, 158, 11, 0.16) !important;
+  border-color: rgba(251, 191, 36, 0.42) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-help,
+.dark-theme .launchpad-pill.pill-help {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.42) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-push,
+.dark-theme .launchpad-pill.pill-push {
+  background: rgba(14, 165, 233, 0.18) !important;
+  border-color: rgba(56, 189, 248, 0.45) !important;
+}
+
+[data-theme="dark"] .launchpad-pill.pill-install,
+.dark-theme .launchpad-pill.pill-install {
+  background: rgba(236, 72, 153, 0.16) !important;
+  border-color: rgba(244, 114, 182, 0.45) !important;
+}
+
+[data-theme="dark"] .nav-feature-launchpad .launchpad-pill > span,
+[data-theme="dark"] .launchpad-pill .live-pill,
+.dark-theme .nav-feature-launchpad .launchpad-pill > span,
+.dark-theme .launchpad-pill .live-pill {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .launchpad-pill .live-pill,
+.dark-theme .launchpad-pill .live-pill {
+  background: #10b981 !important;
+}
+
+[data-theme="dark"] .launchpad-pill svg,
+.dark-theme .launchpad-pill svg {
+  filter: none !important;
+}
+
+/* 2. Student Command Center Header & Telemetry Tiles */
+[data-theme="dark"] .arcade-command-wrap p,
+.dark-theme .arcade-command-wrap p {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .arcade-command-wrap span[style*="#fef3c7"],
+.dark-theme .arcade-command-wrap span[style*="#fef3c7"] {
+  background: rgba(245, 158, 11, 0.2) !important;
+  border-color: rgba(251, 191, 36, 0.45) !important;
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .arcade-command-wrap span[style*="#fef3c7"] span,
+.dark-theme .arcade-command-wrap span[style*="#fef3c7"] span {
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .tile-cyan-3d > div > div:first-child,
+.dark-theme .tile-cyan-3d > div > div:first-child {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .tile-cyan-3d > div > div:last-child,
+.dark-theme .tile-cyan-3d > div > div:last-child {
+  color: #38bdf8 !important;
+}
+
+/* 3. Continue Learning, Flip Card, Exam Radar & Pomodoro Inner Pills */
+[data-theme="dark"] .continue-reading-card span[style*="rgba(255, 255, 255"],
+[data-theme="dark"] .continue-reading-card span[style*="rgba(255,255,255"],
+.dark-theme .continue-reading-card span[style*="rgba(255, 255, 255"],
+.dark-theme .continue-reading-card span[style*="rgba(255,255,255"] {
+  background: rgba(56, 189, 248, 0.18) !important;
+  border-color: rgba(56, 189, 248, 0.42) !important;
+  color: #7dd3fc !important;
+}
+
+[data-theme="dark"] .continue-reading-card span[style*="rgba(255, 255, 255"] span,
+[data-theme="dark"] .continue-reading-card span[style*="rgba(255,255,255"] span,
+.dark-theme .continue-reading-card span[style*="rgba(255, 255, 255"] span,
+.dark-theme .continue-reading-card span[style*="rgba(255,255,255"] span,
+[data-theme="dark"] .continue-reading-card span[style*="#0369a1"],
+.dark-theme .continue-reading-card span[style*="#0369a1"] {
+  color: #7dd3fc !important;
+}
+
+[data-theme="dark"] .continue-progress-track,
+.dark-theme .continue-progress-track {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+[data-theme="dark"] .continue-compass-btn,
+.dark-theme .continue-compass-btn {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+}
+
+[data-theme="dark"] .continue-compass-btn svg,
+.dark-theme .continue-compass-btn svg {
+  color: #7dd3fc !important;
+  stroke: #7dd3fc !important;
+}
+
+[data-theme="dark"] .swipe-deck-widget .swipe-cards-left-badge,
+.dark-theme .swipe-deck-widget .swipe-cards-left-badge {
+  background: rgba(245, 158, 11, 0.22) !important;
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .command-center-mini-preview[style*="#faf7f0"],
+.dark-theme .command-center-mini-preview[style*="#faf7f0"] {
+  background: #162033 !important;
+  border-color: rgba(148, 163, 184, 0.28) !important;
+}
+
+[data-theme="dark"] .command-center-mini-preview[style*="#dcfce7"],
+.dark-theme .command-center-mini-preview[style*="#dcfce7"] {
+  background: rgba(16, 185, 129, 0.18) !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+
+[data-theme="dark"] .command-center-mini-preview div[style*="#3b4cca"],
+.dark-theme .command-center-mini-preview div[style*="#3b4cca"] {
+  color: #93c5fd !important;
+}
+
+[data-theme="dark"] .command-center-mini-preview div[style*="#166534"],
+.dark-theme .command-center-mini-preview div[style*="#166534"] {
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .swipe-deck-widget .btn-secondary,
+.dark-theme .swipe-deck-widget .btn-secondary {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .swipe-deck-widget .btn-secondary[style*="#166534"],
+.dark-theme .swipe-deck-widget .btn-secondary[style*="#166534"] {
+  color: #6ee7b7 !important;
+  border-color: rgba(52, 211, 153, 0.4) !important;
+}
+
+/* Exam Radar & Interactive Sprint Checklist Chips */
+[data-theme="dark"] .exam-radar-widget span[style*="#ffe4e6"],
+[data-theme="dark"] .exam-radar-widget span[style*="#ffe4e6"] span,
+.dark-theme .exam-radar-widget span[style*="#ffe4e6"],
+.dark-theme .exam-radar-widget span[style*="#ffe4e6"] span {
+  color: #fda4af !important;
+}
+
+[data-theme="dark"] .exam-radar-widget button[type="button"]:not(.btn-download-3d),
+.dark-theme .exam-radar-widget button[type="button"]:not(.btn-download-3d) {
+  background: #1e293b !important;
+  border-color: #475569 !important;
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .exam-radar-widget button[type="button"]:not(.btn-download-3d) span,
+.dark-theme .exam-radar-widget button[type="button"]:not(.btn-download-3d) span {
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .exam-radar-widget button[type="button"][style*="#dcfce7"]:not(.btn-download-3d),
+.dark-theme .exam-radar-widget button[type="button"][style*="#dcfce7"]:not(.btn-download-3d) {
+  background: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(52, 211, 153, 0.5) !important;
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .exam-radar-widget button[type="button"][style*="#dcfce7"]:not(.btn-download-3d) span,
+.dark-theme .exam-radar-widget button[type="button"][style*="#dcfce7"]:not(.btn-download-3d) span {
+  color: #6ee7b7 !important;
+}
+
+/* Pomodoro Header Pill & Peers Badge */
+[data-theme="dark"] .pomodoro-widget span[style*="rgba(255,255,255"],
+[data-theme="dark"] .pomodoro-widget span[style*="rgba(255, 255, 255"],
+.dark-theme .pomodoro-widget span[style*="rgba(255,255,255"],
+.dark-theme .pomodoro-widget span[style*="rgba(255, 255, 255"] {
+  background: rgba(245, 158, 11, 0.2) !important;
+  border-color: rgba(251, 191, 36, 0.42) !important;
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .pomodoro-widget span[style*="rgba(255,255,255"] span,
+[data-theme="dark"] .pomodoro-widget span[style*="rgba(255, 255, 255"] span,
+.dark-theme .pomodoro-widget span[style*="rgba(255,255,255"] span,
+.dark-theme .pomodoro-widget span[style*="rgba(255, 255, 255"] span {
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .pomodoro-widget .pomo-peers-badge,
+.dark-theme .pomodoro-widget .pomo-peers-badge {
+  background: rgba(16, 185, 129, 0.2) !important;
+  border: 1px solid rgba(52, 211, 153, 0.4) !important;
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .pomo-ambient-toggle-btn.active,
+.dark-theme .pomo-ambient-toggle-btn.active {
+  background: #0284c7 !important;
+  color: #ffffff !important;
+}
+
+/* 4. Daily PYQ Challenge & Doubt Destroyer AI Dark Mode */
+[data-theme="dark"] .potd-widget button[style*="#faf7f0"]:not(.potd-option-btn),
+.dark-theme .potd-widget button[style*="#faf7f0"]:not(.potd-option-btn) {
+  background: #1e293b !important;
+  border-color: #475569 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .potd-widget .potd-option-btn,
+.dark-theme .potd-widget .potd-option-btn {
+  background: #162033 !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .potd-widget .potd-option-btn span,
+.dark-theme .potd-widget .potd-option-btn span {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .potd-widget .potd-option-btn > span:first-child,
+.dark-theme .potd-widget .potd-option-btn > span:first-child {
+  background: #1e293b !important;
+  color: #93c5fd !important;
+}
+
+[data-theme="dark"] .potd-widget .potd-option-btn[style*="#dcfce7"],
+.dark-theme .potd-widget .potd-option-btn[style*="#dcfce7"] {
+  background: rgba(16, 185, 129, 0.22) !important;
+  border-color: #10b981 !important;
+}
+
+[data-theme="dark"] .potd-widget .potd-option-btn[style*="#ffe4e6"],
+.dark-theme .potd-widget .potd-option-btn[style*="#ffe4e6"] {
+  background: rgba(239, 68, 68, 0.2) !important;
+  border-color: #ef4444 !important;
+}
+
+[data-theme="dark"] .potd-widget div[style*="#dcfce7"],
+.dark-theme .potd-widget div[style*="#dcfce7"] {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.4) !important;
+  color: #a7f3d0 !important;
+}
+
+[data-theme="dark"] .potd-widget span[style*="#dcfce7"],
+.dark-theme .potd-widget span[style*="#dcfce7"] {
+  background: rgba(16, 185, 129, 0.2) !important;
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .potd-widget .arcade-sticky-sky span[style*="#0369a1"],
+.dark-theme .potd-widget .arcade-sticky-sky span[style*="#0369a1"] {
+  color: #7dd3fc !important;
+}
+
+/* 5. Library Search Buttons, NoteCard Text, Badges & Pagination in Dark Mode */
+[data-theme="dark"] .arcade-library-bar .search-circle-btn,
+.dark-theme .arcade-library-bar .search-circle-btn {
+  background: rgba(16, 185, 129, 0.18) !important;
+  border-color: rgba(52, 211, 153, 0.42) !important;
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .arcade-library-bar .search-ai-btn,
+.dark-theme .arcade-library-bar .search-ai-btn {
+  background: rgba(59, 130, 246, 0.2) !important;
+  border-color: rgba(96, 165, 250, 0.45) !important;
+  color: #93c5fd !important;
+}
+
+[data-theme="dark"] .arcade-library-bar .search-clear-btn,
+.dark-theme .arcade-library-bar .search-clear-btn {
+  background: #334155 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .arcade-library-bar .arcade-hand,
+.dark-theme .arcade-library-bar .arcade-hand {
+  color: #93c5fd !important;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-subject,
+.dark-theme .note-card.arcade-note-card .note-subject {
+  background: rgba(56, 189, 248, 0.14) !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+  color: #7dd3fc !important;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-specs-label,
+.dark-theme .note-card.arcade-note-card .note-specs-label {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-specs-val,
+.dark-theme .note-card.arcade-note-card .note-specs-val {
+  color: #f1f5f9 !important;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-desc,
+.dark-theme .note-card.arcade-note-card .note-desc {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .notes-pagination-footer .btn-secondary,
+.dark-theme .notes-pagination-footer .btn-secondary {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
 
 
 
