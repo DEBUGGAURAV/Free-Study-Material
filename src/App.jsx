@@ -31,8 +31,6 @@ import {
   TelegramPreFooterBento,
   TelegramPostDownloadToast,
   TelegramFooterCluster,
-  TelegramPaperPlane3D,
-  useTelegramCommunity,
 } from "./components/TelegramCommunityWidgets";
 
 import ModalErrorBoundary from "./components/ModalErrorBoundary";
@@ -307,7 +305,6 @@ function getCachedArray(key) {
 }
 
 export default function App() {
-  const { enabled: telegramEnabled, url: telegramUrl, handle: telegramHandle } = useTelegramCommunity();
   const [notes, setNotes] = useState(() => getCachedArray("fsm_cached_notes"));
   const [branches, setBranches] = useState(() => getCachedArray("fsm_cached_branches"));
   const [loading, setLoading] = useState(() => getCachedArray("fsm_cached_notes").length === 0);
@@ -2892,26 +2889,6 @@ export default function App() {
                   <Lock size={16} />
                   <span>Already a student? Sign in</span>
                 </button>
-
-                {telegramEnabled && (
-                  <a
-                    href={telegramUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-telegram-3d-hero"
-                    onClick={() => playPop()}
-                    title={`Join Us (${telegramHandle}) — Instant Notes & Exam PYQ Drops`}
-                  >
-                    <span className="btn-telegram-3d-icon-orb" aria-hidden="true">
-                      <TelegramPaperPlane3D size={16} />
-                    </span>
-                    <span className="btn-telegram-3d-label">
-                      <strong>Join Us</strong>
-                      <small>{telegramHandle}</small>
-                    </span>
-                    <ArrowUpRight size={15} strokeWidth={2.4} className="btn-telegram-3d-arrow" />
-                  </a>
-                )}
               </div>
 
               {/* Quick Trust Points */}
@@ -3010,10 +2987,10 @@ export default function App() {
                 <div className="vault-benefit-card">
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
                     <Zap size={22} style={{ color: "#f59e0b" }} />
-                    <strong style={{ fontSize: "0.95rem", color: "#fff" }}>Real-Time Bot Poller &amp; Fast Ingest</strong>
+                    <strong style={{ fontSize: "0.95rem", color: "#fff" }}>Real-Time Cloud Sync &amp; Fast Ingest</strong>
                   </div>
                   <p style={{ fontSize: "0.82rem", color: "var(--text-dim)", lineHeight: 1.5, margin: 0 }}>
-                    Snappy 5s Telegram long-polling &amp; SHA-256 deduplication for instant study material publishing.
+                    Snappy real-time cloud ingest &amp; SHA-256 deduplication for instant study material publishing.
                   </p>
                 </div>
 
@@ -3428,13 +3405,13 @@ export default function App() {
                 )}
               </>
             ) : (
-              <div className="search-rescue-hub">
+              <div className="search-rescue-hub arcade-paper-card">
                 <div className="rescue-hub-badge">
                   <Sparkles size={14} color="#0284c7" />
                   <span>Smart Academic Rescue</span>
                 </div>
 
-                <h3 className="rescue-hub-title">
+                <h3 className="rescue-hub-title font-arcade-display">
                   {showOnlyOffline
                     ? "No notes saved in offline storage yet"
                     : showOnlyBookmarked
@@ -3566,8 +3543,8 @@ export default function App() {
         )}
       </main>
 
-      {/* ✈️ Placement #4: Pre-Footer 3D Isometric Telegram Showcase Card */}
-      <TelegramPreFooterBento totalNotes={notes.length} />
+      {/* ✈️ Placement #4: Pre-Footer 3D Isometric Telegram Showcase Card (Signed-in Users Only) */}
+      {Boolean(currentUser) && <TelegramPreFooterBento totalNotes={notes.length} />}
 
       {/* Footer */}
       <footer
@@ -3587,7 +3564,7 @@ export default function App() {
             </span>
           </div>
 
-          <TelegramFooterCluster />
+          {Boolean(currentUser) && <TelegramFooterCluster />}
 
           <div>
             100% Free Lifetime Academic Cloud • High-Speed Distributed Storage
@@ -3958,45 +3935,11 @@ export default function App() {
             borderGradient="rgba(254, 215, 170, 0.55)"
             badge={<span style={{ position: "absolute", top: "-2px", right: "-2px", width: "7px", height: "7px", borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 8px #ffffff" }} />}
           />
-
-          {/* 5. ✈️ Bottom-Left Mirror Balance: Movable 3D Telegram Vault Orb */}
-          {telegramEnabled && (
-            <Movable3DFloatingWidget
-              id="telegram"
-              animIndex={3}
-              defaultPos={{ bottom: 24, left: 16 }}
-              onClick={() => {
-                playPop();
-                window.open(telegramUrl, "_blank", "noopener,noreferrer");
-              }}
-              title={`Join Us (${telegramHandle}) — Instant PDFs & PYQs`}
-              icon={<TelegramPaperPlane3D size={18} />}
-              label="Join Us"
-              className="movable-3d-telegram"
-              bgGradient="linear-gradient(135deg, #0284c7 0%, #0ea5e9 45%, #2563eb 100%)"
-              glowColor="rgba(14, 165, 233, 0.55)"
-              borderGradient="rgba(186, 230, 253, 0.72)"
-              badge={
-                <span
-                  style={{
-                    position: "absolute",
-                    top: "-3px",
-                    right: "-3px",
-                    width: "8px",
-                    height: "8px",
-                    borderRadius: "50%",
-                    background: "#34d399",
-                    boxShadow: "0 0 8px #34d399",
-                  }}
-                />
-              }
-            />
-          )}
         </>
       )}
 
-      {/* Placement #5A: Respectful 7s Smart Post-Download Telegram Toast */}
-      <TelegramPostDownloadToast />
+      {/* Placement #5A: Respectful 7s Smart Post-Download Telegram Toast (Signed-in Users Only) */}
+      {Boolean(currentUser) && <TelegramPostDownloadToast />}
 
       {/* ✏️ Global Live Screen Freehand Pencil Overlay (Identical to Read PDF Circle Search!) */}
       <FreehandCircleOverlay

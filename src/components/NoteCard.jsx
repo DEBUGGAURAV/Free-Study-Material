@@ -611,7 +611,7 @@ function NoteCard({
   return (
     <article
       ref={cardRef}
-      className={`note-card ${revised ? "note-card-revised" : ""}`}
+      className={`note-card arcade-note-card ${revised ? "note-card-revised" : ""}`}
       onMouseMove={handleCardMouseMove}
       onMouseLeave={handleCardMouseLeave}
       style={{
@@ -640,7 +640,7 @@ function NoteCard({
         <div className="card-header">
           <div className="note-badges-row">
             {note.isLatest && (
-              <span className="tech-pill pill-latest-glow">✨ LATEST</span>
+              <span className="tech-pill pill-latest-glow arcade-latest-sticky">✨ LATEST</span>
             )}
             {note.course && (
               <button
@@ -731,7 +731,7 @@ function NoteCard({
                 </span>
               </div>
               <div className="showcase-text-body" style={{ marginTop: "8px" }}>
-                <h3 className="note-title" title={note.title}>
+                <h3 className="note-title font-arcade-display" title={note.title}>
                   {note.title}
                 </h3>
                 <SubjectBadgePill
@@ -757,7 +757,7 @@ function NoteCard({
                   <FormatIcon size={22} color={formatMeta.iconColor} strokeWidth={2.4} />
                 </div>
                 <div className="showcase-text-body">
-                  <h3 className="note-title" title={note.title}>
+                  <h3 className="note-title font-arcade-display" title={note.title}>
                     {note.title}
                   </h3>
                   <SubjectBadgePill

@@ -118,7 +118,7 @@ export default function HeroBanner({ totalNotes = 0, currentUser = null, onOpenU
               Share Your Notes
             </button>
 
-            {telegramEnabled && (
+            {Boolean(currentUser) && telegramEnabled && (
               <a
                 href={telegramUrl}
                 target="_blank"

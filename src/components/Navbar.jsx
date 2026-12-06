@@ -441,7 +441,7 @@ export default function Navbar({
                 )}
               </button>
 
-              {telegramEnabled && (
+              {Boolean(currentUser) && telegramEnabled && (
                 <a
                   href={telegramUrl}
                   target="_blank"
@@ -521,7 +521,7 @@ export default function Navbar({
               )}
             </button>
 
-            {telegramEnabled && (
+            {Boolean(currentUser) && telegramEnabled && (
               <a
                 href={telegramUrl}
                 target="_blank"
@@ -1064,8 +1064,8 @@ export default function Navbar({
                     </button>
                   )}
 
-                  {/* Official Telegram Community */}
-                  {telegramEnabled && (
+                  {/* Official Telegram Community (Signed-in Users Only) */}
+                  {Boolean(currentUser) && telegramEnabled && (
                     <a
                       href={telegramUrl}
                       target="_blank"

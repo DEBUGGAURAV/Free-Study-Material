@@ -10213,6 +10213,316 @@ body:has(.modal-overlay) .mobile-floating-island-dock {
   color: #5c4328 !important;
 }
 
+/* =========================================================================
+   NOTES LIBRARY, FILTERS, SEARCH & NOTECARD — STUDY ARCADE PAPER EDITION
+   ========================================================================= */
+
+.arcade-library-bar {
+  background: #fffdf8 !important;
+  border: 1.5px solid #e5dccb !important;
+  border-radius: 22px !important;
+  box-shadow: 0 12px 28px -20px rgba(28, 25, 23, 0.25), 0 3px 0 rgba(229, 220, 203, 0.6) !important;
+}
+
+.arcade-search-input::placeholder {
+  color: var(--text-dim) !important;
+}
+
+.quick-find-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  border-radius: 999px;
+  background: #faf7f0;
+  border: 1.5px solid #e5dccb;
+  color: #44403c;
+  box-shadow: 0 2px 0 rgba(229, 220, 203, 0.7);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.16s ease, background 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.quick-find-pill:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #78350f;
+  transform: translateY(-2px);
+  box-shadow: 0 4px 10px -4px rgba(180, 83, 9, 0.28);
+}
+
+.quick-find-pill.active {
+  background: linear-gradient(135deg, #3b4cca 0%, #0284c7 100%);
+  border-color: transparent;
+  color: #ffffff;
+  font-weight: 800;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(59, 76, 202, 0.34);
+}
+
+/* Tactile Warm Paper Filter Tabs & Branch Chips (Light Mode) */
+.arcade-library-bar .filter-tab {
+  background: #faf7f0;
+  border-color: #e5dccb;
+  color: #44403c;
+  border-radius: 999px;
+  font-weight: 700;
+}
+
+.arcade-library-bar .filter-tab:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+
+.arcade-library-bar .filter-tab.active {
+  background: #3b4cca;
+  border-color: #3b4cca;
+  color: #ffffff;
+  box-shadow: 0 3px 0 rgba(30, 58, 138, 0.3);
+}
+
+.arcade-library-bar .branch-chip {
+  background: #faf7f0;
+  border-color: #e5dccb;
+  color: #44403c;
+  border-radius: 999px;
+}
+
+.arcade-library-bar .branch-chip:hover {
+  background: #e0f2fe;
+  border-color: #7dd3fc;
+  color: #0369a1;
+}
+
+.arcade-library-bar .branch-chip.active {
+  background: #dcfce7;
+  border-color: #10b981;
+  color: #065f46;
+  font-weight: 800;
+}
+
+/* Notebook Card Upgrade */
+.note-card.arcade-note-card {
+  background: #fffdf8 !important;
+  border: 1.5px solid #e5dccb !important;
+  border-radius: 20px !important;
+  box-shadow: 0 12px 26px -18px rgba(28, 25, 23, 0.28), 0 3px 0 rgba(229, 220, 203, 0.72) !important;
+}
+
+.note-card.arcade-note-card:hover {
+  transform: translateY(-6px) !important;
+  border-color: var(--card-theme-border, #3b4cca) !important;
+  box-shadow: 0 22px 40px -16px rgba(28, 25, 23, 0.22), 0 8px 22px -6px var(--card-theme-shadow, rgba(59, 76, 202, 0.2)) !important;
+}
+
+.note-card.arcade-note-card .note-title.font-arcade-display {
+  color: #1c1917;
+  font-size: 1.04rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.28;
+}
+
+.note-card.arcade-note-card .note-showcase-box {
+  background: #faf7f0;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 23px,
+    rgba(59, 76, 202, 0.055) 23px,
+    rgba(59, 76, 202, 0.055) 24px
+  );
+  border: 1.5px solid #e5dccb;
+  border-radius: 14px;
+}
+
+.note-card.arcade-note-card .note-showcase-box:hover {
+  background-color: #f5efe3;
+  border-color: #3b4cca;
+}
+
+.note-card.arcade-note-card .note-specs-hud {
+  background: #faf7f0;
+  border: 1px solid #e5dccb;
+  border-radius: 12px;
+}
+
+.note-card.arcade-note-card .arcade-latest-sticky {
+  background: #fde047 !important;
+  color: #78350f !important;
+  border: 1px solid #eab308 !important;
+  box-shadow: 0 2px 0 rgba(161, 98, 7, 0.22);
+  font-weight: 850 !important;
+}
+
+.note-card.arcade-note-card .btn-action-read {
+  background: #faf7f0;
+  border: 1.5px solid #e5dccb;
+  color: #1c1917;
+  font-weight: 750;
+}
+
+.note-card.arcade-note-card .btn-action-read:hover {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #78350f;
+}
+
+.note-card.arcade-note-card .btn-action-download:not(.blocked) {
+  background: linear-gradient(135deg, #3b4cca 0%, #0284c7 100%);
+  box-shadow: 0 3px 0 rgba(30, 58, 138, 0.28);
+}
+
+/* Search Rescue Hub & Pagination Warm Notebook Styling */
+.search-rescue-hub.arcade-paper-card {
+  background: #fffdf8 !important;
+  border: 1.5px solid #e5dccb !important;
+  border-radius: 24px !important;
+}
+
+/* Dark Theme Overrides for Library, Quick Find, NoteCard & Search Rescue Hub */
+[data-theme="dark"] .arcade-library-bar,
+.dark-theme .arcade-library-bar {
+  background: #0f172a !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+  box-shadow: 0 16px 32px -20px rgba(0, 0, 0, 0.8) !important;
+}
+
+[data-theme="dark"] .quick-find-pill,
+.dark-theme .quick-find-pill {
+  background: #1e293b;
+  border-color: #334155;
+  color: #e2e8f0;
+  box-shadow: none;
+}
+
+[data-theme="dark"] .quick-find-pill:hover,
+.dark-theme .quick-find-pill:hover {
+  background: #283548;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .quick-find-pill.active,
+.dark-theme .quick-find-pill.active {
+  background: linear-gradient(135deg, #6366f1 0%, #06b6d4 100%);
+  border-color: transparent;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .arcade-library-bar .filter-tab,
+[data-theme="dark"] .arcade-library-bar .branch-chip,
+.dark-theme .arcade-library-bar .filter-tab,
+.dark-theme .arcade-library-bar .branch-chip {
+  background: #1e293b;
+  border-color: #334155;
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .arcade-library-bar .filter-tab.active,
+[data-theme="dark"] .arcade-library-bar .branch-chip.active,
+.dark-theme .arcade-library-bar .filter-tab.active,
+.dark-theme .arcade-library-bar .branch-chip.active {
+  background: #4f46e5;
+  border-color: #6366f1;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card,
+.dark-theme .note-card.arcade-note-card {
+  background: #0f172a !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+  box-shadow: 0 14px 30px -16px rgba(0, 0, 0, 0.85) !important;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-title.font-arcade-display,
+.dark-theme .note-card.arcade-note-card .note-title.font-arcade-display {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-showcase-box,
+.dark-theme .note-card.arcade-note-card .note-showcase-box {
+  background-color: #162033;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 23px,
+    rgba(148, 163, 184, 0.08) 23px,
+    rgba(148, 163, 184, 0.08) 24px
+  );
+  border-color: rgba(148, 163, 184, 0.22);
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .note-specs-hud,
+.dark-theme .note-card.arcade-note-card .note-specs-hud {
+  background: #162033;
+  border-color: rgba(148, 163, 184, 0.18);
+}
+
+[data-theme="dark"] .note-card.arcade-note-card .btn-action-read,
+.dark-theme .note-card.arcade-note-card .btn-action-read {
+  background: #1e293b;
+  border-color: #334155;
+  color: #f1f5f9;
+}
+
+[data-theme="dark"] .search-rescue-hub.arcade-paper-card,
+.dark-theme .search-rescue-hub.arcade-paper-card {
+  background: #0f172a !important;
+  border-color: rgba(148, 163, 184, 0.2) !important;
+}
+
+[data-theme="dark"] .search-rescue-hub .rescue-hub-title,
+.dark-theme .search-rescue-hub .rescue-hub-title {
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .search-rescue-hub .rescue-hub-desc,
+.dark-theme .search-rescue-hub .rescue-hub-desc {
+  color: #cbd5e1 !important;
+}
+
+/* Sepia Eye-Care Theme Overrides for Library & NoteCard */
+[data-theme="sepia"] .arcade-library-bar,
+.sepia-theme .arcade-library-bar {
+  background: #fbf3e4 !important;
+  border-color: #d8c39e !important;
+}
+
+[data-theme="sepia"] .quick-find-pill,
+[data-theme="sepia"] .arcade-library-bar .filter-tab,
+[data-theme="sepia"] .arcade-library-bar .branch-chip,
+.sepia-theme .quick-find-pill,
+.sepia-theme .arcade-library-bar .filter-tab,
+.sepia-theme .arcade-library-bar .branch-chip {
+  background: #f5ebd6;
+  border-color: #d8c39e;
+  color: #4a3520;
+}
+
+[data-theme="sepia"] .note-card.arcade-note-card,
+.sepia-theme .note-card.arcade-note-card {
+  background: #fbf3e4 !important;
+  border-color: #d8c39e !important;
+}
+
+[data-theme="sepia"] .note-card.arcade-note-card .note-showcase-box,
+[data-theme="sepia"] .note-card.arcade-note-card .note-specs-hud,
+.sepia-theme .note-card.arcade-note-card .note-showcase-box,
+.sepia-theme .note-card.arcade-note-card .note-specs-hud {
+  background-color: #f5ebd6 !important;
+  border-color: #d8c39e !important;
+}
+
+[data-theme="sepia"] .note-card.arcade-note-card .note-title.font-arcade-display,
+.sepia-theme .note-card.arcade-note-card .note-title.font-arcade-display {
+  color: #3d2814 !important;
+}
+
+
 
 
 

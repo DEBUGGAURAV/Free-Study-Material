@@ -101,21 +101,23 @@ export default function CategoryFilter({
   };
 
   return (
-    <section id="study-materials" className="control-bar-wrapper">
+    <section id="study-materials" className="control-bar-wrapper arcade-paper-card arcade-library-bar">
       <div className="library-heading" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "16px", marginBottom: "14px" }}>
         <div className="library-heading-text" style={{ flex: "1 1 auto", minWidth: "220px" }}>
-          <p style={{ margin: 0, color: "#4361bb", fontSize: "0.68rem", fontWeight: 800, letterSpacing: "0.12em" }}>THE LIBRARY</p>
-          <h2 style={{ margin: "2px 0 4px", fontSize: "clamp(1.3rem, 2.4vw, 1.7rem)", fontWeight: 800, color: "#172338", letterSpacing: "-0.03em" }}>Explore study materials</h2>
-          <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", display: "block", textAlign: "left" }}>Filter by course, year, or branch to find the right resources.</span>
+          <p className="arcade-hand" style={{ margin: 0, color: "#3b4cca", fontSize: "1.14rem", fontWeight: 700, letterSpacing: "0.01em" }}>The Notebook Vault</p>
+          <h2 className="font-arcade-display" style={{ margin: "2px 0 4px", fontSize: "clamp(1.4rem, 2.5vw, 1.85rem)", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.02em" }}>
+            Explore <span className="mark-highlight">study materials</span>
+          </h2>
+          <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", display: "block", textAlign: "left" }}>Filter by course, year, or branch to find exam-ready resources.</span>
         </div>
 
-        {/* 🔍 Universal Spotlight Search Bar (Pure White Linear Style with Ambient Glow - Pixel Perfect Match) */}
+        {/* 🔍 Universal Spotlight Search Bar (Warm Notebook Paper Capsule) */}
         <div ref={searchContainerRef} className="library-search-container" style={{ flex: "1 1 auto", maxWidth: "620px", minWidth: "260px", position: "relative" }}>
           <div className="search-wrapper" style={{ width: "100%", maxWidth: "100%", margin: 0, position: "relative" }}>
             <input
               ref={searchInputRef}
               type="text"
-              className="search-input library-search-input"
+              className="search-input library-search-input arcade-search-input"
               placeholder="Search notes, subjects, branch, PYQs..."
               value={searchTerm}
               onFocus={() => setIsSearchFocused(true)}
@@ -126,16 +128,16 @@ export default function CategoryFilter({
               }}
               style={{
                 width: "100%",
-                background: "#ffffff",
-                border: isSearchFocused ? "1.5px solid #6366f1" : "1.5px solid #cbd5e1",
+                background: "var(--bg-primary)",
+                border: isSearchFocused ? "1.5px solid var(--accent-indigo)" : "1.5px solid var(--border-subtle)",
                 borderRadius: "9999px",
                 padding: "10px 175px 10px 20px",
                 fontSize: "0.86rem",
-                color: "#0f172a",
+                color: "var(--text-main)",
                 outline: "none",
                 boxShadow: isSearchFocused
-                  ? "0 0 0 4px rgba(99, 102, 241, 0.25), 0 12px 32px -4px rgba(99, 102, 241, 0.24), 0 0 20px rgba(6, 182, 212, 0.18)"
-                  : "0 2px 10px -2px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04)",
+                  ? "0 0 0 4px rgba(59, 76, 202, 0.16), 0 10px 26px -6px rgba(59, 76, 202, 0.2)"
+                  : "inset 0 1px 2px rgba(28, 25, 23, 0.04)",
                 transition: "all 0.22s cubic-bezier(0.16, 1, 0.3, 1)",
                 boxSizing: "border-box",
               }}
@@ -280,9 +282,9 @@ export default function CategoryFilter({
         </div>
       </div>
 
-      {/* 🏷️ 1-Click Quick Filter Pills (High-Contrast Theme Luxury Buttons) */}
-      <div className="quick-find-row" style={{ display: "flex", alignItems: "center", gap: "8px", overflowX: "auto", padding: "2px 0 12px", borderBottom: "1.5px solid #f1f5f9", marginBottom: "12px" }}>
-        <span className="quick-find-label" style={{ fontSize: "0.72rem", fontWeight: 800, color: "#64748b", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "5px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
+      {/* 🏷️ 1-Click Quick Filter Pills (Tactile Sticky Paper Pills) */}
+      <div className="quick-find-row" style={{ display: "flex", alignItems: "center", gap: "8px", overflowX: "auto", padding: "2px 0 12px", borderBottom: "1.5px solid var(--border-subtle)", marginBottom: "12px" }}>
+        <span className="quick-find-label" style={{ fontSize: "0.72rem", fontWeight: 800, color: "var(--text-dim)", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "5px", letterSpacing: "0.04em", textTransform: "uppercase" }}>
           <span>Quick Find:</span>
         </span>
         {QUICK_SEARCH_PILLS.map((pill) => {
@@ -305,41 +307,6 @@ export default function CategoryFilter({
                   } else {
                     if (setSearchTerm) setSearchTerm(pill.term);
                   }
-                }
-              }}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "6px 14px",
-                fontSize: "0.76rem",
-                fontWeight: isActive ? 800 : 700,
-                borderRadius: "999px",
-                background: isActive ? "linear-gradient(135deg, #4f46e5, #06b6d4)" : "#ffffff",
-                border: isActive ? "1.5px solid transparent" : "1.5px solid #cbd5e1",
-                color: isActive ? "#ffffff" : "#334155",
-                boxShadow: isActive ? "0 4px 16px rgba(79, 70, 229, 0.38)" : "0 2px 6px rgba(15, 23, 42, 0.05)",
-                cursor: "pointer",
-                whiteSpace: "nowrap",
-                transition: "all 0.18s cubic-bezier(0.16, 1, 0.3, 1)",
-                transform: isActive ? "translateY(-1px)" : "none",
-              }}
-              onMouseEnter={(e) => {
-                if (!isActive) {
-                  e.currentTarget.style.borderColor = "#6366f1";
-                  e.currentTarget.style.background = "#f8faff";
-                  e.currentTarget.style.color = "#4338ca";
-                  e.currentTarget.style.transform = "translateY(-2px)";
-                  e.currentTarget.style.boxShadow = "0 6px 16px -2px rgba(99, 102, 241, 0.2)";
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!isActive) {
-                  e.currentTarget.style.borderColor = "#cbd5e1";
-                  e.currentTarget.style.background = "#ffffff";
-                  e.currentTarget.style.color = "#334155";
-                  e.currentTarget.style.transform = "none";
-                  e.currentTarget.style.boxShadow = "0 2px 6px rgba(15, 23, 42, 0.05)";
                 }
               }}
             >
@@ -457,7 +424,7 @@ export default function CategoryFilter({
       </div>
 
       {/* Year / Level Quick Bar */}
-      <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "8px 14px", borderBottom: "1px solid #e2e8f0", overflowX: "auto" }}>
+      <div className="arcade-year-bar" style={{ display: "flex", alignItems: "center", gap: "8px", padding: "8px 14px", borderBottom: "1px solid var(--border-subtle)", overflowX: "auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-muted)", fontSize: "0.75rem", fontWeight: 700, paddingRight: "4px", flexShrink: 0 }}>
           <Calendar size={13} />
           <span>Year / Level:</span>
@@ -506,9 +473,10 @@ export default function CategoryFilter({
           {/* View Mode Switcher */}
           {setViewMode && (
             <div
+              className="arcade-view-toggle"
               style={{
                 display: "flex",
-                background: "#f1f5f9",
+                background: "var(--bg-surface-elevated)",
                 border: "1px solid var(--border-subtle)",
                 borderRadius: "var(--radius-sm)",
                 padding: "2px",
@@ -550,6 +518,7 @@ export default function CategoryFilter({
           {setSortBy && (
             <div style={{ display: "flex", alignItems: "center" }}>
               <select
+                className="arcade-sort-select"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value)}
                 style={{
@@ -558,9 +527,9 @@ export default function CategoryFilter({
                   fontSize: "0.75rem",
                   fontWeight: 700,
                   borderRadius: "var(--radius-sm)",
-                  border: "1.5px solid #cbd5e1",
-                  background: "#ffffff",
-                  color: "#334155",
+                  border: "1.5px solid var(--border-subtle)",
+                  background: "var(--bg-primary)",
+                  color: "var(--text-main)",
                   cursor: "pointer",
                   outline: "none",
                 }}
@@ -578,6 +547,7 @@ export default function CategoryFilter({
           {setHideRevisedNotes && (revisedCount > 0 || hideRevisedNotes) && (
             <button
               type="button"
+              className={`arcade-revised-pill ${hideRevisedNotes ? "active" : ""}`}
               onClick={() => setHideRevisedNotes(!hideRevisedNotes)}
               style={{
                 height: "30px",
@@ -585,9 +555,9 @@ export default function CategoryFilter({
                 fontSize: "0.74rem",
                 fontWeight: 700,
                 borderRadius: "var(--radius-sm)",
-                border: hideRevisedNotes ? "1.5px solid #059669" : "1.5px solid #cbd5e1",
-                background: hideRevisedNotes ? "#ecfdf5" : "#ffffff",
-                color: hideRevisedNotes ? "#047857" : "#475569",
+                border: hideRevisedNotes ? "1.5px solid #059669" : "1.5px solid var(--border-subtle)",
+                background: hideRevisedNotes ? "#dcfce7" : "var(--bg-primary)",
+                color: hideRevisedNotes ? "#065f46" : "var(--text-muted)",
                 cursor: "pointer",
                 whiteSpace: "nowrap",
               }}
