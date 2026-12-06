@@ -2,7 +2,7 @@ import { useState } from "react";
 import { X, Trash2, Search, Clock, Save, RefreshCw, Database, Cpu, HardDrive, Globe, Zap, ShieldCheck, Flame, Check, Share2, Wifi, Sparkles, FileText, Sliders, Layers, Scissors, RotateCcw, QrCode, Camera, BellRing, Send, Brain } from "lucide-react";
 import { api } from "../../../api";
 import { detectClientHardwareProfile, DEFAULT_TECH_SETTINGS } from "../../../utils/hardwareAdaptiveEngine";
-import { broadcastTechFlagsUpdate } from "../../../utils/techFlagsStore";
+import { broadcastTechFlagsUpdate, normalizePdfCornerStyle, normalizePdfCornerDestination } from "../../../utils/techFlagsStore";
 import { DEFAULT_TELEGRAM_GROUP_URL, normalizeTelegramUrl, getTelegramHandle } from "../../../config/clientConfig";
 
 export default function TabTechNexus(props) {
@@ -61,12 +61,16 @@ export default function TabTechNexus(props) {
       .replace(/^https?:\/\//i, "")
       .replace(/\/+$/, "");
     const cleanTelegramUrl = normalizeTelegramUrl(merged.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL);
+    const cleanCornerStyle = normalizePdfCornerStyle(merged.pdfCornerStyle);
+    const cleanCornerDestination = normalizePdfCornerDestination(merged.pdfCornerDestination);
     broadcastTechFlagsUpdate({
       enableAiMermaid: merged.enableAiMermaid !== false,
       enableWebPush: merged.enableWebPush !== false,
       enableShareRevisionCard: merged.enableShareRevisionCard !== false,
       enablePdfBranding: merged.enablePdfBranding !== false,
       pdfBrandingSiteUrl: cleanPdfSite,
+      pdfCornerStyle: cleanCornerStyle,
+      pdfCornerDestination: cleanCornerDestination,
       enableTelegramConnect: merged.enableTelegramConnect !== false,
       telegramGroupUrl: cleanTelegramUrl,
     });
@@ -1697,6 +1701,8 @@ export default function TabTechNexus(props) {
                             handleCommitTechSettings({
                               enablePdfBranding: techSettings.enablePdfBranding !== false,
                               pdfBrandingSiteUrl: cleaned || "freestudymaterial.pages.dev",
+                              pdfCornerStyle: normalizePdfCornerStyle(techSettings.pdfCornerStyle),
+                              pdfCornerDestination: normalizePdfCornerDestination(techSettings.pdfCornerDestination),
                             });
                           }}
                           disabled={techSaving}
@@ -1721,13 +1727,17 @@ export default function TabTechNexus(props) {
                           type="button"
                           onClick={() => {
                             handleUpdateTechValue("pdfBrandingSiteUrl", "freestudymaterial.pages.dev");
+                            handleUpdateTechValue("pdfCornerStyle", "qr_and_link");
+                            handleUpdateTechValue("pdfCornerDestination", "note");
                             handleCommitTechSettings({
                               enablePdfBranding: techSettings.enablePdfBranding !== false,
                               pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+                              pdfCornerStyle: "qr_and_link",
+                              pdfCornerDestination: "note",
                             });
                           }}
                           disabled={techSaving}
-                          title="Reset to default domain"
+                          title="Reset to default domain & corner preset"
                           style={{
                             padding: "8px 10px",
                             borderRadius: "8px",
@@ -1746,48 +1756,141 @@ export default function TabTechNexus(props) {
                           <span>Default</span>
                         </button>
                       </div>
-                      <div style={{ fontSize: "0.7rem", color: "#94a3b8" }}>
+
+                      {/* Middle Page Corner Style & Clickable Destination Controls */}
+                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: "8px", marginTop: "4px" }}>
+                        <div>
+                          <label style={{ display: "block", fontSize: "0.69rem", color: "#94a3b8", fontWeight: 700, marginBottom: "4px" }}>
+                            Middle Pages Corner Badge Style
+                          </label>
+                          <select
+                            value={normalizePdfCornerStyle(techSettings.pdfCornerStyle)}
+                            disabled={techSaving}
+                            onChange={(e) => {
+                              const nextStyle = normalizePdfCornerStyle(e.target.value);
+                              handleUpdateTechValue("pdfCornerStyle", nextStyle);
+                              handleCommitTechSettings({ pdfCornerStyle: nextStyle });
+                            }}
+                            style={{
+                              width: "100%",
+                              padding: "7px 9px",
+                              borderRadius: "8px",
+                              border: "1px solid rgba(56, 189, 248, 0.3)",
+                              background: "rgba(15, 23, 42, 0.9)",
+                              color: "#e2e8f0",
+                              fontSize: "0.75rem",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <option value="qr_and_link">QR + Clickable Link Badge</option>
+                            <option value="link_only">Minimal Text Link Only</option>
+                            <option value="off">Corner Off (Covers Only)</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label style={{ display: "block", fontSize: "0.69rem", color: "#94a3b8", fontWeight: 700, marginBottom: "4px" }}>
+                            Corner Click / QR Destination
+                          </label>
+                          <select
+                            value={normalizePdfCornerDestination(techSettings.pdfCornerDestination)}
+                            disabled={techSaving || normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off"}
+                            onChange={(e) => {
+                              const nextDest = normalizePdfCornerDestination(e.target.value);
+                              handleUpdateTechValue("pdfCornerDestination", nextDest);
+                              handleCommitTechSettings({ pdfCornerDestination: nextDest });
+                            }}
+                            style={{
+                              width: "100%",
+                              padding: "7px 9px",
+                              borderRadius: "8px",
+                              border: "1px solid rgba(56, 189, 248, 0.3)",
+                              background: "rgba(15, 23, 42, 0.9)",
+                              color: "#e2e8f0",
+                              fontSize: "0.75rem",
+                              fontWeight: 700,
+                              cursor: normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off" ? "not-allowed" : "pointer",
+                              opacity: normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off" ? 0.55 : 1,
+                            }}
+                          >
+                            <option value="note">Open Note Page (?src=pdf_qr / pdf_mid)</option>
+                            <option value="join_us">Join Us Community ({getTelegramHandle(techSettings.telegramGroupUrl, "@AKTUNOTESGROUP")})</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div style={{ fontSize: "0.7rem", color: "#94a3b8", marginTop: "2px" }}>
                         Status:{" "}
                         <strong style={{ color: techSettings.enablePdfBranding !== false ? "#34d399" : "#f87171" }}>
                           {techSettings.enablePdfBranding !== false ? "Active on Download & Print" : "Disabled (Original untouched PDF downloaded)"}
                         </strong>
-                        {" • "}QR scans open <code style={{ color: "#38bdf8" }}>https://{(String(techSettings.pdfBrandingSiteUrl || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "freestudymaterial.pages.dev")}/note/:id</code>
+                        {" • "}
+                        {normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off" ? (
+                          <span>Middle corners hidden (Cover + Back Cover only)</span>
+                        ) : normalizePdfCornerDestination(techSettings.pdfCornerDestination) === "join_us" ? (
+                          <span>Corner opens <code style={{ color: "#38bdf8" }}>{normalizeTelegramUrl(techSettings.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL)}</code></span>
+                        ) : (
+                          <span>QR &amp; links track <code style={{ color: "#38bdf8" }}>?src=pdf_qr</code> &amp; <code style={{ color: "#38bdf8" }}>?src=pdf_mid</code></span>
+                        )}
                       </div>
                     </div>
 
-                    {/* Live Mini Top-Right QR Badge Preview */}
+                    {/* Live Mini Top-Right Corner Badge Preview */}
                     <div
                       style={{
-                        background: "#ffffff",
-                        border: "1px solid #cbd5e1",
+                        background: normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off" ? "rgba(15, 23, 42, 0.65)" : "#ffffff",
+                        border: normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off" ? "1px dashed #64748b" : "1px solid #cbd5e1",
                         borderRadius: "6px",
-                        padding: "5px 6px 4px",
+                        padding: "6px 7px",
                         display: "flex",
                         flexDirection: "column",
                         alignItems: "center",
-                        minWidth: "96px",
-                        maxWidth: "150px",
+                        justifyContent: "center",
+                        minWidth: "106px",
+                        maxWidth: "156px",
+                        minHeight: "62px",
                         opacity: techSettings.enablePdfBranding !== false ? 1 : 0.45,
                         boxShadow: "0 4px 12px rgba(0, 0, 0, 0.25)",
                       }}
-                      title="Live preview of Top-Right QR badge stamped on every study page"
+                      title="Live preview of Top-Right corner badge stamped on middle study pages"
                     >
-                      <QrCode size={36} color="#0f172a" strokeWidth={1.8} />
-                      <span
-                        style={{
-                          marginTop: "3px",
-                          fontSize: "0.56rem",
-                          fontWeight: 800,
-                          color: "#0f172a",
-                          fontFamily: "system-ui, sans-serif",
-                          maxWidth: "136px",
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {String(techSettings.pdfBrandingSiteUrl || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "freestudymaterial.pages.dev"}
-                      </span>
+                      {normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "off" ? (
+                        <span style={{ fontSize: "0.62rem", fontWeight: 700, color: "#cbd5e1", textAlign: "center" }}>
+                          Corner Stamp Off
+                          <br />
+                          (Covers Only)
+                        </span>
+                      ) : (
+                        <>
+                          {normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "qr_and_link" && (
+                            <QrCode size={34} color="#0f172a" strokeWidth={1.8} />
+                          )}
+                          <span
+                            style={{
+                              marginTop: normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "qr_and_link" ? "3px" : "0",
+                              fontSize: "0.58rem",
+                              fontWeight: 800,
+                              color: "#2563eb",
+                              textDecoration: "underline",
+                              fontFamily: "system-ui, sans-serif",
+                              maxWidth: "140px",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {normalizePdfCornerDestination(techSettings.pdfCornerDestination) === "join_us"
+                              ? "Join Us Community ↗"
+                              : String(techSettings.pdfBrandingSiteUrl || "").replace(/^https?:\/\//i, "").replace(/\/+$/, "") || "freestudymaterial.pages.dev"}
+                          </span>
+                          {normalizePdfCornerStyle(techSettings.pdfCornerStyle) === "link_only" && (
+                            <span style={{ marginTop: "2px", fontSize: "0.5rem", color: "#64748b", fontWeight: 700 }}>
+                              Minimal Link Pill
+                            </span>
+                          )}
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

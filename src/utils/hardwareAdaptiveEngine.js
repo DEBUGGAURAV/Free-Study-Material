@@ -45,6 +45,8 @@ export const DEFAULT_TECH_SETTINGS = {
   enableShareRevisionCard: true,
   enablePdfBranding: true,
   pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+  pdfCornerStyle: "qr_and_link",
+  pdfCornerDestination: "note",
   enableTelegramConnect: true,
   telegramGroupUrl: "https://t.me/AKTUNOTESGROUP",
 };

@@ -14,7 +14,7 @@ const { authenticateToken, requireAuth, requireAdmin, JWT_SECRET } = require("..
 const { sendTelegramAuthNotice } = require("../services/emailService");
 const { getLastSyncState, recordSyncEvent } = require("../telegram/syncTracker");
 const { getPublicNoteMeta, renderNoteOgPngBuffer } = require("../utils/ogPreviewHelper");
-const { recordZeroResultSearch } = require("../services/searchAnalyticsService");
+const { recordZeroResultSearch, recordPdfReferral } = require("../services/searchAnalyticsService");
 
 function isSafeExternalHttpUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== "string") return false;
@@ -3007,6 +3007,32 @@ router.post("/analytics/zero-search", (req, res) => {
     const result = recordZeroResultSearch({ query, branch, course, year });
     return res.status(200).json({ success: true, ...result });
   } catch (err) {
+    return res.status(200).json({ success: false, recorded: false });
+  }
+});
+
+// Track traffic returning from clickable QR/link stamps in downloaded PDFs (?src=pdf_qr|pdf_mid|pdf_cover|pdf_back)
+router.post("/analytics/pdf-referral", (req, res) => {
+  try {
+    const ip = (typeof getClientIp === "function" ? getClientIp(req) : req.ip) || "unknown";
+    const now = Date.now();
+    let win = zeroSearchIpWindows.get(`pdf_${ip}`);
+    if (!win || now > win.resetAt) {
+      win = { count: 0, resetAt: now + 60000 };
+    }
+    win.count += 1;
+    if (zeroSearchIpWindows.size > 3000) {
+      zeroSearchIpWindows.clear();
+    }
+    zeroSearchIpWindows.set(`pdf_${ip}`, win);
+    if (win.count > 30) {
+      return res.status(200).json({ success: true, recorded: false, throttled: true });
+    }
+
+    const { src, noteId, noteTitle } = req.body || {};
+    const result = recordPdfReferral({ src, noteId, noteTitle });
+    return res.status(200).json({ success: true, ...result });
+  } catch (_) {
     return res.status(200).json({ success: false, recorded: false });
   }
 });

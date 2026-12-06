@@ -12,9 +12,19 @@ const DEFAULT_FLAGS = {
   enableShareRevisionCard: true,
   enablePdfBranding: true,
   pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+  pdfCornerStyle: "qr_and_link",
+  pdfCornerDestination: "note",
   enableTelegramConnect: true,
   telegramGroupUrl: DEFAULT_TELEGRAM_GROUP_URL,
 };
+
+export function normalizePdfCornerStyle(val) {
+  return val === "link_only" || val === "off" ? val : "qr_and_link";
+}
+
+export function normalizePdfCornerDestination(val) {
+  return val === "join_us" ? "join_us" : "note";
+}
 
 export function readCachedTechFlags() {
   if (typeof window === "undefined") return { ...DEFAULT_FLAGS };
@@ -29,6 +39,8 @@ export function readCachedTechFlags() {
       enableShareRevisionCard: flags.enableShareRevisionCard !== false,
       enablePdfBranding: flags.enablePdfBranding !== false,
       pdfBrandingSiteUrl: typeof flags.pdfBrandingSiteUrl === "string" ? flags.pdfBrandingSiteUrl.trim() : "",
+      pdfCornerStyle: normalizePdfCornerStyle(flags.pdfCornerStyle),
+      pdfCornerDestination: normalizePdfCornerDestination(flags.pdfCornerDestination),
       enableTelegramConnect: flags.enableTelegramConnect !== false,
       telegramGroupUrl: normalizeTelegramUrl(flags.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL),
     };

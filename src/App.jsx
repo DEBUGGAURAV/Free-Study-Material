@@ -630,6 +630,20 @@ export default function App() {
     const notePathMatch = window.location.pathname.match(/^\/note\/([^/]+)\/?$/i);
     const urlNoteId = params.get("noteId") || params.get("note") || (notePathMatch && notePathMatch[1]);
     const urlPage = parseInt(params.get("page") || "1", 10);
+
+    // Track returning students arriving from branded PDF QR scans or clickable middle/cover links
+    const rawPdfRefSrc = String(params.get("src") || "").trim().toLowerCase();
+    if (rawPdfRefSrc.startsWith("pdf_")) {
+      const pdfRefTrackKey = `fsm_tracked_pdf_ref_${rawPdfRefSrc}_${urlNoteId || "portal"}`;
+      try {
+        if (!window.sessionStorage.getItem(pdfRefTrackKey)) {
+          window.sessionStorage.setItem(pdfRefTrackKey, "1");
+          api.logPdfReferral({ src: rawPdfRefSrc, noteId: urlNoteId || "" });
+        }
+      } catch {
+        api.logPdfReferral({ src: rawPdfRefSrc, noteId: urlNoteId || "" });
+      }
+    }
     if (urlNoteId) {
       if (urlPage > 0) setPreviewInitialPage(urlPage);
       function applyScannedNote(foundNote) {

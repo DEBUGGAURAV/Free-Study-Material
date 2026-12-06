@@ -575,6 +575,22 @@
             }).join("");
           })
           .catch(function () {});
+        try {
+          var qParams = new URLSearchParams(window.location.search);
+          var rawRefSrc = String(qParams.get("src") || "").trim().toLowerCase();
+          if (rawRefSrc && rawRefSrc.indexOf("pdf_") === 0) {
+            var trackKey = "fsm_tracked_pdf_ref_" + rawRefSrc + "_home";
+            if (!window.sessionStorage.getItem(trackKey)) {
+              window.sessionStorage.setItem(trackKey, "1");
+              fetch("/api/notes/analytics/pdf-referral", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                keepalive: true,
+                body: JSON.stringify({ src: rawRefSrc, noteId: "", noteTitle: "" }),
+              }).catch(function () {});
+            }
+          }
+        } catch (_e) {}
       })();
     </script>
   </body>

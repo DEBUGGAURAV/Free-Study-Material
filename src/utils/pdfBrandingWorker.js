@@ -11,7 +11,18 @@ self.onmessage = async (event) => {
     const qrPngBytes = qrPngBuffer ? new Uint8Array(qrPngBuffer) : null;
     const siteQrPngBytes = siteQrPngBuffer ? new Uint8Array(siteQrPngBuffer) : null;
     const telegramQrPngBytes = telegramQrPngBuffer ? new Uint8Array(telegramQrPngBuffer) : null;
-    const result = await applyPdfBrandingCore({ pdfBytes, qrPngBytes, siteQrPngBytes, telegramQrPngBytes, meta });
+    const result = await applyPdfBrandingCore({
+      pdfBytes,
+      qrPngBytes,
+      siteQrPngBytes,
+      telegramQrPngBytes,
+      meta,
+      onProgress: (info) => {
+        try {
+          self.postMessage({ id, type: "progress", ...info });
+        } catch (_) {}
+      },
+    });
     const outBuffer = result.bytes.buffer.slice(
       result.bytes.byteOffset,
       result.bytes.byteOffset + result.bytes.byteLength
@@ -19,6 +30,7 @@ self.onmessage = async (event) => {
     self.postMessage(
       {
         id,
+        type: "result",
         success: true,
         branded: result.branded,
         originalPages: result.originalPages,

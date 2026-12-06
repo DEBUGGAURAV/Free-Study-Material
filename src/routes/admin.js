@@ -4839,6 +4839,8 @@ let techSettings = {
   // 📄 Client-Side PDF Branding (Creative Cover, Back Page & Top-Right QR + Site Link)
   enablePdfBranding: true,
   pdfBrandingSiteUrl: "freestudymaterial.pages.dev",
+  pdfCornerStyle: "qr_and_link", // "qr_and_link" | "link_only" | "off"
+  pdfCornerDestination: "note", // "note" | "join_us"
 
   // ✈️ Official Telegram Community Connect Link & 3D Website Placements
   enableTelegramConnect: true,
@@ -4974,6 +4976,14 @@ router.post("/tech-controls", authenticateToken, checkAdminOrPermission("all"), 
     }
     if (payload.enablePdfBranding !== undefined) {
       payload.enablePdfBranding = Boolean(payload.enablePdfBranding);
+    }
+    if (payload.pdfCornerStyle !== undefined) {
+      const s = String(payload.pdfCornerStyle || "").trim();
+      payload.pdfCornerStyle = s === "link_only" || s === "off" ? s : "qr_and_link";
+    }
+    if (payload.pdfCornerDestination !== undefined) {
+      const d = String(payload.pdfCornerDestination || "").trim();
+      payload.pdfCornerDestination = d === "join_us" ? "join_us" : "note";
     }
     if (payload.enableTelegramConnect !== undefined) {
       payload.enableTelegramConnect = Boolean(payload.enableTelegramConnect);
@@ -5133,11 +5143,13 @@ router.get("/tech-flags", (req, res) => {
     enableShareRevisionCard: techSettings.enableShareRevisionCard !== false,
     enablePdfBranding: techSettings.enablePdfBranding !== false,
     pdfBrandingSiteUrl: String(techSettings.pdfBrandingSiteUrl || "").trim(),
+    pdfCornerStyle: techSettings.pdfCornerStyle === "link_only" || techSettings.pdfCornerStyle === "off" ? techSettings.pdfCornerStyle : "qr_and_link",
+    pdfCornerDestination: techSettings.pdfCornerDestination === "join_us" ? "join_us" : "note",
     enableTelegramConnect: techSettings.enableTelegramConnect !== false,
     telegramGroupUrl: normalizeServerTelegramUrl(techSettings.telegramGroupUrl),
   };
 
-  const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}-${flags.enablePdfBranding}-${flags.pdfBrandingSiteUrl}-${flags.enableTelegramConnect}-${flags.telegramGroupUrl}`;
+  const etagSeed = `${techSettings.updatedAt || "init"}-${isMaint}-${downloadAllowed}-${flags.enablePdfBranding}-${flags.pdfBrandingSiteUrl}-${flags.pdfCornerStyle}-${flags.pdfCornerDestination}-${flags.enableTelegramConnect}-${flags.telegramGroupUrl}`;
   const etag = `W/"flags-${crypto.createHash("sha1").update(etagSeed).digest("hex").slice(0, 12)}"`;
   res.setHeader("ETag", etag);
   // CRITICAL: Never allow Cloudflare Edge or browser proxy to serve stale maintenanceMode=false!
@@ -5380,6 +5392,8 @@ router.post("/maintenance/sync", (req, res) => {
       syncToken,
       enablePdfBranding,
       pdfBrandingSiteUrl,
+      pdfCornerStyle,
+      pdfCornerDestination,
       enableTelegramConnect,
       telegramGroupUrl,
     } = body;
@@ -5403,6 +5417,13 @@ router.post("/maintenance/sync", (req, res) => {
     if (enablePdfBranding !== undefined) techSettings.enablePdfBranding = Boolean(enablePdfBranding);
     if (pdfBrandingSiteUrl !== undefined) {
       techSettings.pdfBrandingSiteUrl = String(pdfBrandingSiteUrl || "").trim().slice(0, 120);
+    }
+    if (pdfCornerStyle !== undefined) {
+      const s = String(pdfCornerStyle || "").trim();
+      techSettings.pdfCornerStyle = s === "link_only" || s === "off" ? s : "qr_and_link";
+    }
+    if (pdfCornerDestination !== undefined) {
+      techSettings.pdfCornerDestination = String(pdfCornerDestination || "").trim() === "join_us" ? "join_us" : "note";
     }
     if (enableTelegramConnect !== undefined) {
       techSettings.enableTelegramConnect = Boolean(enableTelegramConnect);
@@ -6787,6 +6808,16 @@ router.post("/analytics/zero-search/clear", authenticateToken, checkAdminOrPermi
     const { clearAllZeroSearches } = require("../services/searchAnalyticsService");
     await clearAllZeroSearches();
     return res.json({ success: true, message: "Cleared all recorded zero-result search demand logs." });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post("/analytics/pdf-referrals/clear", authenticateToken, checkAdminOrPermission("all"), async (req, res) => {
+  try {
+    const { clearPdfReferralAnalytics } = require("../services/searchAnalyticsService");
+    await clearPdfReferralAnalytics();
+    return res.json({ success: true, message: "Cleared all recorded PDF QR & link traffic logs." });
   } catch (err) {
     return res.status(500).json({ success: false, message: err.message });
   }

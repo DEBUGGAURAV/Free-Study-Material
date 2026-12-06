@@ -2856,6 +2856,15 @@ export const api = {
     request("/admin/analytics/zero-search/clear", {
       method: "POST",
     }),
+  logPdfReferral: ({ src = "pdf_qr", noteId = "", noteTitle = "" } = {}) =>
+    request("/notes/analytics/pdf-referral", {
+      method: "POST",
+      body: JSON.stringify({ src, noteId, noteTitle }),
+    }).catch(() => ({ success: false })),
+  clearPdfReferralStats: () =>
+    request("/admin/analytics/pdf-referrals/clear", {
+      method: "POST",
+    }),
   // 🤖 Smart Page-1 Auto-Metadata Detection for Single / Bulk PDF Upload
   detectUploadMetadata: ({ filename = "", firstPageText = "", existingBranches = [] } = {}) =>
     request("/upload/detect-metadata", {

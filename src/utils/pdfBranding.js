@@ -6,10 +6,26 @@
  * - Guarantees safe fallback to original PDF if anything fails (downloads/prints NEVER break!)
  */
 import { SITE_NAME, DEFAULT_TELEGRAM_GROUP_URL, normalizeTelegramUrl } from "../config/clientConfig";
-import { applyPdfBrandingCore } from "./pdfBrandingCore";
-import { readCachedTechFlags, broadcastTechFlagsUpdate } from "./techFlagsStore";
+import { applyPdfBrandingCore, appendSourceParam } from "./pdfBrandingCore";
+import {
+  readCachedTechFlags,
+  broadcastTechFlagsUpdate,
+  normalizePdfCornerStyle,
+  normalizePdfCornerDestination,
+} from "./techFlagsStore";
 
 const DEFAULT_PUBLIC_ORIGIN = "https://freestudymaterial.pages.dev";
+
+/**
+ * Computes dynamic client-side PDF branding timeout based on file size & page count
+ * so large 100–250 page PDFs finish smoothly on budget phones without premature abort.
+ */
+export function computeAdaptiveBrandingTimeoutMs(byteLength = 0, note = null) {
+  const sizeMB = Math.max(0, (Number(byteLength) || 0) / (1024 * 1024));
+  const declaredPages = Math.max(0, Number(note?.pageCount || note?.pages || 0));
+  const estPages = declaredPages > 0 ? declaredPages : Math.round(sizeMB * 6);
+  return Math.min(60000, Math.max(15000, Math.round(12000 + sizeMB * 750 + estPages * 90)));
+}
 
 /**
  * Resolves live Admin PDF Branding settings (ON/OFF + custom site name/URL below QR).
@@ -131,33 +147,67 @@ async function generateQrPngBytes(targetUrl) {
   return null;
 }
 
-function runBrandingInWorker(pdfBuffer, qrPngBytes, siteQrPngBytes, telegramQrPngBytes, meta) {
+function runBrandingInWorker(
+  pdfBuffer,
+  qrPngBytes,
+  siteQrPngBytes,
+  telegramQrPngBytes,
+  meta,
+  { timeoutMs = 15000, onProgress = null } = {}
+) {
   return new Promise((resolve, reject) => {
     if (typeof Worker === "undefined") {
       return reject(new Error("Web Worker unavailable"));
     }
     let worker = null;
     let settled = false;
-    const timeoutId = setTimeout(() => {
+    const idleTimeoutMs = Math.min(24000, Math.max(14000, Math.round(timeoutMs * 0.7)));
+    let idleTimerId = null;
+    let hardTimerId = null;
+
+    const cleanupTimers = () => {
+      if (idleTimerId) clearTimeout(idleTimerId);
+      if (hardTimerId) clearTimeout(hardTimerId);
+      idleTimerId = null;
+      hardTimerId = null;
+    };
+
+    const failWithTimeout = (label) => {
       if (settled) return;
       settled = true;
+      cleanupTimers();
       try { worker?.terminate(); } catch (_) {}
-      reject(new Error("PDF branding worker timeout"));
-    }, 8000);
+      reject(new Error(label));
+    };
+
+    const armIdleWatchdog = () => {
+      if (idleTimerId) clearTimeout(idleTimerId);
+      idleTimerId = setTimeout(() => failWithTimeout("PDF branding worker idle timeout"), idleTimeoutMs);
+    };
+
+    armIdleWatchdog();
+    hardTimerId = setTimeout(() => failWithTimeout("PDF branding worker max timeout"), timeoutMs + 12000);
 
     try {
       worker = new Worker(new URL("./pdfBrandingWorker.js", import.meta.url), { type: "module" });
     } catch (ctorErr) {
-      clearTimeout(timeoutId);
+      cleanupTimers();
       return reject(ctorErr);
     }
 
     worker.onmessage = (event) => {
       if (settled) return;
-      settled = true;
-      clearTimeout(timeoutId);
-      try { worker.terminate(); } catch (_) {}
       const data = event.data || {};
+      if (data.type === "progress") {
+        armIdleWatchdog();
+        if (typeof onProgress === "function") {
+          try { onProgress(data); } catch (_) {}
+        }
+        return;
+      }
+      settled = true;
+      cleanupTimers();
+      try { worker.terminate(); } catch (_) {}
       if (data.success && data.pdfBuffer) {
         resolve({
           buffer: data.pdfBuffer,
@@ -173,7 +223,7 @@ function runBrandingInWorker(pdfBuffer, qrPngBytes, siteQrPngBytes, telegramQrPn
     worker.onerror = (err) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timeoutId);
+      cleanupTimers();
       try { worker.terminate(); } catch (_) {}
       reject(err instanceof Error ? err : new Error(err?.message || "Worker error"));
     };
@@ -234,6 +284,8 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
 
     const { origin, siteDomain, noteUrl } = resolvePublicSiteInfo(note, brandingFlags.pdfBrandingSiteUrl);
     const telegramUrl = normalizeTelegramUrl(brandingFlags.telegramGroupUrl, DEFAULT_TELEGRAM_GROUP_URL);
+    const cornerStyle = normalizePdfCornerStyle(brandingFlags.pdfCornerStyle);
+    const cornerDestination = normalizePdfCornerDestination(brandingFlags.pdfCornerDestination);
     const cleanTitle = (note?.title || options.fileName || "Academic Study Notes")
       .replace(/\.pdf$/i, "")
       .replace(/_/g, " ")
@@ -250,17 +302,30 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
       siteUrl: origin,
       noteUrl,
       telegramUrl,
+      cornerStyle,
+      cornerDestination,
     };
 
+    const adaptiveTimeoutMs = computeAdaptiveBrandingTimeoutMs(arrayBuffer.byteLength, note);
+    const qrNoteTarget = appendSourceParam(noteUrl, "pdf_qr");
+    const qrSiteTarget = appendSourceParam(origin, "pdf_qr");
+
     const [qrPngBytes, siteQrPngBytes, telegramQrPngBytes] = await Promise.all([
-      generateQrPngBytes(noteUrl),
-      generateQrPngBytes(origin),
+      generateQrPngBytes(qrNoteTarget),
+      generateQrPngBytes(qrSiteTarget),
       generateQrPngBytes(telegramUrl),
     ]);
 
-    // Attempt 1: Off-main-thread Web Worker (zero UI jank!)
+    // Attempt 1: Off-main-thread Web Worker with adaptive timeout & live progress heartbeats
     try {
-      const workerRes = await runBrandingInWorker(arrayBuffer, qrPngBytes, siteQrPngBytes, telegramQrPngBytes, meta);
+      const workerRes = await runBrandingInWorker(
+        arrayBuffer,
+        qrPngBytes,
+        siteQrPngBytes,
+        telegramQrPngBytes,
+        meta,
+        { timeoutMs: adaptiveTimeoutMs, onProgress: options.onProgress }
+      );
       if (workerRes?.buffer && workerRes.buffer.byteLength > 200) {
         return workerRes;
       }
@@ -275,6 +340,7 @@ export async function brandNotePdfBuffer(arrayBuffer, note = null, options = {})
       siteQrPngBytes,
       telegramQrPngBytes,
       meta,
+      onProgress: options.onProgress,
     });
     if (inlineRes?.bytes && inlineRes.bytes.byteLength > 200) {
       const outBuf = inlineRes.bytes.buffer.slice(

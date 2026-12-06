@@ -193,25 +193,51 @@ export function parseSourceFromHeaders(headers) {
 async function brandDownloadBufferSafe(rawBuffer, noteObj, cleanName, onProgress, tierInfo = {}) {
   if (!rawBuffer || !(rawBuffer.byteLength > 200)) return rawBuffer;
   try {
-    if (typeof onProgress === "function") {
+    const totalMBStr = (rawBuffer.byteLength / (1024 * 1024)).toFixed(2);
+    const emitBrandProgress = (pct, label, timeLabel = "Stamping...") => {
+      if (typeof onProgress !== "function") return;
       onProgress({
         tier: tierInfo.tier || 1,
-        tierLabel: "Applying Cover Page & QR Branding (Local)...",
-        percent: 98,
+        tierLabel: label || "Applying Cover Page & QR Branding (Local)...",
+        percent: Math.max(90, Math.min(99, Math.round(pct))),
         speed: "Zero Server Load • Browser Worker",
-        loadedMB: (rawBuffer.byteLength / (1024 * 1024)).toFixed(2),
-        totalMB: (rawBuffer.byteLength / (1024 * 1024)).toFixed(2),
-        timeRemaining: "Finalizing...",
+        loadedMB: totalMBStr,
+        totalMB: totalMBStr,
+        timeRemaining: timeLabel,
         source: tierInfo.source || "local",
         icon: "✨",
       });
-    }
-    const { brandNotePdfBuffer } = await import("./pdfBranding");
-    const res = await Promise.race([
-      brandNotePdfBuffer(rawBuffer, noteObj, { fileName: cleanName }),
-      new Promise((resolve) => setTimeout(() => resolve({ buffer: rawBuffer, branded: false, timedOut: true }), 10000)),
-    ]);
+    };
+
+    emitBrandProgress(92, "Initializing PDF Branding Engine...", "Preparing...");
+    const { brandNotePdfBuffer, computeAdaptiveBrandingTimeoutMs } = await import("./pdfBranding");
+    const adaptiveRaceMs = computeAdaptiveBrandingTimeoutMs(rawBuffer.byteLength, noteObj) + 12000;
+
+    let timerId = null;
+    const timeoutPromise = new Promise((resolve) => {
+      timerId = setTimeout(
+        () => resolve({ buffer: rawBuffer, branded: false, timedOut: true }),
+        adaptiveRaceMs
+      );
+    });
+
+    const brandPromise = brandNotePdfBuffer(rawBuffer, noteObj, {
+      fileName: cleanName,
+      onProgress: (info) => {
+        const mappedPct = 92 + ((Number(info?.percent) || 0) / 100) * 7;
+        const pageTag =
+          info?.totalPages && info?.processedPages
+            ? `${info.processedPages}/${info.totalPages} pages`
+            : `${Math.round(Number(info?.percent) || 0)}% stamped`;
+        emitBrandProgress(mappedPct, info?.detail || "Applying Cover Page & QR Branding (Local)...", pageTag);
+      },
+    }).finally(() => {
+      if (timerId) clearTimeout(timerId);
+    });
+
+    const res = await Promise.race([brandPromise, timeoutPromise]);
     if (res?.buffer && isValidPdfArrayBuffer(res.buffer)) {
+      emitBrandProgress(100, "Branded PDF ready!", "Done");
       return res.buffer;
     }
   } catch (brandErr) {

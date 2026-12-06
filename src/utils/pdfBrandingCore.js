@@ -475,30 +475,44 @@ function drawOrbitalPrismGraphic(page, { cx, cy, cCyan, cPrimary, cViolet, cWhit
  * Adds a true clickable native PDF URI hyperlink annotation (ISO 32000 /Subtype /Link /S /URI)
  * so tapping buttons, banners, or QR cards opens the destination URL in all PDF viewers.
  */
-function addPdfLinkAnnotation(pdfDoc, page, { x, y, width, height, url, PDFName, PDFString }) {
+function addPdfLinkAnnotation(pdfDoc, page, { x, y, width, height, url, PDFName, PDFString, PDFArray }) {
   const cleanUrl = String(url || "").trim();
   if (!cleanUrl || !/^https?:\/\//i.test(cleanUrl)) return;
   if (!Number.isFinite(x) || !Number.isFinite(y) || width <= 0 || height <= 0) return;
+  const x1 = Math.min(x, x + width);
+  const y1 = Math.min(y, y + height);
+  const x2 = Math.max(x, x + width);
+  const y2 = Math.max(y, y + height);
   try {
     const linkAnnot = pdfDoc.context.obj({
-      Type: "Annot",
-      Subtype: "Link",
-      Rect: [x, y, x + width, y + height],
+      Type: PDFName.of("Annot"),
+      Subtype: PDFName.of("Link"),
+      Rect: [x1, y1, x2, y2],
       Border: [0, 0, 0],
+      F: 4, // Print & visible flag (ISO 32000 §12.5.3) for full desktop/mobile viewer compatibility
+      H: PDFName.of("I"), // Invert highlight on click/tap
       A: {
-        Type: "Action",
-        S: "URI",
+        Type: PDFName.of("Action"),
+        S: PDFName.of("URI"),
         URI: PDFString.of(cleanUrl),
       },
     });
     const linkRef = pdfDoc.context.register(linkAnnot);
     const annotsKey = PDFName.of("Annots");
     const existingAnnots = page.node.lookup(annotsKey);
-    if (existingAnnots && typeof existingAnnots.push === "function") {
-      existingAnnots.push(linkRef);
-    } else {
-      page.node.set(annotsKey, pdfDoc.context.obj([linkRef]));
+    const mergedRefs = [];
+    if (existingAnnots && typeof existingAnnots.size === "function") {
+      for (let idx = 0; idx < existingAnnots.size(); idx++) {
+        const entry = existingAnnots.get(idx);
+        if (entry) mergedRefs.push(entry);
+      }
     }
+    mergedRefs.push(linkRef);
+    const freshArray = PDFArray.withContext(pdfDoc.context);
+    for (const ref of mergedRefs) {
+      freshArray.push(ref);
+    }
+    page.node.set(annotsKey, freshArray);
   } catch (_) {}
 }
 
@@ -512,19 +526,59 @@ function addPdfLinkAnnotation(pdfDoc, page, { x, y, width, height, url, PDFName,
  * @param {Object} params.meta - { title, subject, branch, course, year, siteName, siteDomain, noteUrl, siteUrl, telegramUrl }
  * @returns {Promise<{ bytes: Uint8Array, branded: boolean, originalPages: number, cornerStamped: boolean }>}
  */
+/**
+ * Appends a tracking ?src=... tag cleanly onto internal web links while leaving external links intact.
+ */
+export function appendSourceParam(rawUrl, srcTag) {
+  const cleanUrl = String(rawUrl || "").trim();
+  const tag = String(srcTag || "").replace(/[^a-zA-Z0-9_-]/g, "").trim();
+  if (!cleanUrl || !tag || !/^https?:\/\//i.test(cleanUrl)) return cleanUrl;
+  try {
+    const parsed = new URL(cleanUrl);
+    if (/^(?:t\.me|telegram\.me)$/i.test(parsed.hostname)) return cleanUrl;
+    if (!parsed.searchParams.has("src")) {
+      parsed.searchParams.set("src", tag);
+    }
+    return parsed.toString();
+  } catch (_) {
+    return cleanUrl;
+  }
+}
+
+function normalizeCornerStyle(val) {
+  return val === "link_only" || val === "off" ? val : "qr_and_link";
+}
+
+function normalizeCornerDest(val) {
+  return val === "join_us" ? "join_us" : "note";
+}
+
 export async function applyPdfBrandingCore({
   pdfBytes,
   qrPngBytes = null,
   siteQrPngBytes = null,
   telegramQrPngBytes = null,
   meta = {},
+  onProgress = null,
 }) {
   if (!pdfBytes || pdfBytes.byteLength < 200) {
     return { bytes: pdfBytes, branded: false, originalPages: 0, cornerStamped: false };
   }
 
+  const reportProgress = (percent, detail, extra = {}) => {
+    if (typeof onProgress !== "function") return;
+    try {
+      onProgress({
+        percent: Math.max(0, Math.min(100, Math.round(percent))),
+        detail,
+        ...extra,
+      });
+    } catch (_) {}
+  };
+
   try {
-    const { PDFDocument, StandardFonts, rgb, LineCapStyle, PDFName, PDFString } = await import("pdf-lib");
+    reportProgress(8, "Loading PDF structure...");
+    const { PDFDocument, StandardFonts, rgb, LineCapStyle, PDFName, PDFString, PDFArray, degrees } = await import("pdf-lib");
 
     const pdfDoc = await PDFDocument.load(pdfBytes, {
       ignoreEncryption: true,
@@ -582,9 +636,23 @@ export async function applyPdfBrandingCore({
     const siteUrl = toPdfSafeText(meta.siteUrl || `https://${siteDomain}`, `https://${siteDomain}`);
     const noteUrl = toPdfSafeText(meta.noteUrl || siteUrl, siteUrl);
     const telegramUrl = toPdfSafeText(meta.telegramUrl || "https://t.me/AKTUNOTESGROUP", "https://t.me/AKTUNOTESGROUP");
+    const cornerStyle = normalizeCornerStyle(meta.cornerStyle);
+    const cornerDestination = normalizeCornerDest(meta.cornerDestination);
+
+    const coverSiteUrl = appendSourceParam(siteUrl, "pdf_cover");
+    const backSiteUrl = appendSourceParam(siteUrl, "pdf_back");
+    const middleTargetUrl =
+      cornerDestination === "join_us"
+        ? telegramUrl
+        : appendSourceParam(noteUrl, "pdf_mid");
+    const middleQrImage = cornerDestination === "join_us" ? (telegramQrImage || qrImage) : qrImage;
+    const cornerBadgeText =
+      cornerDestination === "join_us"
+        ? (cornerStyle === "link_only" ? `Join Us • ${siteDomain}` : "Join Us Community")
+        : siteDomain;
 
     const addLink = (page, rect, url) =>
-      addPdfLinkAnnotation(pdfDoc, page, { ...rect, url, PDFName, PDFString });
+      addPdfLinkAnnotation(pdfDoc, page, { ...rect, url, PDFName, PDFString, PDFArray });
 
     // Futuristic High-Contrast Print-Friendly Palette
     const cNavyHero = rgb(0.03, 0.055, 0.125); // #070e20 Midnight Obsidian Hero
@@ -614,74 +682,161 @@ export async function applyPdfBrandingCore({
     const cCyanPillTxt = rgb(0.02, 0.44, 0.56); // #05708f
     const cWhite = rgb(1, 1, 1);
 
-    // Heavy-PDF Guard: Protect mobile RAM on huge >38MB or >220-page PDFs by skipping per-page micro loop
-    const isHeavyPdf = pdfBytes.byteLength > 38 * 1024 * 1024 || originalPageCount > 220;
+    // Heavy-PDF Guard: Protect mobile RAM on massive >48MB or >260-page PDFs (still adds Cover & Back Cover!)
+    const isHeavyPdf = pdfBytes.byteLength > 48 * 1024 * 1024 || originalPageCount > 260;
     let cornerStamped = false;
 
     // =========================================================================
-    // 1. MICRO-BRANDING ON EVERY ORIGINAL PAGE (Flush Edge-Pinned Compact Top-Right QR — Never Overlaps Page Text!)
+    // 1. MICRO-BRANDING ON EVERY ORIGINAL MIDDLE PAGE (Except Front & Back Covers)
+    //    Supports Admin corner style presets (QR+Link | Minimal Link Pill | Covers Only)
+    //    and target destination (Live Note | Join Us Community) across all 0/90/180/270 rotations.
     // =========================================================================
-    if (!isHeavyPdf) {
+    const cLinkBlue = rgb(0.11, 0.36, 0.88); // High-contrast clickable hyperlink sapphire
+    if (!isHeavyPdf && cornerStyle !== "off") {
+      const progressStep = Math.max(1, Math.floor(originalPageCount / 16));
       for (let i = 0; i < originalPageCount; i++) {
+        if (i === 0 || i === originalPageCount - 1 || i % progressStep === 0) {
+          const loopPct = 12 + ((i + 1) / originalPageCount) * 60;
+          reportProgress(
+            loopPct,
+            `Stamping page ${i + 1} of ${originalPageCount} (${cornerStyle === "link_only" ? "Link" : "QR + Link"})...`,
+            { processedPages: i + 1, totalPages: originalPageCount }
+          );
+        }
+
         const page = originalPages[i];
-        const { width, height } = page.getSize();
-        if (!width || !height || width < 140 || height < 140) continue;
+        const fallbackSize = page.getSize();
+        const mediaBox = typeof page.getMediaBox === "function"
+          ? page.getMediaBox()
+          : { x: 0, y: 0, width: fallbackSize.width, height: fallbackSize.height };
+        const rawCrop = typeof page.getCropBox === "function" ? page.getCropBox() : mediaBox;
 
-        // Flush top-right edge micro-QR card (ekdam kinare: margin 2.5pt, compact scannable QR + tiny clickable link)
-        if (qrImage) {
-          const qrSize = Math.min(31, Math.max(22, Math.round(Math.min(width, height) * 0.052)));
-          const margin = 2.5;
-          const pad = 2;
+        const vx0 = Math.max(mediaBox.x ?? 0, rawCrop.x ?? 0);
+        const vy0 = Math.max(mediaBox.y ?? 0, rawCrop.y ?? 0);
+        const vx1 = Math.min((mediaBox.x ?? 0) + mediaBox.width, (rawCrop.x ?? 0) + rawCrop.width);
+        const vy1 = Math.min((mediaBox.y ?? 0) + mediaBox.height, (rawCrop.y ?? 0) + rawCrop.height);
+        const vw = vx1 - vx0;
+        const vh = vy1 - vy0;
+        if (!Number.isFinite(vw) || !Number.isFinite(vh) || vw < 140 || vh < 140) continue;
 
-          let linkSize = 3.8;
-          const maxLinkW = qrSize + 8;
-          while (linkSize > 2.8 && fontBold.widthOfTextAtSize(siteDomain, linkSize) > maxLinkW) {
-            linkSize = Number((linkSize - 0.15).toFixed(2));
-          }
-          const linkW = fontBold.widthOfTextAtSize(siteDomain, linkSize);
-          const linkRowH = Math.max(7.2, linkSize + 3.4);
+        const rot = (((typeof page.getRotation === "function" ? page.getRotation()?.angle : 0) || 0) % 360 + 360) % 360;
+        const isQuarterTurn = rot === 90 || rot === 270;
+        const visW = isQuarterTurn ? vh : vw;
+        const visH = isQuarterTurn ? vw : vh;
 
-          const cardW = Math.max(qrSize + pad * 2, linkW + pad * 2 + 1);
-          const cardH = pad + qrSize + linkRowH;
-          const cardX = width - cardW - margin;
-          const cardY = height - cardH - margin;
+        const showCornerQr = cornerStyle === "qr_and_link" && Boolean(middleQrImage);
+        const qrSize = Math.min(31, Math.max(22, Math.round(Math.min(visW, visH) * 0.052)));
+        const margin = 5;
+        const pad = showCornerQr ? 2.5 : 4;
 
-          page.drawRectangle({
-            x: cardX,
-            y: cardY,
-            width: cardW,
-            height: cardH,
-            color: cWhite,
-            borderColor: cBorder,
-            borderWidth: 0.55,
-            opacity: 1,
-            borderOpacity: 0.92,
-          });
+        let linkSize = showCornerQr ? 4.3 : 5.2;
+        const maxLinkW = showCornerQr ? Math.max(qrSize + 18, 62) : 112;
+        const minLinkSize = showCornerQr ? 3.1 : 3.8;
+        while (linkSize > minLinkSize && fontBold.widthOfTextAtSize(cornerBadgeText, linkSize) > maxLinkW) {
+          linkSize = Number((linkSize - 0.15).toFixed(2));
+        }
+        const linkW = fontBold.widthOfTextAtSize(cornerBadgeText, linkSize);
+        const linkRowH = Math.max(showCornerQr ? 8.6 : 11.5, linkSize + (showCornerQr ? 4.2 : 6));
 
-          const qrX = cardX + (cardW - qrSize) / 2;
-          const qrY = cardY + linkRowH;
-          page.drawImage(qrImage, {
-            x: qrX,
-            y: qrY,
+        const cardW = showCornerQr
+          ? Math.max(qrSize + pad * 2, linkW + pad * 2 + 2)
+          : linkW + pad * 2 + 2;
+        const cardH = showCornerQr ? pad + qrSize + linkRowH : linkRowH;
+        if (cardW + margin * 2 > visW || cardH + margin * 2 > visH) continue;
+
+        let ox = 0;
+        let oy = 0;
+        let rawBox = { x: 0, y: 0, width: cardW, height: cardH };
+        const toRaw = (lx, ly) => {
+          if (rot === 90) return { x: ox - ly, y: oy + lx };
+          if (rot === 180) return { x: ox - lx, y: oy - ly };
+          if (rot === 270) return { x: ox + ly, y: oy - lx };
+          return { x: ox + lx, y: oy + ly };
+        };
+
+        if (rot === 90) {
+          ox = vx0 + margin + cardH;
+          oy = vy1 - margin - cardW;
+          rawBox = { x: vx0 + margin, y: vy1 - margin - cardW, width: cardH, height: cardW };
+        } else if (rot === 180) {
+          ox = vx0 + margin + cardW;
+          oy = vy0 + margin + cardH;
+          rawBox = { x: vx0 + margin, y: vy0 + margin, width: cardW, height: cardH };
+        } else if (rot === 270) {
+          ox = vx1 - margin - cardH;
+          oy = vy0 + margin + cardW;
+          rawBox = { x: vx1 - margin - cardH, y: vy0 + margin, width: cardH, height: cardW };
+        } else {
+          ox = vx1 - margin - cardW;
+          oy = vy1 - margin - cardH;
+          rawBox = { x: ox, y: oy, width: cardW, height: cardH };
+        }
+
+        const drawRot = degrees(rot);
+
+        page.drawRectangle({
+          x: ox,
+          y: oy,
+          width: cardW,
+          height: cardH,
+          rotate: drawRot,
+          color: cWhite,
+          borderColor: cornerDestination === "join_us" ? cTelegram : cCyanBright,
+          borderWidth: 0.7,
+          opacity: 1,
+          borderOpacity: 0.85,
+        });
+
+        if (showCornerQr) {
+          const qrPos = toRaw((cardW - qrSize) / 2, linkRowH);
+          page.drawImage(middleQrImage, {
+            x: qrPos.x,
+            y: qrPos.y,
             width: qrSize,
             height: qrSize,
+            rotate: drawRot,
           });
-
-          page.drawText(siteDomain, {
-            x: cardX + (cardW - linkW) / 2,
-            y: cardY + (linkRowH - linkSize) / 2 + 0.4,
-            size: linkSize,
-            font: fontBold,
-            color: cInk,
-            opacity: 0.9,
-          });
-
-          // Make the corner QR card itself clickable directly to this live note
-          addLink(page, { x: cardX, y: cardY, width: cardW, height: cardH }, noteUrl);
         }
+
+        const textLocalX = (cardW - linkW) / 2;
+        const textLocalY = (linkRowH - linkSize) / 2 + 0.8;
+        const textPos = toRaw(textLocalX, textLocalY);
+        page.drawText(cornerBadgeText, {
+          x: textPos.x,
+          y: textPos.y,
+          size: linkSize,
+          font: fontBold,
+          color: cLinkBlue,
+          rotate: drawRot,
+          opacity: 0.96,
+        });
+
+        const ulY = Math.max(1.2, textLocalY - 1.1);
+        const ulStart = toRaw(textLocalX, ulY);
+        const ulEnd = toRaw(textLocalX + linkW, ulY);
+        page.drawLine({
+          start: ulStart,
+          end: ulEnd,
+          thickness: 0.48,
+          color: cLinkBlue,
+          opacity: 0.88,
+        });
+
+        const tapPad = 2;
+        const clickX0 = Math.max(vx0, rawBox.x - tapPad);
+        const clickY0 = Math.max(vy0, rawBox.y - tapPad);
+        const clickX1 = Math.min(vx1, rawBox.x + rawBox.width + tapPad);
+        const clickY1 = Math.min(vy1, rawBox.y + rawBox.height + tapPad);
+        addLink(
+          page,
+          { x: clickX0, y: clickY0, width: clickX1 - clickX0, height: clickY1 - clickY0 },
+          middleTargetUrl
+        );
       }
       cornerStamped = true;
     }
+
+    reportProgress(76, "Building Front & Back Covers...");
 
     // Standard A4 size for Cover & Back Cover (595.28 x 841.89 pt)
     const A4_W = 595.28;
@@ -781,7 +936,7 @@ export async function applyPdfBrandingCore({
       color: cCyanBright,
     });
     // Make Hero Brand Header clickable directly to portal
-    addLink(coverPage, { x: 38, y: heroY + 24, width: 280, height: 145 }, siteUrl);
+    addLink(coverPage, { x: 38, y: heroY + 24, width: 280, height: 145 }, coverSiteUrl);
 
     // Sharp Dual-Tone Indigo + Cyan bottom divider bar beneath Hero
     coverPage.drawRectangle({ x: 0, y: heroY - 5, width: A4_W * 0.62, height: 5, color: cPrimary });
@@ -1038,7 +1193,7 @@ export async function applyPdfBrandingCore({
     coverPage.drawText("& AI Revision Pod", { x: lInfoX, y: subCardY + subCardH - 99, size: 8.2, font: fontRegular, color: cIceText });
     drawRoundedRect(coverPage, { x: lInfoX, y: subCardY + 14, width: 100, height: 24, radius: 7, color: cPrimary });
     coverPage.drawText("OPEN PORTAL >>", { x: lInfoX + 11, y: subCardY + 23, size: 8.2, font: fontBold, color: cWhite });
-    addLink(coverPage, { x: leftCardX, y: subCardY, width: subCardW, height: subCardH }, siteUrl);
+    addLink(coverPage, { x: leftCardX, y: subCardY, width: subCardW, height: subCardH }, coverSiteUrl);
 
     // --- RIGHT CARD: TELEGRAM COMMUNITY QR (https://t.me/AKTUNOTESGROUP) ---
     drawRoundedRect(coverPage, {
@@ -1091,7 +1246,7 @@ export async function applyPdfBrandingCore({
       size: 8.6,
       color: cWhite,
     });
-    addLink(coverPage, { x: 0, y: 0, width: A4_W, height: 36 }, siteUrl);
+    addLink(coverPage, { x: 0, y: 0, width: A4_W, height: 36 }, coverSiteUrl);
 
     // =========================================================================
     // 3. BACK COVER CTA PAGE (Appended at End - Clean White Sheet + Asymmetric Bento + Scan Pass)
@@ -1533,7 +1688,7 @@ export async function applyPdfBrandingCore({
     backPage.drawText("Latest Notes PDFs", { x: blInfoX, y: bSubY + bSubH - 99, size: 8.2, font: fontRegular, color: cIceText });
     drawRoundedRect(backPage, { x: blInfoX, y: bSubY + 14, width: 100, height: 24, radius: 7, color: cPrimary });
     backPage.drawText("OPEN PORTAL >>", { x: blInfoX + 11, y: bSubY + 23, size: 8.2, font: fontBold, color: cWhite });
-    addLink(backPage, { x: bLeftX, y: bSubY, width: bSubW, height: bSubH }, siteUrl);
+    addLink(backPage, { x: bLeftX, y: bSubY, width: bSubW, height: bSubH }, backSiteUrl);
 
     // Right Sub-Card: Official Telegram Community QR (https://t.me/AKTUNOTESGROUP)
     drawRoundedRect(backPage, {
@@ -1568,7 +1723,7 @@ export async function applyPdfBrandingCore({
     addLink(backPage, { x: bRightX, y: bSubY, width: bSubW, height: bSubH }, telegramUrl);
 
     // Also make Top-Left Back Cover Brand Lockup clickable to portal
-    addLink(backPage, { x: 38, y: A4_H - 92, width: 220, height: 56 }, siteUrl);
+    addLink(backPage, { x: 38, y: A4_H - 92, width: 220, height: 56 }, backSiteUrl);
 
     // Subtle Tagline above Share Ribbon
     drawCenteredText(backPage, "Help a classmate prepare faster - forward this PDF freely!", {
@@ -1593,7 +1748,9 @@ export async function applyPdfBrandingCore({
     });
     addLink(backPage, { x: 0, y: 0, width: A4_W, height: 36 }, telegramUrl);
 
+    reportProgress(94, "Finalizing branded PDF links...");
     const stampedBytes = await pdfDoc.save({ useObjectStreams: true });
+    reportProgress(100, "Branded PDF ready!");
     return {
       bytes: stampedBytes,
       branded: true,

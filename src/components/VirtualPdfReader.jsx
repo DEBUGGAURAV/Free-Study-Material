@@ -52,6 +52,76 @@ if (typeof window !== "undefined") {
 }
 
 /**
+ * Extracts normalized %-based clickable URI link overlays from native PDF /Link annotations
+ * so links (front cover, corner QR badges on middle pages, back cover) open cleanly on click/tap.
+ */
+async function extractPdfLinkAnnotations(page, viewport) {
+  if (!page || !viewport || !viewport.width || !viewport.height) return [];
+  try {
+    const annots = await page.getAnnotations({ intent: "display" });
+    if (!Array.isArray(annots) || annots.length === 0) return [];
+    const results = [];
+    for (let idx = 0; idx < annots.length; idx++) {
+      const a = annots[idx];
+      if (!a || a.subtype !== "Link" || !Array.isArray(a.rect) || a.rect.length < 4) continue;
+      const rawUrl = String(a.url || a.unsafeUrl || "").trim();
+      if (!/^https?:\/\//i.test(rawUrl)) continue;
+      const p1 = viewport.convertToViewportPoint(a.rect[0], a.rect[1]);
+      const p2 = viewport.convertToViewportPoint(a.rect[2], a.rect[3]);
+      const left = Math.max(0, Math.min(p1[0], p2[0]));
+      const top = Math.max(0, Math.min(p1[1], p2[1]));
+      const right = Math.min(viewport.width, Math.max(p1[0], p2[0]));
+      const bottom = Math.min(viewport.height, Math.max(p1[1], p2[1]));
+      const w = right - left;
+      const h = bottom - top;
+      if (w < 4 || h < 4) continue;
+      results.push({
+        id: a.id || `pdf-link-${idx}`,
+        url: rawUrl,
+        leftPct: (left / viewport.width) * 100,
+        topPct: (top / viewport.height) * 100,
+        widthPct: (w / viewport.width) * 100,
+        heightPct: (h / viewport.height) * 100,
+      });
+    }
+    return results;
+  } catch (_) {
+    return [];
+  }
+}
+
+function PdfLinkOverlayLayer({ links = [], disabled = false }) {
+  if (disabled || !Array.isArray(links) || links.length === 0) return null;
+  return (
+    <>
+      {links.map((lk) => (
+        <a
+          key={lk.id}
+          href={lk.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={`Open ${lk.url}`}
+          aria-label={`Open ${lk.url}`}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            position: "absolute",
+            left: `${lk.leftPct}%`,
+            top: `${lk.topPct}%`,
+            width: `${lk.widthPct}%`,
+            height: `${lk.heightPct}%`,
+            zIndex: 12,
+            cursor: "pointer",
+            background: "transparent",
+            borderRadius: "4px",
+            display: "block",
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
+/**
  * 📜 ContinuousPage: Individual page canvas inside the continuous vertical scroll stream.
  * Employs IntersectionObserver to lazily render nearby pages and preserve mobile memory.
  */
@@ -72,6 +142,7 @@ function ContinuousPage({
   const containerRef = useRef(null);
   const [rendered, setRendered] = useState(false);
   const [pageDimensions, setPageDimensions] = useState(null);
+  const [pageLinks, setPageLinks] = useState([]);
 
   const continuousOverlayRef = useRef(null);
   const isContinuousDraggingRef = useRef(false);
@@ -253,6 +324,9 @@ function ContinuousPage({
       if (isMountedRef.current) {
         renderedRef.current = true;
         setRendered(true);
+        extractPdfLinkAnnotations(page, viewport).then((links) => {
+          if (isMountedRef.current) setPageLinks(links);
+        });
       }
     } catch (e) {
       if (e.name !== "RenderingCancelledException") {
@@ -297,6 +371,7 @@ function ContinuousPage({
               canvasRef.current.height = 0;
               renderedRef.current = false;
               setRendered(false);
+              setPageLinks([]);
             }
           }
         },
@@ -385,6 +460,10 @@ function ContinuousPage({
       >
         {pageNum} / {pdfDoc?.numPages || ""}
       </div>
+
+      {rendered && (
+        <PdfLinkOverlayLayer links={pageLinks} disabled={isCircleSearchMode} />
+      )}
 
       {/* ✏️ Continuous Page Freehand Pencil-to-Search Overlay */}
       {isCircleSearchMode && rendered && (
@@ -1291,6 +1370,7 @@ export default function VirtualPdfReader({
   const [isSearching, setIsSearching] = useState(false);
   const [canvasDimensions, setCanvasDimensions] = useState({ width: 0, height: 0 });
   const [pageHighlights, setPageHighlights] = useState([]);
+  const [pageLinks, setPageLinks] = useState([]);
 
   // P2P status
   const [isCachedP2P, setIsCachedP2P] = useState(false);
@@ -2646,6 +2726,10 @@ export default function VirtualPdfReader({
 
         await activeTask.promise;
         if (!isCurrent) return;
+
+        extractPdfLinkAnnotations(page, viewport).then((links) => {
+          if (isCurrent) setPageLinks(links);
+        });
 
         // Rendered page successfully! Now compute text highlights
         await computeHighlightsForPage(
@@ -7710,6 +7794,10 @@ export default function VirtualPdfReader({
                   </button>
                 </div>
               </div>
+            )}
+
+            {canvasDimensions.width > 0 && (
+              <PdfLinkOverlayLayer links={pageLinks} disabled={isCircleSearchMode} />
             )}
 
             {/* Glowing Search Highlight Overlay Boxes */}

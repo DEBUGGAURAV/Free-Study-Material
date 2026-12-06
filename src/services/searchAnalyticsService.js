@@ -15,9 +15,116 @@ const CACHE_TTL_MS = 20000;
 
 const pendingIncrements = new Map(); // queryKey -> { query, count, lastSearchedAt, branch, course, year }
 let remoteCache = new Map(); // queryKey -> persisted item
+let remotePdfReferrals = {
+  totalVisits: 0,
+  pdf_qr: 0,
+  pdf_mid: 0,
+  pdf_cover: 0,
+  pdf_back: 0,
+  pdf_other: 0,
+  topNotes: new Map(), // noteId -> { noteId, title, clicks, qrScans, midClicks, lastVisitedAt }
+  updatedAt: null,
+};
+let pendingPdfReferrals = {
+  totalVisits: 0,
+  pdf_qr: 0,
+  pdf_mid: 0,
+  pdf_cover: 0,
+  pdf_back: 0,
+  pdf_other: 0,
+  topNotes: new Map(),
+};
 let lastLoadedAt = 0;
 let flushTimer = null;
 let flushingPromise = null;
+
+function normalizePdfSourceTag(rawSrc) {
+  const s = String(rawSrc || "").trim().toLowerCase();
+  if (s === "pdf_qr" || s === "pdf_mid" || s === "pdf_cover" || s === "pdf_back") return s;
+  return "pdf_other";
+}
+
+function mergePdfNoteEntry(targetMap, incoming) {
+  if (!incoming || !incoming.noteId) return;
+  const key = String(incoming.noteId).trim().slice(0, 120);
+  if (!key) return;
+  const existing = targetMap.get(key);
+  if (!existing) {
+    targetMap.set(key, {
+      noteId: key,
+      title: String(incoming.title || "Academic Study Notes").slice(0, 140),
+      clicks: Math.max(0, Number(incoming.clicks) || 0),
+      qrScans: Math.max(0, Number(incoming.qrScans) || 0),
+      midClicks: Math.max(0, Number(incoming.midClicks) || 0),
+      lastVisitedAt: incoming.lastVisitedAt || new Date().toISOString(),
+    });
+    return;
+  }
+  const newer = safeTimestampMs(incoming.lastVisitedAt) >= safeTimestampMs(existing.lastVisitedAt);
+  targetMap.set(key, {
+    noteId: key,
+    title: newer && incoming.title ? String(incoming.title).slice(0, 140) : existing.title,
+    clicks: (Number(existing.clicks) || 0) + (Number(incoming.clicks) || 0),
+    qrScans: (Number(existing.qrScans) || 0) + (Number(incoming.qrScans) || 0),
+    midClicks: (Number(existing.midClicks) || 0) + (Number(incoming.midClicks) || 0),
+    lastVisitedAt: newer ? (incoming.lastVisitedAt || existing.lastVisitedAt) : existing.lastVisitedAt,
+  });
+}
+
+function clonePdfReferralsState(src) {
+  const cloned = {
+    totalVisits: Math.max(0, Number(src?.totalVisits) || 0),
+    pdf_qr: Math.max(0, Number(src?.pdf_qr) || 0),
+    pdf_mid: Math.max(0, Number(src?.pdf_mid) || 0),
+    pdf_cover: Math.max(0, Number(src?.pdf_cover) || 0),
+    pdf_back: Math.max(0, Number(src?.pdf_back) || 0),
+    pdf_other: Math.max(0, Number(src?.pdf_other) || 0),
+    topNotes: new Map(),
+    updatedAt: src?.updatedAt || null,
+  };
+  if (src?.topNotes instanceof Map) {
+    for (const [k, v] of src.topNotes.entries()) {
+      mergePdfNoteEntry(cloned.topNotes, v);
+    }
+  } else if (Array.isArray(src?.topNotes)) {
+    for (const v of src.topNotes) {
+      mergePdfNoteEntry(cloned.topNotes, v);
+    }
+  }
+  return cloned;
+}
+
+function mergePdfReferralsInto(base, delta) {
+  base.totalVisits += Number(delta.totalVisits) || 0;
+  base.pdf_qr += Number(delta.pdf_qr) || 0;
+  base.pdf_mid += Number(delta.pdf_mid) || 0;
+  base.pdf_cover += Number(delta.pdf_cover) || 0;
+  base.pdf_back += Number(delta.pdf_back) || 0;
+  base.pdf_other += Number(delta.pdf_other) || 0;
+  if (delta.updatedAt) base.updatedAt = delta.updatedAt;
+  if (delta.topNotes instanceof Map) {
+    for (const v of delta.topNotes.values()) {
+      mergePdfNoteEntry(base.topNotes, v);
+    }
+  }
+  return base;
+}
+
+function serializePdfReferrals(state) {
+  const topNotesArr = [...(state.topNotes?.values() || [])]
+    .sort((a, b) => (b.clicks - a.clicks) || (safeTimestampMs(b.lastVisitedAt) - safeTimestampMs(a.lastVisitedAt)))
+    .slice(0, 30);
+  return {
+    totalVisits: state.totalVisits || 0,
+    pdf_qr: state.pdf_qr || 0,
+    pdf_mid: state.pdf_mid || 0,
+    pdf_cover: state.pdf_cover || 0,
+    pdf_back: state.pdf_back || 0,
+    pdf_other: state.pdf_other || 0,
+    topNotes: topNotesArr,
+    updatedAt: state.updatedAt || null,
+  };
+}
 
 function sanitizeQueryText(rawQuery) {
   if (typeof rawQuery !== "string") return "";
@@ -96,7 +203,7 @@ async function loadPersistedAnalytics(force = false) {
   try {
     const snap = await db.collection("settings").doc(ANALYTICS_DOC_ID).get();
     const freshMap = new Map();
-    if (snap && snap.exists) {
+      if (snap && snap.exists) {
       const data = snap.data() || {};
       const list = Array.isArray(data.zeroResultSearches) ? data.zeroResultSearches : [];
       for (const item of list) {
@@ -113,6 +220,9 @@ async function loadPersistedAnalytics(force = false) {
           year: String(item.year || "All").slice(0, 40),
         });
       }
+      if (data.pdfReferrals && typeof data.pdfReferrals === "object") {
+        remotePdfReferrals = clonePdfReferralsState(data.pdfReferrals);
+      }
     }
     remoteCache = freshMap;
     lastLoadedAt = now;
@@ -124,11 +234,14 @@ async function loadPersistedAnalytics(force = false) {
 
 async function flushPendingSearchAnalytics() {
   if (flushingPromise) return flushingPromise;
-  if (pendingIncrements.size === 0) return { flushed: 0 };
+  const hasPendingPdf = pendingPdfReferrals.totalVisits > 0;
+  if (pendingIncrements.size === 0 && !hasPendingPdf) return { flushed: 0 };
 
   flushingPromise = (async () => {
     const batch = new Map(pendingIncrements);
+    const pdfBatch = clonePdfReferralsState(pendingPdfReferrals);
     pendingIncrements.clear();
+    pendingPdfReferrals = clonePdfReferralsState(null);
     if (flushTimer) {
       clearTimeout(flushTimer);
       flushTimer = null;
@@ -142,6 +255,11 @@ async function flushPendingSearchAnalytics() {
 
     const sortedList = sortAndTrimEntries(mergedMap.values());
     remoteCache = new Map(sortedList.map((item) => [item.queryKey, item]));
+    const nextPdfState = mergePdfReferralsInto(clonePdfReferralsState(remotePdfReferrals), pdfBatch);
+    if (pdfBatch.totalVisits > 0) {
+      nextPdfState.updatedAt = new Date().toISOString();
+    }
+    remotePdfReferrals = nextPdfState;
     lastLoadedAt = Date.now();
 
     if (db) {
@@ -149,19 +267,23 @@ async function flushPendingSearchAnalytics() {
         await db.collection("settings").doc(ANALYTICS_DOC_ID).set(
           {
             zeroResultSearches: sortedList,
+            pdfReferrals: serializePdfReferrals(nextPdfState),
             updatedAt: new Date().toISOString(),
           },
           { merge: true }
         );
       } catch (err) {
         // Re-queue failed increments so data is not lost on transient errors
-        for (const [k, v] of batch.entries()) {
+        for (const [, v] of batch.entries()) {
           mergeEntry(pendingIncrements, v);
+        }
+        if (pdfBatch.totalVisits > 0) {
+          mergePdfReferralsInto(pendingPdfReferrals, pdfBatch);
         }
         console.warn("[SEARCH-ANALYTICS] Flush error:", err.message);
       }
     }
-    return { flushed: batch.size };
+    return { flushed: batch.size + pdfBatch.totalVisits };
   })().finally(() => {
     flushingPromise = null;
   });
@@ -199,7 +321,7 @@ function recordZeroResultSearch({ query, branch = "All", course = "All", year = 
 }
 
 async function getCombinedZeroSearches(forceRefresh = true) {
-  if (pendingIncrements.size > 0) {
+  if (pendingIncrements.size > 0 || pendingPdfReferrals.totalVisits > 0) {
     await flushPendingSearchAnalytics();
   } else {
     await loadPersistedAnalytics(forceRefresh);
@@ -209,6 +331,54 @@ async function getCombinedZeroSearches(forceRefresh = true) {
     mergeEntry(combined, item);
   }
   return sortAndTrimEntries(combined.values());
+}
+
+function recordPdfReferral({ src, noteId = "", noteTitle = "" } = {}) {
+  const tag = normalizePdfSourceTag(src);
+  const cleanId = String(noteId || "").trim().slice(0, 120);
+  const nowIso = new Date().toISOString();
+
+  pendingPdfReferrals.totalVisits += 1;
+  pendingPdfReferrals[tag] = (pendingPdfReferrals[tag] || 0) + 1;
+  pendingPdfReferrals.updatedAt = nowIso;
+
+  if (cleanId) {
+    mergePdfNoteEntry(pendingPdfReferrals.topNotes, {
+      noteId: cleanId,
+      title: String(noteTitle || "Study Note").trim().slice(0, 140),
+      clicks: 1,
+      qrScans: tag === "pdf_qr" ? 1 : 0,
+      midClicks: tag === "pdf_mid" ? 1 : 0,
+      lastVisitedAt: nowIso,
+    });
+  }
+
+  scheduleFlush();
+  return { recorded: true, src: tag, noteId: cleanId || null };
+}
+
+function getCombinedPdfReferralsSnapshot() {
+  const combined = mergePdfReferralsInto(
+    clonePdfReferralsState(remotePdfReferrals),
+    pendingPdfReferrals
+  );
+  return serializePdfReferrals(combined);
+}
+
+async function clearPdfReferralAnalytics() {
+  pendingPdfReferrals = clonePdfReferralsState(null);
+  remotePdfReferrals = clonePdfReferralsState(null);
+  lastLoadedAt = Date.now();
+  if (db) {
+    await db.collection("settings").doc(ANALYTICS_DOC_ID).set(
+      {
+        pdfReferrals: serializePdfReferrals(remotePdfReferrals),
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  }
+  return { cleared: true };
 }
 
 async function clearZeroSearchQuery(rawKey) {
@@ -340,6 +510,20 @@ async function getNotesInsightsAnalytics({ deadDays = 14, limit = 25 } = {}) {
     getCombinedZeroSearches(true),
   ]);
 
+  // Enrich any recorded PDF referral note IDs missing a title using cached catalog titles
+  const pdfReferrals = getCombinedPdfReferralsSnapshot();
+  if (Array.isArray(pdfReferrals.topNotes) && pdfReferrals.topNotes.length > 0 && Array.isArray(rawNotes) && rawNotes.length > 0) {
+    const titleById = new Map();
+    for (const n of rawNotes) {
+      if (n && n.id) titleById.set(String(n.id), n.title || "Academic Study Notes");
+    }
+    for (const item of pdfReferrals.topNotes) {
+      if (titleById.has(item.noteId) && (!item.title || item.title === "Study Note" || item.title === "Academic Study Notes")) {
+        item.title = titleById.get(item.noteId);
+      }
+    }
+  }
+
   const totalZeroResultSearches = zeroResultSearches.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
 
   return {
@@ -351,12 +535,14 @@ async function getNotesInsightsAnalytics({ deadDays = 14, limit = 25 } = {}) {
       deadNotesCount: catalogInsights.deadNotesCount,
       uniqueZeroKeywords: zeroResultSearches.length,
       totalZeroResultSearches,
+      totalPdfReferralVisits: pdfReferrals.totalVisits || 0,
       deadDaysThreshold: Math.max(1, Number(deadDays) || 14),
     },
     mostViewed: catalogInsights.mostViewed,
     mostDownloaded: catalogInsights.mostDownloaded,
     deadNotes: catalogInsights.deadNotes,
     zeroResultSearches,
+    pdfReferrals,
     branchStats: catalogInsights.branchStats,
     generatedAt: new Date().toISOString(),
   };
@@ -366,9 +552,11 @@ module.exports = {
   sanitizeQueryText,
   normalizeQueryKey,
   recordZeroResultSearch,
+  recordPdfReferral,
   flushPendingSearchAnalytics,
   clearZeroSearchQuery,
   clearAllZeroSearches,
+  clearPdfReferralAnalytics,
   computeCatalogAnalytics,
   getNotesInsightsAnalytics,
 };

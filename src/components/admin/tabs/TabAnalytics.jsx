@@ -13,6 +13,8 @@ import {
   TrendingUp,
   Layers,
   Clock,
+  QrCode,
+  ArrowUpRight,
 } from "lucide-react";
 import { api } from "../../../api";
 import { formatFileSize } from "../../../utils/formatUtils";
@@ -120,6 +122,36 @@ export default function TabAnalytics({
     }
   };
 
+  const handleClearPdfReferrals = async () => {
+    if (!window.confirm("Reset all PDF QR & Back-Link referral counters?")) return;
+    setBusyKey("__PDF_REF__");
+    try {
+      await api.clearPdfReferralStats();
+      setInsights((prev) =>
+        prev
+          ? {
+              ...prev,
+              summary: { ...prev.summary, totalPdfReferralVisits: 0 },
+              pdfReferrals: {
+                totalVisits: 0,
+                pdf_qr: 0,
+                pdf_mid: 0,
+                pdf_cover: 0,
+                pdf_back: 0,
+                pdf_other: 0,
+                topNotes: [],
+                updatedAt: new Date().toISOString(),
+              },
+            }
+          : prev
+      );
+    } catch (err) {
+      alert(err.message || "Failed to clear PDF referral stats");
+    } finally {
+      setBusyKey("");
+    }
+  };
+
   const handlePreviewNoteById = (noteSummary) => {
     if (!noteSummary || typeof setPreviewNoteInAdmin !== "function") return;
     const fullNote = (vaultNotes || []).find((n) => n.id === noteSummary.id) || noteSummary;
@@ -133,6 +165,17 @@ export default function TabAnalytics({
     deadNotesCount: 0,
     uniqueZeroKeywords: 0,
     totalZeroResultSearches: 0,
+    totalPdfReferralVisits: 0,
+  };
+  const pdfReferrals = insights?.pdfReferrals || {
+    totalVisits: 0,
+    pdf_qr: 0,
+    pdf_mid: 0,
+    pdf_cover: 0,
+    pdf_back: 0,
+    pdf_other: 0,
+    topNotes: [],
+    updatedAt: null,
   };
 
   const zeroSearches = insights?.zeroResultSearches || [];
@@ -347,6 +390,28 @@ export default function TabAnalytics({
             0 downloads &amp; &le;1 view after {deadDays} days
           </div>
         </div>
+
+        <div
+          onClick={() => setActiveSubTab("pdf")}
+          style={{
+            padding: "14px 16px",
+            background: "#eef2ff",
+            border: "1px solid #c7d2fe",
+            borderRadius: "12px",
+            cursor: "pointer",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.75rem", fontWeight: 700, color: "#4338ca" }}>
+            <span>PDF BACK-LINKS</span>
+            <QrCode size={15} color="#4f46e5" />
+          </div>
+          <div style={{ marginTop: "6px", fontSize: "1.45rem", fontWeight: 900, color: "#312e81" }}>
+            {Number(summary.totalPdfReferralVisits ?? pdfReferrals.totalVisits ?? 0).toLocaleString()}
+          </div>
+          <div style={{ marginTop: "2px", fontSize: "0.74rem", color: "#3730a3", fontWeight: 600 }}>
+            {Number(pdfReferrals.pdf_qr || 0)} QR scans &bull; {Number((pdfReferrals.pdf_mid || 0) + (pdfReferrals.pdf_cover || 0) + (pdfReferrals.pdf_back || 0))} link clicks
+          </div>
+        </div>
       </div>
 
       {error && (
@@ -361,6 +426,7 @@ export default function TabAnalytics({
           { id: "demand", label: `🔍 Missing Demand (${zeroSearches.length})`, icon: SearchX },
           { id: "popular", label: "🔥 Most Viewed & Downloaded", icon: Flame },
           { id: "dead", label: `💤 Dead Notes (${deadNotes.length})`, icon: Clock },
+          { id: "pdf", label: `📲 PDF QR & Links (${Number(pdfReferrals.totalVisits || 0)})`, icon: QrCode },
         ].map((tab) => {
           const active = activeSubTab === tab.id;
           return (
@@ -742,6 +808,135 @@ export default function TabAnalytics({
                         >
                           Preview PDF
                         </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 4: PDF QR & LINK BACK-TRAFFIC */}
+      {activeSubTab === "pdf" && (
+        <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "14px", padding: "16px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "10px", marginBottom: "14px" }}>
+            <div>
+              <h4 style={{ margin: 0, fontSize: "0.95rem", fontWeight: 800, color: "#0f172a" }}>
+                Downloaded PDF Back-Traffic (?src=pdf_qr / ?src=pdf_mid / Covers)
+              </h4>
+              <p style={{ margin: "3px 0 0", fontSize: "0.76rem", color: "#475569" }}>
+                Tracks how many students return to your portal by scanning PDF QR codes or clicking links inside middle and cover pages.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleClearPdfReferrals}
+              disabled={busyKey === "__PDF_REF__" || !pdfReferrals.totalVisits}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                padding: "6px 12px",
+                borderRadius: "8px",
+                border: "1px solid #fecaca",
+                background: "#fff1f2",
+                color: "#b91c1c",
+                fontWeight: 700,
+                fontSize: "0.76rem",
+                cursor: busyKey === "__PDF_REF__" || !pdfReferrals.totalVisits ? "not-allowed" : "pointer",
+                opacity: !pdfReferrals.totalVisits ? 0.55 : 1,
+              }}
+            >
+              <Trash2 size={13} /> Reset PDF Stats
+            </button>
+          </div>
+
+          {/* Source Breakdown Cards */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "10px", marginBottom: "16px" }}>
+            {[
+              { key: "pdf_qr", label: "QR Code Scans", hint: "?src=pdf_qr", count: pdfReferrals.pdf_qr || 0, accent: "#4f46e5", bg: "#eef2ff" },
+              { key: "pdf_mid", label: "Middle Page Links", hint: "?src=pdf_mid", count: pdfReferrals.pdf_mid || 0, accent: "#0284c7", bg: "#f0f9ff" },
+              { key: "pdf_cover", label: "Front Cover Links", hint: "?src=pdf_cover", count: pdfReferrals.pdf_cover || 0, accent: "#059669", bg: "#ecfdf5" },
+              { key: "pdf_back", label: "Back Cover Links", hint: "?src=pdf_back", count: pdfReferrals.pdf_back || 0, accent: "#7c3aed", bg: "#f5f3ff" },
+            ].map((item) => {
+              const total = Math.max(1, Number(pdfReferrals.totalVisits || 0));
+              const pct = pdfReferrals.totalVisits ? Math.round((item.count / total) * 100) : 0;
+              return (
+                <div key={item.key} style={{ padding: "12px", borderRadius: "10px", background: item.bg, border: "1px solid #e2e8f0" }}>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", fontSize: "0.72rem", fontWeight: 700, color: "#334155" }}>
+                    <span>{item.label}</span>
+                    <ArrowUpRight size={13} color={item.accent} />
+                  </div>
+                  <div style={{ marginTop: "4px", fontSize: "1.25rem", fontWeight: 900, color: "#0f172a" }}>
+                    {Number(item.count).toLocaleString()}
+                  </div>
+                  <div style={{ marginTop: "6px", height: "5px", borderRadius: "999px", background: "rgba(15,23,42,0.08)", overflow: "hidden" }}>
+                    <div style={{ width: `${pct}%`, height: "100%", background: item.accent, borderRadius: "999px" }} />
+                  </div>
+                  <div style={{ marginTop: "4px", fontSize: "0.68rem", color: "#475569", fontWeight: 600 }}>
+                    <code>{item.hint}</code> &bull; {pct}%
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Top Returning Notes Table */}
+          {(!pdfReferrals.topNotes || pdfReferrals.topNotes.length === 0) ? (
+            <div style={{ padding: "26px 16px", textAlign: "center", color: "#64748b", background: "#f8fafc", borderRadius: "10px", border: "1px dashed #cbd5e1", fontSize: "0.84rem" }}>
+              No PDF referral return visits recorded yet. Scans &amp; link taps from downloaded PDFs (<code>?src=pdf_qr</code>, <code>?src=pdf_mid</code>, <code>?src=pdf_cover</code>, <code>?src=pdf_back</code>) will appear here automatically.
+            </div>
+          ) : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.82rem" }}>
+                <thead>
+                  <tr style={{ borderBottom: "1px solid #e2e8f0", textAlign: "left", color: "#64748b", fontSize: "0.72rem", textTransform: "uppercase" }}>
+                    <th style={{ padding: "8px 10px" }}>Study Note / Destination</th>
+                    <th style={{ padding: "8px 10px" }}>QR Scans</th>
+                    <th style={{ padding: "8px 10px" }}>Clickable Links</th>
+                    <th style={{ padding: "8px 10px" }}>Total Visits</th>
+                    <th style={{ padding: "8px 10px" }}>Last Return</th>
+                    <th style={{ padding: "8px 10px", textAlign: "right" }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pdfReferrals.topNotes.map((row) => (
+                    <tr key={row.noteId || "__portal"} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                      <td style={{ padding: "9px 10px", fontWeight: 700, color: "#0f172a" }}>
+                        {row.title || (row.noteId ? `Note #${row.noteId}` : "Main Portal Homepage")}
+                        {row.noteId && (
+                          <div style={{ fontSize: "0.7rem", color: "#64748b", fontWeight: 500 }}>
+                            ID: {row.noteId}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: "9px 10px", fontWeight: 700, color: "#4338ca" }}>{Number(row.qrScans || 0).toLocaleString()}</td>
+                      <td style={{ padding: "9px 10px", fontWeight: 700, color: "#0284c7" }}>{Number(row.midClicks || 0).toLocaleString()}</td>
+                      <td style={{ padding: "9px 10px", fontWeight: 800, color: "#0f172a" }}>{Number(row.clicks || 0).toLocaleString()}</td>
+                      <td style={{ padding: "9px 10px", color: "#64748b", fontSize: "0.76rem" }}>{formatShortDate(row.lastVisitedAt)}</td>
+                      <td style={{ padding: "9px 10px", textAlign: "right" }}>
+                        {row.noteId && row.noteId !== "__portal" ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePreviewNoteById({ id: row.noteId, title: row.title })}
+                            style={{
+                              padding: "5px 10px",
+                              borderRadius: "7px",
+                              border: "1px solid #cbd5e1",
+                              background: "#ffffff",
+                              color: "#0f172a",
+                              fontWeight: 700,
+                              fontSize: "0.74rem",
+                              cursor: "pointer",
+                            }}
+                          >
+                            Preview PDF
+                          </button>
+                        ) : (
+                          <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Portal Root</span>
+                        )}
                       </td>
                     </tr>
                   ))}
