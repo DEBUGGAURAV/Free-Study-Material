@@ -249,7 +249,7 @@ const SwipeToReviseModal = lazyWithRetry(() => import("./components/SwipeToRevis
 const AiStudyPodModal = lazyWithRetry(() => import("./components/AiStudyPodModal"));
 const CircleSearchModal = lazyWithRetry(() => import("./components/CircleSearchModal"));
 const StickyScratchpadDrawer = lazyWithRetry(() => import("./components/StickyScratchpadDrawer"));
-import FreehandCircleOverlay from "./components/FreehandCircleOverlay";
+const FreehandCircleOverlay = lazyWithRetry(() => import("./components/FreehandCircleOverlay"));
 import Movable3DFloatingWidget from "./components/Movable3DFloatingWidget";
 
 const MASTER_ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || "").toLowerCase();
@@ -307,7 +307,7 @@ function getCachedArray(key) {
 export default function App() {
   const [notes, setNotes] = useState(() => getCachedArray("fsm_cached_notes"));
   const [branches, setBranches] = useState(() => getCachedArray("fsm_cached_branches"));
-  const [loading, setLoading] = useState(() => getCachedArray("fsm_cached_notes").length === 0);
+  const [loading, setLoading] = useState(() => notes.length === 0);
   const [searchTerm, setSearchTerm] = useState("");
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [selectedCourse, setSelectedCourse] = useState("All Courses");
@@ -350,21 +350,35 @@ export default function App() {
   const [isCircleSearchOpen, setIsCircleSearchOpen] = useState(false);
   const [circleSearchData, setCircleSearchData] = useState(null);
 
-  // 📝 Quick Formula Scratchpad & Highlighter Scroll Progress
+  // 📝 Quick Formula Scratchpad & Highlighter Scroll Progress (Zero-re-render DOM ref + RAF)
   const [isScratchpadOpen, setIsScratchpadOpen] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const scrollProgressRef = useRef(null);
 
   useEffect(() => {
-    const updateScrollProgress = () => {
+    let rafId = 0;
+    let lastPct = -1;
+    const applyScrollProgress = () => {
+      rafId = 0;
+      const el = scrollProgressRef.current;
+      if (!el) return;
       const scrollable = document.documentElement.scrollHeight - window.innerHeight;
-      setScrollProgress(scrollable > 0 ? Math.min(100, (window.scrollY / scrollable) * 100) : 0);
+      const pct = scrollable > 0 ? Math.min(100, (window.scrollY / scrollable) * 100) : 0;
+      if (Math.abs(pct - lastPct) >= 0.25 || pct === 0 || pct === 100) {
+        lastPct = pct;
+        el.style.width = `${pct.toFixed(1)}%`;
+      }
     };
-    updateScrollProgress();
-    window.addEventListener("scroll", updateScrollProgress, { passive: true });
-    window.addEventListener("resize", updateScrollProgress);
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(applyScrollProgress);
+    };
+    applyScrollProgress();
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", scheduleUpdate, { passive: true });
     return () => {
-      window.removeEventListener("scroll", updateScrollProgress);
-      window.removeEventListener("resize", updateScrollProgress);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", scheduleUpdate);
     };
   }, []);
 
@@ -897,26 +911,32 @@ export default function App() {
     sortBy,
   ]);
 
-  // ⚡ 0ms Instant Modal & Offline Reader Opening: Background idle prefetching while online
+  // ⚡ 0ms Instant Modal & Offline Reader Opening: Background idle prefetching while online (respects 2G / Save-Data)
   useEffect(() => {
     const prefetchKeyModals = () => {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (typeof navigator !== "undefined") {
+        if (navigator.onLine === false) return;
+        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        if (conn?.saveData || conn?.effectiveType === "2g" || conn?.effectiveType === "slow-2g") return;
+      }
       try {
-        // Warm PreviewModal + VirtualPdfReader + PDF.js chunks so offline notes open with 0ms latency!
+        // Warm PreviewModal + VirtualPdfReader + PDF.js + share canvas chunks after initial interactive paint
         // Admin Studio lives on its own dedicated multi-page entry (/admin) — zero Admin JS prefetched here.
         import("./components/PreviewModal").catch(() => {});
         import("./components/ProfileModal").catch(() => {});
+        import("./utils/revisionCardCanvas").catch(() => {});
       } catch (_) {}
     };
 
     if (typeof window !== "undefined") {
       if ("requestIdleCallback" in window) {
-        window.requestIdleCallback(prefetchKeyModals, { timeout: 2000 });
-      } else {
-        setTimeout(prefetchKeyModals, 1800);
+        const idleId = window.requestIdleCallback(prefetchKeyModals, { timeout: 2500 });
+        return () => window.cancelIdleCallback?.(idleId);
       }
+      const timerId = setTimeout(prefetchKeyModals, 2000);
+      return () => clearTimeout(timerId);
     }
-  }, [currentUser]);
+  }, [currentUser?.id]);
 
   useEffect(() => {
     try {
@@ -1627,7 +1647,7 @@ export default function App() {
     } catch {}
   };
 
-  const handleToggleNoteDownloadInState = (noteOrId, allowDownload, reason) => {
+  const handleToggleNoteDownloadInState = useCallback((noteOrId, allowDownload, reason) => {
     const targetId = typeof noteOrId === "object" ? noteOrId?.id : noteOrId;
     const targetTitle = typeof noteOrId === "object" ? (noteOrId?.title || "").toLowerCase().trim() : "";
     const targetSubject = typeof noteOrId === "object" ? (noteOrId?.subject || "").toLowerCase().trim() : "";
@@ -1647,10 +1667,11 @@ export default function App() {
         return n;
       })
     );
-  };
+  }, []);
 
-  const handleQuickToggleNoteDownload = async (note) => {
-    const isUserAdmin = currentUser?.role === "admin" || currentUser?.role === "half_admin" || isMasterAdminUser(currentUser);
+  const handleQuickToggleNoteDownload = useCallback(async (note) => {
+    const user = currentUserRef.current;
+    const isUserAdmin = user?.role === "admin" || user?.role === "half_admin" || isMasterAdminUser(user);
     if (!isUserAdmin) return;
     const isCurrentlyAllowed = note.allowDownload !== false && String(note.allowDownload) !== "false" && note.allowDownload !== 0 && String(note.allowDownload) !== "0";
     const newAllowed = !isCurrentlyAllowed;
@@ -1668,7 +1689,28 @@ export default function App() {
       handleToggleNoteDownloadInState(note, isCurrentlyAllowed, note.downloadDisabledReason);
       alert("Failed to update download permission: " + err.message);
     }
-  };
+  }, [handleToggleNoteDownloadInState]);
+
+  const handleCardFilterBranch = useCallback((b) => {
+    setShowOnlyOffline(false);
+    setShowOnlyBookmarked(false);
+    setSelectedBranch(b);
+    document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleCardFilterCourse = useCallback((c) => {
+    setShowOnlyOffline(false);
+    setShowOnlyBookmarked(false);
+    setSelectedCourse(c);
+    document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
+
+  const handleCardFilterSubject = useCallback((subj) => {
+    setShowOnlyOffline(false);
+    setShowOnlyBookmarked(false);
+    setSearchTerm(subj);
+    document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, []);
 
   const removeNoteFromCatalogAndState = useCallback((noteId) => {
     if (!noteId) return;
@@ -2342,7 +2384,7 @@ export default function App() {
     <div className={`app-shell ${currentUser ? "authenticated" : "guest"}`} style={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
       {/* Top Highlighter Reading Progress Bar */}
       <div className="highlighter-scroll-track" aria-hidden="true">
-        <div className="highlighter-scroll-fill" style={{ width: `${scrollProgress}%` }} />
+        <div ref={scrollProgressRef} className="highlighter-scroll-fill" style={{ width: "0%" }} />
       </div>
       {/* Top Navbar */}
       <Navbar
@@ -3222,24 +3264,9 @@ export default function App() {
                         downloadDisabledReason={downloadDisabledReason}
                         onToggleNoteDownload={handleQuickToggleNoteDownload}
                         onRequireAuth={openAuth}
-                        onFilterBranch={(b) => {
-                          setShowOnlyOffline(false);
-                          setShowOnlyBookmarked(false);
-                          setSelectedBranch(b);
-                          document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                        }}
-                        onFilterCourse={(c) => {
-                          setShowOnlyOffline(false);
-                          setShowOnlyBookmarked(false);
-                          setSelectedCourse(c);
-                          document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                        }}
-                        onFilterSubject={(subj) => {
-                          setShowOnlyOffline(false);
-                          setShowOnlyBookmarked(false);
-                          setSearchTerm(subj);
-                          document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
-                        }}
+                        onFilterBranch={handleCardFilterBranch}
+                        onFilterCourse={handleCardFilterCourse}
+                        onFilterSubject={handleCardFilterSubject}
                       />
                     ))}
                   </div>
@@ -3925,22 +3952,26 @@ export default function App() {
       {/* Placement #5A: Respectful 7s Smart Post-Download Telegram Toast (Signed-in Users Only) */}
       {Boolean(currentUser) && <TelegramPostDownloadToast />}
 
-      {/* ✏️ Global Live Screen Freehand Pencil Overlay (Identical to Read PDF Circle Search!) */}
-      <FreehandCircleOverlay
-        isActive={isScreenPencilActive && Boolean(currentUser)}
-        allNotes={notes}
-        onCancel={() => setIsScreenPencilActive(false)}
-        onOpenDirectModal={() => {
-          setIsScreenPencilActive(false);
-          setCircleSearchData(null);
-          setIsCircleSearchOpen(true);
-        }}
-        onComplete={(data) => {
-          setIsScreenPencilActive(false);
-          setCircleSearchData(data);
-          setIsCircleSearchOpen(true);
-        }}
-      />
+      {/* ✏️ Global Live Screen Freehand Pencil Overlay (Lazy-loaded on demand!) */}
+      {isScreenPencilActive && Boolean(currentUser) && (
+        <React.Suspense fallback={null}>
+          <FreehandCircleOverlay
+            isActive={isScreenPencilActive && Boolean(currentUser)}
+            allNotes={notes}
+            onCancel={() => setIsScreenPencilActive(false)}
+            onOpenDirectModal={() => {
+              setIsScreenPencilActive(false);
+              setCircleSearchData(null);
+              setIsCircleSearchOpen(true);
+            }}
+            onComplete={(data) => {
+              setIsScreenPencilActive(false);
+              setCircleSearchData(data);
+              setIsCircleSearchOpen(true);
+            }}
+          />
+        </React.Suspense>
+      )}
 
       <QueueStatusPill
         activeJob={activeJob}

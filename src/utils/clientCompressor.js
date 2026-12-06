@@ -2,7 +2,6 @@
  * Client-Side PDF Compressor & Hardware Duplicate Checker
  * 100% Browser Execution • 0.0% Server CPU • ₹0 Lifetime
  */
-import { PDFDocument } from 'pdf-lib';
 
 /**
  * Hardware-Accelerated SHA-256 File Checksum
@@ -156,6 +155,7 @@ export async function compressPdfClient(file, onProgress = () => {}, options = {
     const arrayBuffer = await file.arrayBuffer();
 
     onProgress(35, adaptiveConfig.reason);
+    const { PDFDocument } = await import('pdf-lib');
     const pdfDoc = await PDFDocument.load(arrayBuffer, {
       ignoreEncryption: true,
       updateMetadata: false,

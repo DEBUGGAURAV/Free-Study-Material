@@ -74,14 +74,41 @@ function getTodayKey() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+const progressSyncCache = new Map();
+const idSetSyncCache = new Map();
+
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (e) => {
+    const k = e?.key || "";
+    if (!k) {
+      progressSyncCache.clear();
+      idSetSyncCache.clear();
+      return;
+    }
+    if (k.startsWith("fsm_reader_progress_")) {
+      progressSyncCache.delete(k.slice("fsm_reader_progress_".length));
+    } else if (k === "fsm_bookmarked_note_ids_v1" || k === "fsm_revised_note_ids_v1") {
+      idSetSyncCache.delete(k);
+    }
+  });
+}
+
 export function getReadingProgressSync(noteId) {
   if (!noteId || typeof window === "undefined") return null;
   const key = String(noteId);
+  if (progressSyncCache.has(key)) {
+    return progressSyncCache.get(key);
+  }
   try {
     const raw = localStorage.getItem(`fsm_reader_progress_${key}`);
-    if (!raw) return null;
+    if (!raw) {
+      progressSyncCache.set(key, null);
+      return null;
+    }
     const parsed = JSON.parse(raw);
-    return parsed && parsed.lastPage >= 1 ? parsed : null;
+    const valid = parsed && parsed.lastPage >= 1 ? parsed : null;
+    progressSyncCache.set(key, valid);
+    return valid;
   } catch {
     return null;
   }
@@ -102,11 +129,13 @@ export async function getReadingProgress(noteId) {
     });
     if (idbRecord && localRecord) {
       const best = (localRecord.updatedAt || 0) > (idbRecord.updatedAt || 0) ? localRecord : idbRecord;
+      progressSyncCache.set(key, best && best.lastPage >= 1 ? best : null);
       try { localStorage.setItem(`fsm_reader_progress_${key}`, JSON.stringify(best)); } catch (_) {}
       return best;
     }
     const chosen = idbRecord || localRecord || null;
     if (idbRecord && !localRecord) {
+      progressSyncCache.set(key, idbRecord && idbRecord.lastPage >= 1 ? idbRecord : null);
       try { localStorage.setItem(`fsm_reader_progress_${key}`, JSON.stringify(idbRecord)); } catch (_) {}
     }
     return chosen;
@@ -126,7 +155,8 @@ export async function saveReadingProgress(noteId, lastPage, numPages = 0) {
     numPages: Number(numPages) || 0,
     updatedAt: Date.now(),
   };
-  // Always persist synchronously to localStorage first (0ms, survives instant tab/modal close)
+  // Always persist synchronously to RAM cache + localStorage first (0ms, survives instant tab/modal close)
+  progressSyncCache.set(key, record);
   try {
     localStorage.setItem(`fsm_reader_progress_${key}`, JSON.stringify(record));
     if (typeof window !== "undefined") {
@@ -350,13 +380,17 @@ export async function recordPomodoroCompletion(minutes = 25) {
 const BOOKMARKS_KEY = "fsm_bookmarked_note_ids_v1";
 const REVISED_KEY = "fsm_revised_note_ids_v1";
 
-function readIdSet(storageKey) {
+function readIdSetCached(storageKey) {
   if (typeof window === "undefined") return new Set();
+  if (idSetSyncCache.has(storageKey)) {
+    return idSetSyncCache.get(storageKey);
+  }
   try {
     const raw = localStorage.getItem(storageKey);
-    if (!raw) return new Set();
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? new Set(arr.map((x) => String(x))) : new Set();
+    const arr = raw ? JSON.parse(raw) : null;
+    const set = Array.isArray(arr) ? new Set(arr.map((x) => String(x))) : new Set();
+    idSetSyncCache.set(storageKey, set);
+    return set;
   } catch {
     return new Set();
   }
@@ -364,29 +398,31 @@ function readIdSet(storageKey) {
 
 function writeIdSet(storageKey, idSet, eventName, noteId, active) {
   if (typeof window === "undefined") return;
+  idSetSyncCache.set(storageKey, idSet);
   try {
-    localStorage.setItem(storageKey, JSON.stringify([...idSet]));
+    const list = [...idSet];
+    localStorage.setItem(storageKey, JSON.stringify(list));
     window.dispatchEvent(
       new CustomEvent(eventName, {
-        detail: { noteId: String(noteId), active, ids: [...idSet] },
+        detail: { noteId: String(noteId), active, ids: list },
       })
     );
   } catch (_) {}
 }
 
 export function getBookmarkedNoteIds() {
-  return readIdSet(BOOKMARKS_KEY);
+  return new Set(readIdSetCached(BOOKMARKS_KEY));
 }
 
 export function isNoteBookmarked(noteId) {
   if (!noteId) return false;
-  return readIdSet(BOOKMARKS_KEY).has(String(noteId));
+  return readIdSetCached(BOOKMARKS_KEY).has(String(noteId));
 }
 
 export function toggleNoteBookmark(noteId) {
   if (!noteId) return { active: false, ids: [] };
   const key = String(noteId);
-  const set = readIdSet(BOOKMARKS_KEY);
+  const set = new Set(readIdSetCached(BOOKMARKS_KEY));
   const nextActive = !set.has(key);
   if (nextActive) set.add(key);
   else set.delete(key);
@@ -395,18 +431,18 @@ export function toggleNoteBookmark(noteId) {
 }
 
 export function getRevisedNoteIds() {
-  return readIdSet(REVISED_KEY);
+  return new Set(readIdSetCached(REVISED_KEY));
 }
 
 export function isNoteRevised(noteId) {
   if (!noteId) return false;
-  return readIdSet(REVISED_KEY).has(String(noteId));
+  return readIdSetCached(REVISED_KEY).has(String(noteId));
 }
 
 export function toggleNoteRevised(noteId) {
   if (!noteId) return { active: false, ids: [] };
   const key = String(noteId);
-  const set = readIdSet(REVISED_KEY);
+  const set = new Set(readIdSetCached(REVISED_KEY));
   const nextActive = !set.has(key);
   if (nextActive) set.add(key);
   else set.delete(key);

@@ -413,9 +413,15 @@ const publicPath = path.join(__dirname, "../public");
 
 app.use(
   express.static(publicPath, {
+    maxAge: "7d",
+    etag: true,
     setHeaders: (res, filePath) => {
       if (filePath.includes("tesseract")) {
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      } else if (filePath.endsWith("sw.js") || filePath.endsWith("manifest.json")) {
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+      } else {
+        res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
       }
     },
   })

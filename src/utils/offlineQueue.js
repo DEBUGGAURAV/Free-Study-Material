@@ -320,35 +320,51 @@ export async function deleteOfflineDatabase() {
  * 📌 Pinned Notes Store: User selection for which notes to keep forever vs auto-delete
  */
 const PINNED_NOTES_KEY = 'fsm_pinned_offline_notes';
+let cachedPinnedSet = null;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (!e?.key || e.key === PINNED_NOTES_KEY) {
+      cachedPinnedSet = null;
+    }
+  });
+}
+
+function getPinnedSetCached() {
+  if (cachedPinnedSet) return cachedPinnedSet;
+  try {
+    if (typeof localStorage === 'undefined') return new Set();
+    const raw = localStorage.getItem(PINNED_NOTES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    cachedPinnedSet = Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+    return cachedPinnedSet;
+  } catch (_) {
+    return new Set();
+  }
+}
 
 export function getPinnedOfflineNotes() {
-  try {
-    if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(PINNED_NOTES_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch (_) {
-    return [];
-  }
+  return [...getPinnedSetCached()];
 }
 
 export function isNotePinnedOffline(noteId) {
   if (!noteId) return false;
-  const pinned = getPinnedOfflineNotes();
-  return pinned.includes(String(noteId));
+  return getPinnedSetCached().has(String(noteId));
 }
 
 export function togglePinOfflineNote(noteId, explicitlyPin) {
   if (!noteId || typeof localStorage === 'undefined') return false;
   const cleanId = String(noteId);
   try {
-    let pinned = getPinnedOfflineNotes();
-    const shouldPin = explicitlyPin !== undefined ? Boolean(explicitlyPin) : !pinned.includes(cleanId);
+    const nextSet = new Set(getPinnedSetCached());
+    const shouldPin = explicitlyPin !== undefined ? Boolean(explicitlyPin) : !nextSet.has(cleanId);
     if (shouldPin) {
-      if (!pinned.includes(cleanId)) pinned.push(cleanId);
+      nextSet.add(cleanId);
     } else {
-      pinned = pinned.filter((id) => id !== cleanId);
+      nextSet.delete(cleanId);
     }
-    localStorage.setItem(PINNED_NOTES_KEY, JSON.stringify(pinned));
+    cachedPinnedSet = nextSet;
+    localStorage.setItem(PINNED_NOTES_KEY, JSON.stringify([...nextSet]));
     return shouldPin;
   } catch (_) {
     return false;

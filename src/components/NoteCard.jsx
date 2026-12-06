@@ -35,7 +35,6 @@ import {
   toggleNoteRevised,
 } from "../utils/readerStudyStore";
 import { playPop, playChime, playSuccess } from "../utils/soundEffects";
-import { shareWhatsAppStoryCard } from "../utils/revisionCardCanvas";
 
 // Pure In-Memory Color Theme Generator for Clean Modern Aesthetic (0 CPU / 0 Server Load)
 function getSubjectTheme(subject = "", branch = "") {
@@ -220,6 +219,9 @@ function NoteCard({
   const timersRef = useRef([]);
   const cardRef = useRef(null);
   const glareRef = useRef(null);
+  const tiltRafRef = useRef(0);
+  const pendingPointerRef = useRef({ x: 0, y: 0 });
+  const syncedNoteIdRef = useRef(note?.id ? String(note.id) : null);
 
   const scheduleSafeTimeout = (fn, delay) => {
     const id = setTimeout(() => {
@@ -233,6 +235,10 @@ function NoteCard({
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (tiltRafRef.current) {
+        cancelAnimationFrame(tiltRafRef.current);
+        tiltRafRef.current = 0;
+      }
       timersRef.current.forEach((id) => clearTimeout(id));
       timersRef.current = [];
       if (abortControllerRef.current) {
@@ -250,39 +256,50 @@ function NoteCard({
 
   // Device Dynamic LRU & 48h Cache State
   const [isCachedOffline, setIsCachedOffline] = useState(() => Boolean(note?.isOfflineCached));
-  const [isPinned, setIsPinned] = useState(false);
+  const [isPinned, setIsPinned] = useState(() => isNotePinnedOffline(note?.id));
 
   // Personal Study Tracker State (Bookmark, Revised Checklist, Last Read Page)
   const [bookmarked, setBookmarked] = useState(() => isNoteBookmarked(note?.id));
   const [revised, setRevised] = useState(() => isNoteRevised(note?.id));
   const [readingProgress, setReadingProgress] = useState(() => getReadingProgressSync(note?.id));
 
-  // Zero-re-render 60fps 3D Interactive Card Tilt & Specular Reflection
+  // Zero-re-render 60fps 3D Interactive Card Tilt & Specular Reflection (RAF-throttled to avoid layout thrashing)
   const handleCardMouseMove = (e) => {
     if (typeof window !== "undefined") {
       if (window.innerWidth < 768) return;
       if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
     }
-    const cardEl = cardRef.current;
-    if (!cardEl) return;
-    const rect = cardEl.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const centerX = rect.width / 2;
-    const centerY = rect.height / 2;
-    const rotX = ((y - centerY) / centerY) * -4.2;
-    const rotY = ((x - centerX) / centerX) * 4.2;
+    pendingPointerRef.current.x = e.clientX;
+    pendingPointerRef.current.y = e.clientY;
+    if (tiltRafRef.current) return;
+    tiltRafRef.current = window.requestAnimationFrame(() => {
+      tiltRafRef.current = 0;
+      const cardEl = cardRef.current;
+      if (!cardEl) return;
+      const rect = cardEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = pendingPointerRef.current.x - rect.left;
+      const y = pendingPointerRef.current.y - rect.top;
+      const centerX = rect.width / 2;
+      const centerY = rect.height / 2;
+      const rotX = ((y - centerY) / centerY) * -4.2;
+      const rotY = ((x - centerX) / centerX) * 4.2;
 
-    cardEl.style.transform = `perspective(900px) translateY(-7px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateZ(6px)`;
-    if (glareRef.current) {
-      const pctX = Math.round((x / rect.width) * 100);
-      const pctY = Math.round((y / rect.height) * 100);
-      glareRef.current.style.opacity = "0.18";
-      glareRef.current.style.background = `radial-gradient(circle at ${pctX}% ${pctY}%, rgba(56, 189, 248, 0.16) 0%, rgba(255, 255, 255, 0) 62%)`;
-    }
+      cardEl.style.transform = `perspective(900px) translateY(-7px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateZ(6px)`;
+      if (glareRef.current) {
+        const pctX = Math.round((x / rect.width) * 100);
+        const pctY = Math.round((y / rect.height) * 100);
+        glareRef.current.style.opacity = "0.18";
+        glareRef.current.style.background = `radial-gradient(circle at ${pctX}% ${pctY}%, rgba(56, 189, 248, 0.16) 0%, rgba(255, 255, 255, 0) 62%)`;
+      }
+    });
   };
 
   const handleCardMouseLeave = () => {
+    if (tiltRafRef.current) {
+      cancelAnimationFrame(tiltRafRef.current);
+      tiltRafRef.current = 0;
+    }
     if (cardRef.current) cardRef.current.style.transform = "";
     if (glareRef.current) glareRef.current.style.opacity = "0";
   };
@@ -290,11 +307,16 @@ function NoteCard({
   useEffect(() => {
     if (!note?.id) return;
     const noteKey = String(note.id);
-    if (note.isOfflineCached) setIsCachedOffline(true);
-    setIsPinned(isNotePinnedOffline(note.id));
-    setBookmarked(isNoteBookmarked(note.id));
-    setRevised(isNoteRevised(note.id));
-    setReadingProgress(getReadingProgressSync(note.id));
+    if (syncedNoteIdRef.current !== noteKey) {
+      syncedNoteIdRef.current = noteKey;
+      setIsCachedOffline(Boolean(note.isOfflineCached));
+      setIsPinned(isNotePinnedOffline(note.id));
+      setBookmarked(isNoteBookmarked(note.id));
+      setRevised(isNoteRevised(note.id));
+      setReadingProgress(getReadingProgressSync(note.id));
+    } else if (note.isOfflineCached) {
+      setIsCachedOffline(true);
+    }
 
     getCachedNoteIdsSet()
       .then((keySet) => {
@@ -392,7 +414,10 @@ function NoteCard({
     window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
   };
 
-  const formattedSize = formatFileSize(note?.compressedSize || note?.fileSize);
+  const formattedSize = useMemo(
+    () => formatFileSize(note?.compressedSize || note?.fileSize),
+    [note?.compressedSize, note?.fileSize]
+  );
   const relativeAge = useMemo(() => formatRelativeAge(note?.createdAt || note?.uploadedAt), [note?.createdAt, note?.uploadedAt]);
   const formatMeta = useMemo(() => getFileFormatMeta(note), [note?.fileName, note?.originalName, note?.mimeType, note?.title]);
 
@@ -413,7 +438,7 @@ function NoteCard({
     ? Boolean(isSingleNoteDisabled)
     : Boolean(isSingleNoteDisabled || ((allowNotesDownload === false || allowNotesDownload === "false") && !hasPersonalDownloadGrant));
 
-  // Direct Device Native Share
+  // Direct Device Native Share (Lazy-loaded canvas + QRCode generator)
   const handleShareNote = async (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -422,6 +447,7 @@ function NoteCard({
 
     const noteUrl = `${window.location.origin}/note/${encodeURIComponent(note.id)}`;
     try {
+      const { shareWhatsAppStoryCard } = await import("../utils/revisionCardCanvas");
       const res = await shareWhatsAppStoryCard(note, noteUrl);
       if (isMountedRef.current && (res?.method === "shared" || res?.method === "copied")) {
         setCopied(true);

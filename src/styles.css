@@ -5306,7 +5306,11 @@ button:focus-visible, a:focus-visible, .note-showcase-box:focus-visible { outlin
 .note-card {
   position: relative;
   transform-style: preserve-3d;
-  will-change: transform;
+}
+
+.note-card:hover,
+.note-card:focus-within {
+  will-change: transform, box-shadow;
 }
 
 .card-specular-glare {
@@ -6372,7 +6376,6 @@ svg.lucide {
   transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), 
               box-shadow 0.22s cubic-bezier(0.16, 1, 0.3, 1), 
               border-color 0.2s ease !important;
-  will-change: transform, box-shadow;
   border-radius: 18px !important;
 }
 
