@@ -3388,9 +3388,7 @@ export default function App() {
                             setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE));
                           }}
                         >
-                          <span>
-                            Load {Math.min(NOTES_PAGE_SIZE, sortedNotes.length - displayedNotes.length)} More Notes
-                          </span>
+                          <span>Load More Notes</span>
                           <ChevronDown size={16} />
                         </button>
                       )}
