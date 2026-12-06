@@ -19,6 +19,7 @@ import { runOfflineVaultAutoMaintenance, wipeAllDeviceOfflineStorage, getAllStor
 import { triggerIdleCatalogPrecache } from "./utils/intelligentNoteCacher";
 import { clearStudySessionHistory } from "./utils/studentSessionHistory";
 import { broadcastTechFlagsUpdate } from "./utils/techFlagsStore";
+import { getBookmarkedNoteIds, getRevisedNoteIds } from "./utils/readerStudyStore";
 import {
   hydrateNotesCatalogFromIdb,
   saveNotesCatalogToIdb,
@@ -389,6 +390,10 @@ export default function App() {
   const [showOnlyOffline, setShowOnlyOffline] = useState(false);
   const [offlineNotesCount, setOfflineNotesCount] = useState(0);
   const [cachedOfflineIds, setCachedOfflineIds] = useState(() => new Set());
+  const [showOnlyBookmarked, setShowOnlyBookmarked] = useState(false);
+  const [hideRevisedNotes, setHideRevisedNotes] = useState(false);
+  const [bookmarkedNoteIds, setBookmarkedNoteIds] = useState(() => getBookmarkedNoteIds());
+  const [revisedNoteIds, setRevisedNoteIds] = useState(() => getRevisedNoteIds());
 
   // 🛠️ Platform Maintenance Mode State (Live Host Pause)
   const [maintenanceState, setMaintenanceState] = useState({
@@ -1195,10 +1200,18 @@ export default function App() {
       if (el) el.scrollIntoView({ behavior: "smooth" });
     };
     window.addEventListener("fsm:toggle-offline-filter", handleToggleFilter);
+    const syncStudySets = () => {
+      setBookmarkedNoteIds(getBookmarkedNoteIds());
+      setRevisedNoteIds(getRevisedNoteIds());
+    };
+    window.addEventListener("fsm:bookmarks-changed", syncStudySets);
+    window.addEventListener("fsm:revised-changed", syncStudySets);
     return () => {
       window.removeEventListener("fsm:offline-notes-changed", handleSync);
       window.removeEventListener("fsm:pinned-notes-changed", handleSync);
       window.removeEventListener("fsm:toggle-offline-filter", handleToggleFilter);
+      window.removeEventListener("fsm:bookmarks-changed", syncStudySets);
+      window.removeEventListener("fsm:revised-changed", syncStudySets);
     };
   }, [refreshOfflineNotesStats]);
 
@@ -2048,10 +2061,16 @@ export default function App() {
   useEffect(() => {
     setVisibleNotesCount(NOTES_PAGE_SIZE);
     setAutoPaginatePaused(false);
-  }, [selectedCourse, selectedYear, selectedBranch, deferredSearchTerm, sortBy, showOnlyOffline]);
+  }, [selectedCourse, selectedYear, selectedBranch, deferredSearchTerm, sortBy, showOnlyOffline, showOnlyBookmarked, hideRevisedNotes]);
 
   const sortedNotes = useMemo(() => {
-    const list = (notes || []).filter(Boolean);
+    let list = (notes || []).filter(Boolean);
+    if (showOnlyBookmarked) {
+      list = list.filter((n) => bookmarkedNoteIds.has(String(n.id)));
+    }
+    if (hideRevisedNotes) {
+      list = list.filter((n) => !revisedNoteIds.has(String(n.id)));
+    }
     if (sortBy === "popular") {
       return [...list].sort((a, b) => (b.downloadsCount || 0) - (a.downloadsCount || 0));
     }
@@ -2062,7 +2081,7 @@ export default function App() {
       return [...list].sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
     }
     return list;
-  }, [notes, sortBy]);
+  }, [notes, sortBy, showOnlyBookmarked, hideRevisedNotes, bookmarkedNoteIds, revisedNoteIds]);
 
   const displayedNotes = useMemo(
     () => sortedNotes.slice(0, visibleNotesCount),
@@ -3104,7 +3123,7 @@ export default function App() {
               selectedBranch={selectedBranch}
               setSelectedBranch={setSelectedBranch}
               branches={branches}
-              totalCount={notes.length}
+              totalCount={sortedNotes.length}
               viewMode={viewMode}
               setViewMode={setViewMode}
               sortBy={sortBy}
@@ -3112,6 +3131,12 @@ export default function App() {
               showOnlyOffline={showOnlyOffline}
               setShowOnlyOffline={setShowOnlyOffline}
               offlineCount={offlineNotesCount}
+              showOnlyBookmarked={showOnlyBookmarked}
+              setShowOnlyBookmarked={setShowOnlyBookmarked}
+              bookmarkedCount={bookmarkedNoteIds.size}
+              hideRevisedNotes={hideRevisedNotes}
+              setHideRevisedNotes={setHideRevisedNotes}
+              revisedCount={revisedNoteIds.size}
               searchTerm={searchTerm}
               setSearchTerm={setSearchTerm}
               onOpenCircleSearch={() => {
@@ -3182,6 +3207,24 @@ export default function App() {
                         downloadDisabledReason={downloadDisabledReason}
                         onToggleNoteDownload={handleQuickToggleNoteDownload}
                         onRequireAuth={openAuth}
+                        onFilterBranch={(b) => {
+                          setShowOnlyOffline(false);
+                          setShowOnlyBookmarked(false);
+                          setSelectedBranch(b);
+                          document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }}
+                        onFilterCourse={(c) => {
+                          setShowOnlyOffline(false);
+                          setShowOnlyBookmarked(false);
+                          setSelectedCourse(c);
+                          document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }}
+                        onFilterSubject={(subj) => {
+                          setShowOnlyOffline(false);
+                          setShowOnlyBookmarked(false);
+                          setSearchTerm(subj);
+                          document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+                        }}
                       />
                     ))}
                   </div>
@@ -3356,6 +3399,8 @@ export default function App() {
                 <h3 className="rescue-hub-title">
                   {showOnlyOffline
                     ? "No notes saved in offline storage yet"
+                    : showOnlyBookmarked
+                    ? "No bookmarked notes saved yet"
                     : searchTerm
                     ? `No notes found matching "${searchTerm}"`
                     : `No study notes found in ${selectedBranch || "this category"} (${selectedYear}) yet`}
@@ -3363,6 +3408,8 @@ export default function App() {
                 <p className="rescue-hub-desc">
                   {showOnlyOffline
                     ? "Click the download or pin button on any note while online to keep it cached for 100% offline reading without internet."
+                    : showOnlyBookmarked
+                    ? "Tap the ⭐ Save button on any note card to add it to your personal Exam Favorites."
                     : "Don't leave empty-handed! Free Study Material connects you to 4 instant pathways right now:"}
                 </p>
 

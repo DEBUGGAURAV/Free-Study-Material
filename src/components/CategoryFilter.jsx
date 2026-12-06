@@ -45,6 +45,12 @@ export default function CategoryFilter({
   showOnlyOffline = false,
   setShowOnlyOffline,
   offlineCount = 0,
+  showOnlyBookmarked = false,
+  setShowOnlyBookmarked,
+  bookmarkedCount = 0,
+  hideRevisedNotes = false,
+  setHideRevisedNotes,
+  revisedCount = 0,
 }) {
   const branchList = ["All", ...(branches.length > 0 ? branches : ["CSE", "IT", "ECE", "ME", "Civil", "BCA", "MCA", "AI/ML"])];
 
@@ -354,6 +360,7 @@ export default function CategoryFilter({
           type="button"
           className={`filter-tab offline-filter-pill ${showOnlyOffline ? "active" : ""}`}
           onClick={() => {
+            if (showOnlyBookmarked && setShowOnlyBookmarked) setShowOnlyBookmarked(false);
             if (setShowOnlyOffline) {
               setShowOnlyOffline(!showOnlyOffline);
             }
@@ -391,12 +398,56 @@ export default function CategoryFilter({
           </span>
         </button>
 
+        {/* ⭐ Saved / Bookmarked Exam Notes Tab */}
+        {setShowOnlyBookmarked && (
+          <button
+            type="button"
+            className={`filter-tab bookmark-filter-pill ${showOnlyBookmarked ? "active" : ""}`}
+            onClick={() => {
+              if (showOnlyOffline && setShowOnlyOffline) setShowOnlyOffline(false);
+              setShowOnlyBookmarked(!showOnlyBookmarked);
+            }}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              background: showOnlyBookmarked
+                ? "linear-gradient(135deg, #d97706, #f59e0b)"
+                : "linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(251, 191, 36, 0.08))",
+              color: showOnlyBookmarked ? "#ffffff" : "#b45309",
+              border: showOnlyBookmarked ? "1.5px solid #d97706" : "1px solid rgba(245, 158, 11, 0.35)",
+              fontWeight: 750,
+              boxShadow: showOnlyBookmarked ? "0 4px 14px rgba(245, 158, 11, 0.3)" : "none",
+              flexShrink: 0,
+              cursor: "pointer",
+              transition: "all 0.2s ease",
+            }}
+            title={showOnlyBookmarked ? "Showing Saved notes — click to show all" : "Show bookmarked notes saved for exam"}
+          >
+            <span style={{ fontSize: "0.92rem" }}>⭐</span>
+            <span>Saved</span>
+            <span
+              style={{
+                fontSize: "0.72rem",
+                padding: "1px 6px",
+                borderRadius: "999px",
+                background: showOnlyBookmarked ? "rgba(255, 255, 255, 0.28)" : "rgba(245, 158, 11, 0.16)",
+                color: showOnlyBookmarked ? "#ffffff" : "#92400e",
+                fontWeight: 800,
+              }}
+            >
+              {bookmarkedCount}
+            </span>
+          </button>
+        )}
+
         {COURSES.map((course) => (
           <button
             key={course}
-            className={`filter-tab ${selectedCourse === course && !showOnlyOffline ? "active" : ""}`}
+            className={`filter-tab ${selectedCourse === course && !showOnlyOffline && !showOnlyBookmarked ? "active" : ""}`}
             onClick={() => {
               if (showOnlyOffline && setShowOnlyOffline) setShowOnlyOffline(false);
+              if (showOnlyBookmarked && setShowOnlyBookmarked) setShowOnlyBookmarked(false);
               setSelectedCourse(course);
             }}
           >
@@ -521,6 +572,29 @@ export default function CategoryFilter({
                 <option value="title">🔤 Title (A-Z)</option>
               </select>
             </div>
+          )}
+
+          {/* Hide Revised Filter Pill */}
+          {setHideRevisedNotes && (revisedCount > 0 || hideRevisedNotes) && (
+            <button
+              type="button"
+              onClick={() => setHideRevisedNotes(!hideRevisedNotes)}
+              style={{
+                height: "30px",
+                padding: "0 10px",
+                fontSize: "0.74rem",
+                fontWeight: 700,
+                borderRadius: "var(--radius-sm)",
+                border: hideRevisedNotes ? "1.5px solid #059669" : "1.5px solid #cbd5e1",
+                background: hideRevisedNotes ? "#ecfdf5" : "#ffffff",
+                color: hideRevisedNotes ? "#047857" : "#475569",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+              title="Toggle hiding notes you already marked Revised ✓"
+            >
+              {hideRevisedNotes ? `✓ Hiding Revised (${revisedCount})` : `Hide Revised (${revisedCount})`}
+            </button>
           )}
 
           <div style={{ fontSize: "0.82rem", color: "var(--text-dim)", fontWeight: 600 }}>

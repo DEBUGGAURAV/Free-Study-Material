@@ -13,13 +13,27 @@ import {
   Zap,
   ArrowUpRight,
   Sparkles,
+  Star,
+  CheckCircle2,
+  Bookmark,
+  Presentation,
+  FileArchive,
+  FileSpreadsheet,
+  Image,
 } from "lucide-react";
 import { api, getAuthToken, clearLocalAuthSession } from "../api";
 import { acquireNoteDocument } from "../utils/cdnFailover";
 import { getCachedNoteIdsSet, invalidateCachedNoteIdsSet } from "../utils/p2pMesh";
 import { formatFileSize, formatMB, getNotePdfFileName } from "../utils/formatUtils";
 import { isNotePinnedOffline, togglePinOfflineNote, deleteSingleOfflineNote } from "../utils/offlineQueue";
-import { recordStudentNoteRead, recordCampusShare, recordStudentAcademicDownload } from "../utils/studentStudyContext";
+import { recordCampusShare, recordStudentAcademicDownload } from "../utils/studentStudyContext";
+import {
+  getReadingProgressSync,
+  isNoteBookmarked,
+  toggleNoteBookmark,
+  isNoteRevised,
+  toggleNoteRevised,
+} from "../utils/readerStudyStore";
 import { playPop, playChime, playSuccess } from "../utils/soundEffects";
 import { shareWhatsAppStoryCard } from "../utils/revisionCardCanvas";
 
@@ -86,6 +100,105 @@ function getSubjectTheme(subject = "", branch = "") {
   };
 }
 
+function getFileFormatMeta(note) {
+  const rawName = String(note?.fileName || note?.originalName || note?.title || "").toLowerCase();
+  const mime = String(note?.mimeType || "").toLowerCase();
+  if (/\.pptx?$/.test(rawName) || mime.includes("presentation") || mime.includes("powerpoint")) {
+    return { tag: "📊 PPT DECK", iconColor: "#ea580c", Icon: Presentation };
+  }
+  if (/\.(docx?|rtf|odt)$/.test(rawName) || mime.includes("wordprocessing") || mime.includes("msword")) {
+    return { tag: "📝 DOC NOTES", iconColor: "#2563eb", Icon: FileText };
+  }
+  if (/\.(zip|rar|7z)$/.test(rawName) || mime.includes("zip") || mime.includes("archive")) {
+    return { tag: "🗜️ ARCHIVE", iconColor: "#7c3aed", Icon: FileArchive };
+  }
+  if (/\.(jpe?g|png|webp)$/.test(rawName) || mime.startsWith("image/")) {
+    return { tag: "🖼️ IMAGE", iconColor: "#059669", Icon: Image };
+  }
+  if (/\.(xlsx?|csv)$/.test(rawName) || mime.includes("spreadsheet") || mime.includes("csv")) {
+    return { tag: "📑 SHEET", iconColor: "#16a34a", Icon: FileSpreadsheet };
+  }
+  return { tag: "📄 VERIFIED PDF", iconColor: "#dc2626", Icon: FileText };
+}
+
+function formatRelativeAge(dateVal) {
+  if (!dateVal) return "";
+  const ts = typeof dateVal === "number" ? dateVal : Date.parse(String(dateVal));
+  if (!Number.isFinite(ts) || ts <= 0) return "";
+  const diffDays = Math.floor((Date.now() - ts) / 86400000);
+  if (diffDays <= 0) return "Today";
+  if (diffDays === 1) return "1d ago";
+  if (diffDays < 14) return `${diffDays}d ago`;
+  if (diffDays < 60) return `${Math.floor(diffDays / 7)}w ago`;
+  return new Date(ts).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+}
+
+function SubjectBadgePill({ cleanSubject, subjectTheme, onFilterSubject }) {
+  const interactive = typeof onFilterSubject === "function";
+  return (
+    <button
+      type="button"
+      className={`note-subject ${interactive ? "note-subject-clickable" : ""}`}
+      onClick={
+        interactive
+          ? (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onFilterSubject(cleanSubject);
+            }
+          : undefined
+      }
+      title={interactive ? `Filter notes by subject: ${cleanSubject}` : cleanSubject}
+      style={{
+        display: "inline-flex",
+        alignItems: "flex-start",
+        gap: "6px",
+        background: subjectTheme.bg,
+        color: subjectTheme.color,
+        border: `1.5px solid ${subjectTheme.border}`,
+        borderRadius: "7px",
+        padding: "3px 8px",
+        fontSize: "0.72rem",
+        fontWeight: 800,
+        marginTop: "5px",
+        maxWidth: "100%",
+        boxSizing: "border-box",
+        lineHeight: 1.35,
+        cursor: interactive ? "pointer" : "inherit",
+        textAlign: "left",
+      }}
+    >
+      <span
+        style={{
+          width: "7px",
+          height: "7px",
+          borderRadius: "50%",
+          background: subjectTheme.dot,
+          display: "inline-block",
+          flexShrink: 0,
+          marginTop: "4px",
+        }}
+      />
+      <span
+        style={{
+          minWidth: 0,
+          flex: 1,
+          wordBreak: "break-word",
+          overflowWrap: "anywhere",
+          whiteSpace: "normal",
+          lineHeight: 1.35,
+          display: "-webkit-box",
+          WebkitLineClamp: 2,
+          WebkitBoxOrient: "vertical",
+          overflow: "hidden",
+        }}
+      >
+        {cleanSubject}
+      </span>
+    </button>
+  );
+}
+
 function NoteCard({
   note,
   onPreview,
@@ -94,102 +207,151 @@ function NoteCard({
   allowNotesDownload = true,
   downloadDisabledReason = "",
   onToggleNoteDownload,
+  onFilterBranch,
+  onFilterCourse,
+  onFilterSubject,
 }) {
   const isAdmin =
     currentUser?.role === "admin" ||
     currentUser?.role === "half_admin" ||
     currentUser?.isMainAdmin;
+
+  const isMountedRef = useRef(true);
+  const timersRef = useRef([]);
+  const cardRef = useRef(null);
+  const glareRef = useRef(null);
+
+  const scheduleSafeTimeout = (fn, delay) => {
+    const id = setTimeout(() => {
+      if (isMountedRef.current) fn();
+    }, delay);
+    timersRef.current.push(id);
+    return id;
+  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      timersRef.current.forEach((id) => clearTimeout(id));
+      timersRef.current = [];
+      if (abortControllerRef.current) {
+        try {
+          abortControllerRef.current.abort();
+        } catch (_) {}
+      }
+    };
+  }, []);
+
   const [copied, setCopied] = useState(false);
   const [downloading, setDownloading] = useState(false);
-  const [, setSavedOffline] = useState(false);
   const abortControllerRef = useRef(null);
-  const [downloadProgress, setDownloadProgress] = useState({
-    percent: 0,
-    speed: "Calculating...",
-    loadedMB: "0",
-    totalMB: "0",
-    timeRemaining: "",
-  });
+  const [downloadProgress, setDownloadProgress] = useState(null);
 
   // Device Dynamic LRU & 48h Cache State
   const [isCachedOffline, setIsCachedOffline] = useState(() => Boolean(note?.isOfflineCached));
   const [isPinned, setIsPinned] = useState(false);
 
-  // 🎴 3D Interactive Card Tilt & Specular Physics
-  const [tiltTransform, setTiltTransform] = useState("");
-  const [glarePosition, setGlarePosition] = useState({ opacity: 0, x: 50, y: 50 });
+  // Personal Study Tracker State (Bookmark, Revised Checklist, Last Read Page)
+  const [bookmarked, setBookmarked] = useState(() => isNoteBookmarked(note?.id));
+  const [revised, setRevised] = useState(() => isNoteRevised(note?.id));
+  const [readingProgress, setReadingProgress] = useState(() => getReadingProgressSync(note?.id));
 
+  // Zero-re-render 60fps 3D Interactive Card Tilt & Specular Reflection
   const handleCardMouseMove = (e) => {
-    if (typeof window !== "undefined" && window.innerWidth < 768) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    if (typeof window !== "undefined") {
+      if (window.innerWidth < 768) return;
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+    }
+    const cardEl = cardRef.current;
+    if (!cardEl) return;
+    const rect = cardEl.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const centerX = rect.width / 2;
     const centerY = rect.height / 2;
-
     const rotX = ((y - centerY) / centerY) * -4.2;
     const rotY = ((x - centerX) / centerX) * 4.2;
 
-    setTiltTransform(`perspective(900px) translateY(-7px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateZ(6px)`);
-    setGlarePosition({
-      opacity: 0.18,
-      x: Math.round((x / rect.width) * 100),
-      y: Math.round((y / rect.height) * 100),
-    });
+    cardEl.style.transform = `perspective(900px) translateY(-7px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateZ(6px)`;
+    if (glareRef.current) {
+      const pctX = Math.round((x / rect.width) * 100);
+      const pctY = Math.round((y / rect.height) * 100);
+      glareRef.current.style.opacity = "0.18";
+      glareRef.current.style.background = `radial-gradient(circle at ${pctX}% ${pctY}%, rgba(56, 189, 248, 0.16) 0%, rgba(255, 255, 255, 0) 62%)`;
+    }
   };
 
   const handleCardMouseLeave = () => {
-    setTiltTransform("");
-    setGlarePosition((prev) => ({ ...prev, opacity: 0 }));
+    if (cardRef.current) cardRef.current.style.transform = "";
+    if (glareRef.current) glareRef.current.style.opacity = "0";
   };
 
-  const idSeed = useMemo(() => {
-    return String(note?.id || "fsm").split("").reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  }, [note?.id]);
-
-  // 🤝 Study Buddy Live Dynamic Peer Count & Viral Recommendation Counter
-  const liveStudyBuddyCount = useMemo(() => {
-    const hour = new Date().getHours();
-    const peak = (hour >= 20 || hour <= 2 || (hour >= 11 && hour <= 16)) ? 1.4 : 1.0;
-    return Math.max(6, Math.round(((idSeed % 17) + 8) * peak));
-  }, [idSeed]);
-
-  const recommendedClassmates = useMemo(() => (idSeed % 26) + 16, [idSeed]);
-
   useEffect(() => {
-    let active = true;
     if (!note?.id) return;
+    const noteKey = String(note.id);
     if (note.isOfflineCached) setIsCachedOffline(true);
     setIsPinned(isNotePinnedOffline(note.id));
+    setBookmarked(isNoteBookmarked(note.id));
+    setRevised(isNoteRevised(note.id));
+    setReadingProgress(getReadingProgressSync(note.id));
+
     getCachedNoteIdsSet()
       .then((keySet) => {
-        if (active) setIsCachedOffline(keySet.has(String(note.id)) || Boolean(note.isOfflineCached));
+        if (isMountedRef.current) {
+          setIsCachedOffline(keySet.has(noteKey) || Boolean(note.isOfflineCached));
+        }
       })
       .catch(() => {});
 
-    const handleSync = (e) => {
-      if (active && note?.id) {
-        if (e?.detail?.noteId && e.detail.noteId !== note.id) return;
-        setIsPinned(isNotePinnedOffline(note.id));
-        if (e?.type === "fsm:offline-notes-changed") {
-          invalidateCachedNoteIdsSet();
-        }
-        getCachedNoteIdsSet(e?.type === "fsm:offline-notes-changed")
-          .then((keySet) => {
-            if (active) setIsCachedOffline(keySet.has(String(note.id)));
-          })
-          .catch(() => {});
+    const handleOfflineSync = (e) => {
+      if (!isMountedRef.current || !note?.id) return;
+      if (e?.detail?.noteId && String(e.detail.noteId) !== noteKey) return;
+      setIsPinned(isNotePinnedOffline(note.id));
+      if (e?.type === "fsm:offline-notes-changed") {
+        invalidateCachedNoteIdsSet();
+      }
+      getCachedNoteIdsSet(e?.type === "fsm:offline-notes-changed")
+        .then((keySet) => {
+          if (isMountedRef.current) setIsCachedOffline(keySet.has(noteKey));
+        })
+        .catch(() => {});
+    };
+
+    const handleBookmarksSync = (e) => {
+      if (!isMountedRef.current) return;
+      if (!e?.detail?.noteId || String(e.detail.noteId) === noteKey) {
+        setBookmarked(isNoteBookmarked(note.id));
       }
     };
 
-    window.addEventListener("fsm:offline-notes-changed", handleSync);
-    window.addEventListener("fsm:pinned-notes-changed", handleSync);
-    return () => {
-      active = false;
-      window.removeEventListener("fsm:offline-notes-changed", handleSync);
-      window.removeEventListener("fsm:pinned-notes-changed", handleSync);
+    const handleRevisedSync = (e) => {
+      if (!isMountedRef.current) return;
+      if (!e?.detail?.noteId || String(e.detail.noteId) === noteKey) {
+        setRevised(isNoteRevised(note.id));
+      }
     };
-  }, [note?.id]);
+
+    const handleProgressSync = (e) => {
+      if (!isMountedRef.current) return;
+      if (!e?.detail?.noteId || String(e.detail.noteId) === noteKey) {
+        setReadingProgress(e?.detail?.progress || getReadingProgressSync(note.id));
+      }
+    };
+
+    window.addEventListener("fsm:offline-notes-changed", handleOfflineSync);
+    window.addEventListener("fsm:pinned-notes-changed", handleOfflineSync);
+    window.addEventListener("fsm:bookmarks-changed", handleBookmarksSync);
+    window.addEventListener("fsm:revised-changed", handleRevisedSync);
+    window.addEventListener("fsm:reading-progress-changed", handleProgressSync);
+    return () => {
+      window.removeEventListener("fsm:offline-notes-changed", handleOfflineSync);
+      window.removeEventListener("fsm:pinned-notes-changed", handleOfflineSync);
+      window.removeEventListener("fsm:bookmarks-changed", handleBookmarksSync);
+      window.removeEventListener("fsm:revised-changed", handleRevisedSync);
+      window.removeEventListener("fsm:reading-progress-changed", handleProgressSync);
+    };
+  }, [note?.id, note?.isOfflineCached]);
 
   const handleToggleCardPin = (e) => {
     e.preventDefault();
@@ -203,17 +365,36 @@ function NoteCard({
     );
   };
 
+  const handleToggleBookmark = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    playPop();
+    const res = toggleNoteBookmark(note.id);
+    setBookmarked(res.active);
+  };
+
+  const handleToggleRevised = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    playPop();
+    const res = toggleNoteRevised(note.id);
+    setRevised(res.active);
+  };
+
   const handleDeleteOfflineCopy = async (e) => {
     e.preventDefault();
     e.stopPropagation();
     if (!window.confirm(`Delete "${note.title}" from local device offline storage?`)) return;
     await deleteSingleOfflineNote(note.id);
+    if (!isMountedRef.current) return;
     setIsCachedOffline(false);
     setIsPinned(false);
     window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
   };
 
   const formattedSize = formatFileSize(note?.compressedSize || note?.fileSize);
+  const relativeAge = useMemo(() => formatRelativeAge(note?.createdAt || note?.uploadedAt), [note?.createdAt, note?.uploadedAt]);
+  const formatMeta = useMemo(() => getFileFormatMeta(note), [note?.fileName, note?.originalName, note?.mimeType, note?.title]);
 
   const isSingleNoteDisabled =
     note?.allowDownload === false ||
@@ -232,7 +413,7 @@ function NoteCard({
     ? Boolean(isSingleNoteDisabled)
     : Boolean(isSingleNoteDisabled || ((allowNotesDownload === false || allowNotesDownload === "false") && !hasPersonalDownloadGrant));
 
-  // 1. Direct Device Native Share: PNG Image Attached + Clean Text & Link + Direct OS Share Sheet
+  // Direct Device Native Share
   const handleShareNote = async (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -240,20 +421,18 @@ function NoteCard({
     recordCampusShare(note);
 
     const noteUrl = `${window.location.origin}/note/${encodeURIComponent(note.id)}`;
-
-    // Directly open device's native share option with PNG poster + clean text & single link
     try {
       const res = await shareWhatsAppStoryCard(note, noteUrl);
-      if (res?.method === "shared" || res?.method === "copied") {
+      if (isMountedRef.current && (res?.method === "shared" || res?.method === "copied")) {
         setCopied(true);
-        setTimeout(() => setCopied(false), 2500);
+        scheduleSafeTimeout(() => setCopied(false), 2500);
       }
     } catch (err) {
       console.warn("[SHARE] Direct device share error:", err);
     }
   };
 
-  // 2. One-Tap Share Note in Student Study Chat
+  // One-Tap Share Note in Student Study Chat
   const [sharedToChat, setSharedToChat] = useState(false);
   const handleShareToChat = (e) => {
     e.preventDefault();
@@ -264,11 +443,11 @@ function NoteCard({
       return;
     }
     window.dispatchEvent(new CustomEvent("open_student_chat"));
-    setTimeout(() => {
+    scheduleSafeTimeout(() => {
       window.dispatchEvent(new CustomEvent("share_note_to_chat", { detail: note }));
     }, 150);
     setSharedToChat(true);
-    setTimeout(() => setSharedToChat(false), 2000);
+    scheduleSafeTimeout(() => setSharedToChat(false), 2000);
   };
 
   const handleCancelDownload = (e) => {
@@ -328,17 +507,16 @@ function NoteCard({
         token: activeToken,
         signal: abortControllerRef.current.signal,
         onProgress: (metrics) => {
-          setDownloadProgress(metrics);
+          if (isMountedRef.current) setDownloadProgress(metrics);
         },
       });
-      setSavedOffline(true);
+      if (!isMountedRef.current) return;
       setIsCachedOffline(true);
       playChime();
       window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
       window.dispatchEvent(new CustomEvent("fsm:note-downloaded", { detail: { note } }));
     } catch (err) {
       if (err.name === "AbortError" || err.message?.includes("aborted")) {
-        console.log("[DOWNLOAD] User cancelled active stream.");
         return;
       }
       console.warn("[DOWNLOAD] Download stream error:", err.message);
@@ -354,11 +532,10 @@ function NoteCard({
       if (
         err.status === 401 ||
         err.authExpired ||
-        err.message.includes("401") ||
-        err.message.includes("Restricted") ||
-        err.message.includes("exclusively for registered")
+        err.message?.includes("401") ||
+        err.message?.includes("Restricted") ||
+        err.message?.includes("exclusively for registered")
       ) {
-        // Clear stale local auth state before opening Sign In so AuthModal never auto-closes on stale currentUser
         clearLocalAuthSession();
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("fsm:session-expired"));
@@ -374,8 +551,6 @@ function NoteCard({
         if (onRequireAuth) onRequireAuth("signin", true);
         return;
       }
-      // Resilient fallback to direct download anchor ONLY for genuine network/streaming failures
-      // (Avoids mobile/desktop popup blockers that silently drop window.open after async awaits)
       const fallbackUrl = api.getDownloadUrl(note.id, fileName, true);
       const a = document.createElement("a");
       a.href = fallbackUrl;
@@ -388,17 +563,19 @@ function NoteCard({
         try { if (a.parentNode) document.body.removeChild(a); } catch (_) {}
       }, 2000);
     } finally {
-      setTimeout(() => {
+      scheduleSafeTimeout(() => {
         setDownloading(false);
-      }, 1000);
+        setDownloadProgress(null);
+      }, 900);
     }
   };
 
-  const handleDocumentPreviewClick = (e) => {
+  const handleDocumentPreviewClick = (e, targetPage = undefined) => {
     e.preventDefault();
     e.stopPropagation();
     playPop();
-    onPreview(note);
+    const resumePage = targetPage || (readingProgress?.lastPage > 1 ? readingProgress.lastPage : 1);
+    onPreview(note, resumePage);
   };
 
   const cleanDescription = useMemo(() => {
@@ -418,9 +595,7 @@ function NoteCard({
   const cleanSubject = useMemo(() => {
     let raw = String(note?.subject || "").trim();
     if (!raw) return "General Academic";
-    // Strip leading emojis and symbols
     raw = raw.replace(/^[\p{Emoji}\p{Extended_Pictographic}\s\-_|:]+/gu, "").trim();
-    // Strip redundant trailing "Material", "Materials", "Notes", "Study Material", etc. along with optional separators & emojis
     raw = raw.replace(/[\s\-_|:]*(Study\s*Material|Lecture\s*Notes|Handwritten\s*Notes|Materials?|Materia|Notes?|PDFs?|PYQs?|Books?)[\p{Emoji}\p{Extended_Pictographic}\s\-_|:]*$/iu, "").trim();
     raw = raw.replace(/[\p{Emoji}\p{Extended_Pictographic}\s\-_|:]+$/gu, "").trim();
     return raw || "General Academic";
@@ -429,23 +604,26 @@ function NoteCard({
   if (!note || !note.id) return null;
 
   const subjectTheme = getSubjectTheme(cleanSubject, note.branch);
+  const FormatIcon = formatMeta.Icon;
+  const downloadsNum = Math.max(0, Number(note.downloadsCount) || 0);
+  const viewsNum = Math.max(0, Number(note.viewsCount) || 0);
 
   return (
     <article
-      className="note-card"
+      ref={cardRef}
+      className={`note-card ${revised ? "note-card-revised" : ""}`}
       onMouseMove={handleCardMouseMove}
       onMouseLeave={handleCardMouseLeave}
       style={{
-        transform: tiltTransform || undefined,
         "--card-theme-border": subjectTheme.hoverBorder,
         "--card-theme-shadow": subjectTheme.hoverShadow,
       }}
     >
-      {/* 🎨 Subject-Wise Smart Signature Top Accent Bar (Vivid on White Background) */}
+      {/* Subject Signature Top Accent Bar */}
       <div
         style={{
           height: "3.5px",
-          background: subjectTheme.accentGradient,
+          background: revised ? "linear-gradient(90deg, #10b981, #059669)" : subjectTheme.accentGradient,
           borderRadius: "18px 18px 0 0",
           margin: "-12px -13px 8px -13px",
           flexShrink: 0,
@@ -453,29 +631,44 @@ function NoteCard({
         aria-hidden="true"
       />
 
-      {/* 🎴 Dynamic Specular Glare Reflection Layer */}
-      <div
-        className="card-specular-glare"
-        style={{
-          opacity: glarePosition.opacity,
-          background: `radial-gradient(circle at ${glarePosition.x}% ${glarePosition.y}%, rgba(56, 189, 248, 0.16) 0%, rgba(255, 255, 255, 0) 62%)`,
-        }}
-        aria-hidden="true"
-      />
+      {/* Dynamic Specular Glare Reflection Layer (updated directly via ref for 0 React re-renders) */}
+      <div ref={glareRef} className="card-specular-glare" aria-hidden="true" />
 
-      {/* UPPER CONTENT FLOW (Natural tight rhythm — zero artificial dead gap!) */}
+      {/* UPPER CONTENT FLOW */}
       <div className="note-card-top">
-        {/* 1. Top Metadata & Admin Status Strip */}
+        {/* 1. Top Metadata (Clickable Course & Branch Filter Pills) & Admin Status Strip */}
         <div className="card-header">
           <div className="note-badges-row">
             {note.isLatest && (
               <span className="tech-pill pill-latest-glow">✨ LATEST</span>
             )}
             {note.course && (
-              <span className="tech-pill pill-course">{note.course}</span>
+              <button
+                type="button"
+                className="tech-pill pill-course tech-pill-clickable"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onFilterCourse?.(note.course);
+                }}
+                title={`Filter course: ${note.course}`}
+              >
+                {note.course}
+              </button>
             )}
             {note.branch && (
-              <span className="tech-pill branch">{note.branch}</span>
+              <button
+                type="button"
+                className="tech-pill branch tech-pill-clickable"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onFilterBranch?.(note.branch);
+                }}
+                title={`Filter branch: ${note.branch}`}
+              >
+                {note.branch}
+              </button>
             )}
             {note.foundViaOcr && (
               <span className="tech-pill compress">🔍 OCR</span>
@@ -488,7 +681,6 @@ function NoteCard({
             )}
           </div>
 
-          {/* Admin Quick Lock / Read-Only Pill (Image 1 Refined Status) */}
           <div className="card-header-status">
             {isAdmin && onToggleNoteDownload && (
               <button
@@ -524,10 +716,10 @@ function NoteCard({
           </div>
         </div>
 
-        {/* 2. Unified Interactive Document Showcase (No Duplicate Title, Clickable Preview) */}
+        {/* 2. Unified Interactive Document Showcase */}
         <div
           className="note-showcase-box"
-          onClick={handleDocumentPreviewClick}
+          onClick={(e) => handleDocumentPreviewClick(e)}
           title="Click to Open in Virtual PDF Reader"
         >
           {note.thumbnailUrl ? (
@@ -542,120 +734,37 @@ function NoteCard({
                 <h3 className="note-title" title={note.title}>
                   {note.title}
                 </h3>
-                <div
-                  className="note-subject"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "flex-start",
-                    gap: "6px",
-                    background: subjectTheme.bg,
-                    color: subjectTheme.color,
-                    border: `1.5px solid ${subjectTheme.border}`,
-                    borderRadius: "7px",
-                    padding: "3px 8px",
-                    fontSize: "0.72rem",
-                    fontWeight: 800,
-                    marginTop: "5px",
-                    maxWidth: "100%",
-                    boxSizing: "border-box",
-                    lineHeight: 1.35,
-                  }}
-                >
-                  <span
-                    style={{
-                      width: "7px",
-                      height: "7px",
-                      borderRadius: "50%",
-                      background: subjectTheme.dot,
-                      display: "inline-block",
-                      flexShrink: 0,
-                      marginTop: "4px",
-                    }}
-                  />
-                  <span
-                    style={{
-                      minWidth: 0,
-                      flex: 1,
-                      wordBreak: "break-word",
-                      overflowWrap: "anywhere",
-                      whiteSpace: "normal",
-                      lineHeight: 1.35,
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
-                    }}
-                    title={cleanSubject}
-                  >
-                    {cleanSubject}
-                  </span>
-                </div>
+                <SubjectBadgePill
+                  cleanSubject={cleanSubject}
+                  subjectTheme={subjectTheme}
+                  onFilterSubject={onFilterSubject}
+                />
               </div>
             </>
           ) : (
             <>
               <div className="showcase-top-meta">
-                <span className="showcase-verified-tag">📄 VERIFIED PDF</span>
+                <span className="showcase-verified-tag">
+                  {formatMeta.tag}
+                  {relativeAge ? ` • ${relativeAge}` : ""}
+                </span>
                 <span className="showcase-preview-cta">
                   Preview <ArrowUpRight size={12} />
                 </span>
               </div>
               <div className="showcase-doc-row">
                 <div className="showcase-doc-icon notecard-pdf-3d">
-                  <FileText size={22} color="#dc2626" strokeWidth={2.4} />
+                  <FormatIcon size={22} color={formatMeta.iconColor} strokeWidth={2.4} />
                 </div>
                 <div className="showcase-text-body">
                   <h3 className="note-title" title={note.title}>
                     {note.title}
                   </h3>
-                  <div
-                    className="note-subject"
-                    style={{
-                      display: "inline-flex",
-                      alignItems: "flex-start",
-                      gap: "6px",
-                      background: subjectTheme.bg,
-                      color: subjectTheme.color,
-                      border: `1.5px solid ${subjectTheme.border}`,
-                      borderRadius: "7px",
-                      padding: "3px 8px",
-                      fontSize: "0.72rem",
-                      fontWeight: 800,
-                      marginTop: "5px",
-                      maxWidth: "100%",
-                      boxSizing: "border-box",
-                      lineHeight: 1.35,
-                    }}
-                  >
-                    <span
-                      style={{
-                        width: "7px",
-                        height: "7px",
-                        borderRadius: "50%",
-                        background: subjectTheme.dot,
-                        display: "inline-block",
-                        flexShrink: 0,
-                        marginTop: "4px",
-                      }}
-                    />
-                    <span
-                      style={{
-                        minWidth: 0,
-                        flex: 1,
-                        wordBreak: "break-word",
-                        overflowWrap: "anywhere",
-                        whiteSpace: "normal",
-                        lineHeight: 1.35,
-                        display: "-webkit-box",
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                      }}
-                      title={cleanSubject}
-                    >
-                      {cleanSubject}
-                    </span>
-                  </div>
+                  <SubjectBadgePill
+                    cleanSubject={cleanSubject}
+                    subjectTheme={subjectTheme}
+                    onFilterSubject={onFilterSubject}
+                  />
                 </div>
               </div>
             </>
@@ -669,18 +778,45 @@ function NoteCard({
           </p>
         )}
 
-        {/* 🤝 Study Buddy Live Dynamic Peer Radar & Viral Recommendation Badge */}
-        <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", margin: "6px 0 2px 0" }}>
-          <div className="study-buddy-radar" title="Live active students learning this subject right now">
-            <span className="pulse-dot-green" />
-            <span><strong>{liveStudyBuddyCount}</strong> studying now</span>
-          </div>
-          <div className="note-recommended-badge" title="Recommended by classmates across campus groups">
-            <span>🌟 <strong>{recommendedClassmates}</strong> recommended</span>
-          </div>
+        {/* Interactive Student Study Strip (Bookmark, Revised Checklist & Live Continue Page) */}
+        <div className="note-study-strip">
+          <button
+            type="button"
+            className={`note-study-pill bookmark ${bookmarked ? "active" : ""}`}
+            onClick={handleToggleBookmark}
+            title={bookmarked ? "Remove from Saved Exam Notes" : "Bookmark / Save for Exam"}
+          >
+            <Star size={12} fill={bookmarked ? "currentColor" : "none"} />
+            <span>{bookmarked ? "Saved" : "Save"}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`note-study-pill revised ${revised ? "active" : ""}`}
+            onClick={handleToggleRevised}
+            title={revised ? "Unmark Revised status" : "Mark this note as Revised / Completed"}
+          >
+            <CheckCircle2 size={12} />
+            <span>{revised ? "Revised ✓" : "Mark Done"}</span>
+          </button>
+
+          {readingProgress?.lastPage > 1 && (
+            <button
+              type="button"
+              className="note-study-pill resume"
+              onClick={(e) => handleDocumentPreviewClick(e, readingProgress.lastPage)}
+              title={`Resume reading from Page ${readingProgress.lastPage}${readingProgress.numPages ? ` of ${readingProgress.numPages}` : ""}`}
+            >
+              <Bookmark size={11} />
+              <span>
+                Pg {readingProgress.lastPage}
+                {readingProgress.numPages ? `/${readingProgress.numPages}` : ""}
+              </span>
+            </button>
+          )}
         </div>
 
-        {/* 4. Crisp 3-Column Specs Strip */}
+        {/* 4. Crisp 3-Column Authentic Specs Strip */}
         <div className="note-specs-hud">
           <div className="note-specs-item">
             <span className="note-specs-label">Term</span>
@@ -695,13 +831,15 @@ function NoteCard({
             </span>
           </div>
           <div className="note-specs-item">
-            <span className="note-specs-label">Downloads</span>
-            <span className="note-specs-val">{note.downloadsCount || 0}+</span>
+            <span className="note-specs-label">{viewsNum > 0 ? "Views / DL" : "Downloads"}</span>
+            <span className="note-specs-val">
+              {viewsNum > 0 ? `${viewsNum} • ${downloadsNum}` : `${downloadsNum}+`}
+            </span>
           </div>
         </div>
       </div>
 
-      {/* LOWER ANCHORED SECTION (Progress + Offline Control + Action Buttons) */}
+      {/* LOWER ANCHORED SECTION */}
       <div className="note-card-bottom">
         {/* LIVE IN-CARD DOWNLOAD PROGRESS BAR */}
         {downloading && downloadProgress && (
@@ -750,7 +888,7 @@ function NoteCard({
           </div>
         )}
 
-        {/* Device Offline Cache Control Bar (Image 2 Luxury Retention Strip) */}
+        {/* Device Offline Cache Control Bar */}
         {isCachedOffline && (
           <div className={`note-offline-bar ${isPinned ? "pinned" : "expiring"}`}>
             <span
@@ -788,18 +926,21 @@ function NoteCard({
           </div>
         )}
 
-        {/* STREAMLINED ACTION MATRIX (2 Compact Balanced Tiers) */}
+        {/* STREAMLINED ACTION MATRIX */}
         <div className="card-action-matrix">
-          {/* Primary Row: Read Online + Download */}
           <div className="action-row-dual">
             <button
               type="button"
               className="btn-action-read"
-              onClick={handleDocumentPreviewClick}
-              title="Open full document in Online Reader"
+              onClick={(e) => handleDocumentPreviewClick(e)}
+              title={
+                readingProgress?.lastPage > 1
+                  ? `Resume in Online Reader (Page ${readingProgress.lastPage})`
+                  : "Open full document in Online Reader"
+              }
             >
               <Eye size={15} strokeWidth={2.2} />
-              <span>Read Online</span>
+              <span>{readingProgress?.lastPage > 1 ? `Continue (Pg ${readingProgress.lastPage})` : "Read Online"}</span>
             </button>
 
             {isNoteDownloadBlocked ? (
@@ -849,7 +990,6 @@ function NoteCard({
             )}
           </div>
 
-          {/* Secondary Row: Sleek 4-Pill Micro Action Ribbon */}
           <div className="action-row-ribbon">
             {currentUser && (
               <button

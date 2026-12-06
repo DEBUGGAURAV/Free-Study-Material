@@ -129,6 +129,13 @@ export async function saveReadingProgress(noteId, lastPage, numPages = 0) {
   // Always persist synchronously to localStorage first (0ms, survives instant tab/modal close)
   try {
     localStorage.setItem(`fsm_reader_progress_${key}`, JSON.stringify(record));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("fsm:reading-progress-changed", {
+          detail: { noteId: key, progress: record },
+        })
+      );
+    }
   } catch (_) {}
 
   let db = null;
@@ -335,4 +342,74 @@ export async function recordPomodoroCompletion(minutes = 25) {
     try { if (db) db.close(); } catch (_) {}
   }
   return next;
+}
+
+// ============================================================================
+// Bookmarks ("Save for Exam") & Revision Completion Checklist ("Mark Revised")
+// ============================================================================
+const BOOKMARKS_KEY = "fsm_bookmarked_note_ids_v1";
+const REVISED_KEY = "fsm_revised_note_ids_v1";
+
+function readIdSet(storageKey) {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.map((x) => String(x))) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function writeIdSet(storageKey, idSet, eventName, noteId, active) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify([...idSet]));
+    window.dispatchEvent(
+      new CustomEvent(eventName, {
+        detail: { noteId: String(noteId), active, ids: [...idSet] },
+      })
+    );
+  } catch (_) {}
+}
+
+export function getBookmarkedNoteIds() {
+  return readIdSet(BOOKMARKS_KEY);
+}
+
+export function isNoteBookmarked(noteId) {
+  if (!noteId) return false;
+  return readIdSet(BOOKMARKS_KEY).has(String(noteId));
+}
+
+export function toggleNoteBookmark(noteId) {
+  if (!noteId) return { active: false, ids: [] };
+  const key = String(noteId);
+  const set = readIdSet(BOOKMARKS_KEY);
+  const nextActive = !set.has(key);
+  if (nextActive) set.add(key);
+  else set.delete(key);
+  writeIdSet(BOOKMARKS_KEY, set, "fsm:bookmarks-changed", key, nextActive);
+  return { active: nextActive, ids: [...set] };
+}
+
+export function getRevisedNoteIds() {
+  return readIdSet(REVISED_KEY);
+}
+
+export function isNoteRevised(noteId) {
+  if (!noteId) return false;
+  return readIdSet(REVISED_KEY).has(String(noteId));
+}
+
+export function toggleNoteRevised(noteId) {
+  if (!noteId) return { active: false, ids: [] };
+  const key = String(noteId);
+  const set = readIdSet(REVISED_KEY);
+  const nextActive = !set.has(key);
+  if (nextActive) set.add(key);
+  else set.delete(key);
+  writeIdSet(REVISED_KEY, set, "fsm:revised-changed", key, nextActive);
+  return { active: nextActive, ids: [...set] };
 }

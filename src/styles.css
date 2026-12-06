@@ -8638,6 +8638,148 @@ body:has(.modal-overlay) .mobile-floating-island-dock {
   }
 }
 
+/* ============================================================================
+   14. NOTECARD STUDY STRIP, CLICKABLE PILLS & MULTI-THEME POLISH
+   ============================================================================ */
+.tech-pill-clickable {
+  cursor: pointer;
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.tech-pill-clickable:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.95);
+}
+
+.note-subject-clickable {
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.note-subject-clickable:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
+}
+
+.note-study-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 3px 0;
+}
+
+.note-study-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #475569;
+  cursor: pointer;
+  transition: all 0.16s ease;
+  line-height: 1.2;
+}
+
+.note-study-pill:hover {
+  border-color: #94a3b8;
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+.note-study-pill.bookmark.active {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.note-study-pill.revised.active {
+  background: #d1fae5;
+  border-color: #10b981;
+  color: #065f46;
+}
+
+.note-study-pill.resume {
+  background: #eef2ff;
+  border-color: #c7d2fe;
+  color: #3730a3;
+}
+
+.note-study-pill.resume:hover {
+  background: #e0e7ff;
+  border-color: #818cf8;
+}
+
+.note-card.note-card-revised {
+  border-color: rgba(16, 185, 129, 0.38) !important;
+}
+
+[data-theme="dark"] .note-study-pill,
+.dark-theme .note-study-pill {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .note-study-pill:hover,
+.dark-theme .note-study-pill:hover {
+  background: #283548 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .note-study-pill.bookmark.active,
+.dark-theme .note-study-pill.bookmark.active {
+  background: rgba(245, 158, 11, 0.2) !important;
+  border-color: rgba(245, 158, 11, 0.5) !important;
+  color: #fbbf24 !important;
+}
+
+[data-theme="dark"] .note-study-pill.revised.active,
+.dark-theme .note-study-pill.revised.active {
+  background: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(16, 185, 129, 0.5) !important;
+  color: #34d399 !important;
+}
+
+[data-theme="dark"] .note-study-pill.resume,
+.dark-theme .note-study-pill.resume {
+  background: rgba(99, 102, 241, 0.2) !important;
+  border-color: rgba(99, 102, 241, 0.45) !important;
+  color: #a5b4fc !important;
+}
+
+[data-theme="sepia"] .note-study-pill,
+.sepia-theme .note-study-pill {
+  background: #f3e7cf !important;
+  border-color: rgba(161, 120, 65, 0.3) !important;
+  color: #4a3520 !important;
+}
+
+[data-theme="sepia"] .note-study-pill.bookmark.active,
+.sepia-theme .note-study-pill.bookmark.active {
+  background: #fde68a !important;
+  border-color: #d97706 !important;
+  color: #78350f !important;
+}
+
+[data-theme="sepia"] .note-study-pill.revised.active,
+.sepia-theme .note-study-pill.revised.active {
+  background: #d1fae5 !important;
+  border-color: #059669 !important;
+  color: #064e3b !important;
+}
+
+[data-theme="sepia"] .note-study-pill.resume,
+.sepia-theme .note-study-pill.resume {
+  background: #efe2c8 !important;
+  border-color: #b45309 !important;
+  color: #78350f !important;
+}
+
+
 /* =========================================================================
    NOTES SKELETON SHIMMER & PROGRESSIVE PAGINATION FOOTER (Mobile-Smooth)
    ========================================================================= */
