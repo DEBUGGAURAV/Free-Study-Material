@@ -355,9 +355,20 @@ export default function StudentCommandCenter({
     };
   }, [notes]);
 
+  const [readerProgressTick, setReaderProgressTick] = useState(0);
+  useEffect(() => {
+    const onProgressChanged = (e) => {
+      if (!e?.detail?.noteId || !continueReadingNote?.id || String(e.detail.noteId) === String(continueReadingNote.id)) {
+        setReaderProgressTick((t) => t + 1);
+      }
+    };
+    window.addEventListener("fsm:reading-progress-changed", onProgressChanged);
+    return () => window.removeEventListener("fsm:reading-progress-changed", onProgressChanged);
+  }, [continueReadingNote?.id]);
+
   const savedReaderProgress = useMemo(
     () => getReadingProgressSync(continueReadingNote?.id),
-    [continueReadingNote?.id]
+    [continueReadingNote?.id, readerProgressTick]
   );
 
   const resumeTargetPage = savedReaderProgress?.lastPage > 1 ? savedReaderProgress.lastPage : 34;
@@ -820,12 +831,18 @@ export default function StudentCommandCenter({
                 className="command-center-mini-preview"
                 role="button"
                 tabIndex={0}
+                aria-pressed={cardFlipped}
+                aria-label="Flip flashcard to toggle question and answer"
                 onClick={() => {
                   playPop();
                   setCardFlipped((f) => !f);
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") setCardFlipped((f) => !f);
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    playPop();
+                    setCardFlipped((f) => !f);
+                  }
                 }}
                 style={{
                   background: cardFlipped ? "#dcfce7" : "#faf7f0",
@@ -842,7 +859,7 @@ export default function StudentCommandCenter({
                 }}
                 title="Tap to flip answer!"
               >
-                <div style={{ fontSize: "0.66rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: cardFlipped ? "#166534" : "#3b4cca", marginBottom: "4px" }}>
+                <div className={`arcade-flip-hint ${cardFlipped ? "is-flipped" : ""}`} style={{ fontSize: "0.66rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.08em", color: cardFlipped ? "#166534" : "#3b4cca", marginBottom: "4px" }}>
                   {cardFlipped ? "💡 Exam Answer (Tap to flip back)" : "Tap Card to Reveal Answer"}
                 </div>
                 <h4 className="swipe-card-question" style={{ fontSize: "0.94rem", fontWeight: 800, color: "#1c1917", margin: 0, lineHeight: 1.4 }}>
@@ -1231,17 +1248,21 @@ export default function StudentCommandCenter({
                   </span>
                   <button
                     type="button"
+                    className="arcade-potd-nav-btn"
                     onClick={() => switchPotd(-1)}
                     style={{ width: "26px", height: "26px", borderRadius: "50%", border: "1px solid #d6cbb8", background: "#faf7f0", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
                     title="Previous PYQ"
+                    aria-label="Previous PYQ"
                   >
                     <ChevronLeft size={14} />
                   </button>
                   <button
                     type="button"
+                    className="arcade-potd-nav-btn"
                     onClick={() => switchPotd(1)}
                     style={{ width: "26px", height: "26px", borderRadius: "50%", border: "1px solid #d6cbb8", background: "#faf7f0", display: "inline-flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}
                     title="Next PYQ"
+                    aria-label="Next PYQ"
                   >
                     <ChevronRight size={14} />
                   </button>
@@ -1264,7 +1285,7 @@ export default function StudentCommandCenter({
                       type="button"
                       onClick={() => handleSelectPotdOption(opt)}
                       disabled={potdAnswered}
-                      className="potd-option-btn"
+                      className={`potd-option-btn ${showCorrect ? "is-correct" : isSelected && !opt.correct ? "is-wrong" : ""}`}
                       style={{
                         display: "flex",
                         alignItems: "center",
@@ -1304,14 +1325,14 @@ export default function StudentCommandCenter({
               </div>
 
               {potdAnswered && (
-                <div style={{ background: "#dcfce7", border: "1px solid #86efac", borderRadius: "12px", padding: "10px 12px", fontSize: "0.8rem", color: "#14532d", fontWeight: 600, display: "flex", gap: "8px", alignItems: "flex-start" }}>
+                <div className="arcade-potd-explanation" style={{ background: "#dcfce7", border: "1px solid #86efac", borderRadius: "12px", padding: "10px 12px", fontSize: "0.8rem", color: "#14532d", fontWeight: 600, display: "flex", gap: "8px", alignItems: "flex-start" }}>
                   <CheckCircle2 size={16} color="#16a34a" style={{ flexShrink: 0, marginTop: "2px" }} />
                   <span>{currentPotd.explanation}</span>
                 </div>
               )}
 
               {potdShowHint && !potdAnswered && (
-                <div style={{ background: "#fef3c7", border: "1px solid #fde68a", borderRadius: "12px", padding: "10px 12px", fontSize: "0.8rem", color: "#92400e", fontWeight: 600, display: "flex", gap: "8px", alignItems: "center" }}>
+                <div className="arcade-potd-hint" style={{ background: "#fef3c7", border: "1px solid #fde68a", borderRadius: "12px", padding: "10px 12px", fontSize: "0.8rem", color: "#92400e", fontWeight: 600, display: "flex", gap: "8px", alignItems: "center" }}>
                   <AlertCircle size={15} color="#d97706" />
                   <span>{currentPotd.hint}</span>
                 </div>
@@ -1396,7 +1417,7 @@ export default function StudentCommandCenter({
               </div>
 
               {quickTrickReply && (
-                <div style={{ marginTop: "8px", padding: "8px 10px", borderRadius: "10px", background: "rgba(255,255,255,0.85)", fontSize: "0.76rem", color: "#0f172a", lineHeight: 1.45 }}>
+                <div className="arcade-trick-reply" style={{ marginTop: "8px", padding: "8px 10px", borderRadius: "10px", background: "rgba(255,255,255,0.85)", fontSize: "0.76rem", color: "#0f172a", lineHeight: 1.45 }}>
                   {quickTrickReply}
                 </div>
               )}
@@ -1406,7 +1427,7 @@ export default function StudentCommandCenter({
 
         {/* Bottom Academic Quick Bar */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", padding: "4px 6px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.86rem", fontWeight: 700, color: "#44403c" }}>
+          <div className="arcade-bottom-caption" style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "0.86rem", fontWeight: 700, color: "#44403c" }}>
             <Layers size={16} color="#3b4cca" />
             <span>Academic Vault Library: All Semester Notes, PYQs &amp; Interactive PDFs</span>
           </div>
@@ -1427,6 +1448,7 @@ export default function StudentCommandCenter({
             )}
             <button
               type="button"
+              className="arcade-upload-chip-btn"
               onClick={onOpenUpload}
               style={{
                 background: "#fffdf8",

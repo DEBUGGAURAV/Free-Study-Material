@@ -1022,13 +1022,10 @@ async function getTicketsByCodes(ticketCodes = [], userId = null, userEmail = nu
   // 🛡️ Strict ownership verifier: guarantees a user only receives their own tickets
   const isTicketOwner = (t) => {
     if (!t) return false;
-    // 1. Device retention: Ticket code explicitly stored in this browser's session
-    if (validCodes.includes(t.ticket_code)) return true;
-
-    // 2. Authenticated user ID matches
+    // 1. Authenticated user ID matches
     if (userId && t.user_id && t.user_id === userId) return true;
 
-    // 3. User email or mobile matches
+    // 2. Contact email or mobile matches (never authorize by predictable ticket code alone)
     const tEmail = (t.user_email || "").trim().toLowerCase();
     const tMobile = (t.user_mobile || "").replace(/\D/g, "").slice(-10);
 
@@ -1457,7 +1454,13 @@ async function studentReplyHelpTicket({ ticketCode, replyText, userId = null, gu
   if (userId && ticket.user_id && ticket.user_id === userId) isOwner = true;
   if (cleanEmail && tEmail && cleanEmail === tEmail) isOwner = true;
   if (cleanMobileDigits && tMobile && cleanMobileDigits === tMobile) isOwner = true;
-  if (!isOwner && (!ticket.user_id || !userId)) isOwner = true;
+  if (!isOwner) {
+    return {
+      success: false,
+      status: 403,
+      message: "Unauthorized: You must verify ownership to reply to this ticket.",
+    };
+  }
 
   let conv = [];
   try {
@@ -1766,6 +1769,19 @@ function startHelpBotPoller() {
 
         for (const update of data.result) {
           helpPollerOffset = update.update_id + 1;
+
+          // 🛡️ Enforce Telegram admin / supergroup allowlist before processing any Help Bot action
+          const allowedHelpGroup = String(process.env.TELEGRAM_HELP_CHAT_ID || process.env.TELEGRAM_CHAT_AUDIT_SUPERGROUP_ID || "").trim();
+          const allowedHelpAdmin = String(process.env.TELEGRAM_CHAT_AUDIT_ADMIN_ID || "").trim();
+          const actorId = String(update.callback_query?.from?.id || update.message?.from?.id || "").trim();
+          const originChatId = String(update.callback_query?.message?.chat?.id || update.message?.chat?.id || "").trim();
+          const isAuthorizedHelpActor = Boolean(
+            (allowedHelpAdmin && actorId && actorId === allowedHelpAdmin) ||
+            (allowedHelpGroup && originChatId && originChatId === allowedHelpGroup)
+          );
+          if (!isAuthorizedHelpActor) {
+            continue;
+          }
 
         // 1. Handle Inline Button Callback Queries (Keep Active / Close Ticket)
         if (update.callback_query) {

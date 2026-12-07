@@ -35,6 +35,7 @@ import {
   toggleNoteRevised,
 } from "../utils/readerStudyStore";
 import { playPop, playChime, playSuccess } from "../utils/soundEffects";
+import { shareWhatsAppStoryCard } from "../utils/revisionCardCanvas";
 
 // Pure In-Memory Color Theme Generator for Clean Modern Aesthetic (0 CPU / 0 Server Load)
 function getSubjectTheme(subject = "", branch = "") {
@@ -447,7 +448,6 @@ function NoteCard({
 
     const noteUrl = `${window.location.origin}/note/${encodeURIComponent(note.id)}`;
     try {
-      const { shareWhatsAppStoryCard } = await import("../utils/revisionCardCanvas");
       const res = await shareWhatsAppStoryCard(note, noteUrl);
       if (isMountedRef.current && (res?.method === "shared" || res?.method === "copied")) {
         setCopied(true);

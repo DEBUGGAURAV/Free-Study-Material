@@ -2292,6 +2292,65 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
         signUpUrl: "/?auth=signup",
       });
     }
+    // 🔒 Master & Per-Note Download Gate Protection (MUST run BEFORE external redirect, 302 Edge Offload Redirect & Telegram Download Alerts!)
+    const isSingleNoteDisabled = note.allowDownload === false || note.allowDownload === "false" || note.allowDownload === 0 || note.allowDownload === "0";
+    const isNoteDownloadDisabled = Boolean(isSingleNoteDisabled);
+
+    const adminEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
+    const isDownloadAdmin = requestingUser && (
+      requestingUser.role === "admin" ||
+      requestingUser.role === "half_admin" ||
+      requestingUser.role === "sub_admin" ||
+      requestingUser.isMainAdmin ||
+      requestingUser.isMasterAdmin ||
+      requestingUser.id === "admin-root" ||
+      Boolean(adminEmail && requestingUser.email && requestingUser.email.toLowerCase().trim() === adminEmail) ||
+      (Array.isArray(requestingUser.permissions) && requestingUser.permissions.includes("all"))
+    );
+    const isAdminInspectBypass = isDownloadAdmin && req.query.admin_inspect === "1";
+
+    let downloadAllowed = true;
+    let userDownloadGranted = false;
+    let pauseReason = "Notes download has been temporarily paused by the administrator. You can still read notes in the Online Reader.";
+    try {
+      const adminRoutes = require("./admin");
+      if (adminRoutes.isDownloadAllowed) {
+        downloadAllowed = adminRoutes.isDownloadAllowed();
+      }
+      if (adminRoutes.getTechSettings) {
+        const tSet = adminRoutes.getTechSettings();
+        if (tSet && tSet.downloadDisabledReason) pauseReason = tSet.downloadDisabledReason;
+      }
+      if (!isDownloadAdmin && !downloadAllowed && requestingUser?.id && typeof adminRoutes.hasUserDownloadPermission === "function") {
+        userDownloadGranted = await adminRoutes.hasUserDownloadPermission(requestingUser.id);
+      }
+    } catch (_) {}
+
+    const effectiveReason = note.downloadDisabledReason || pauseReason;
+    const isBlockedForCaller = isDownloadAdmin
+      ? isNoteDownloadDisabled
+      : Boolean(isNoteDownloadDisabled || (!downloadAllowed && !userDownloadGranted));
+
+    const isDirectTabNav =
+      req.headers["sec-fetch-dest"] === "document" ||
+      req.headers["sec-fetch-mode"] === "navigate";
+
+    if (isBlockedForCaller && !isAdminInspectBypass && (isDownload || isDirectTabNav)) {
+      const isHtmlRequest =
+        isDirectTabNav ||
+        Boolean(req.headers["accept"] && req.headers["accept"].includes("text/html"));
+
+      if (isHtmlRequest) {
+        return res.status(403).send(renderDownloadPausedHtml(note.title, note.id || id, effectiveReason));
+      }
+
+      return res.status(403).json({
+        success: false,
+        downloadsDisabled: true,
+        message: effectiveReason,
+      });
+    }
+
     const safeId = sanitizeCacheId(id);
     const binPath = safeId ? path.join(CDN_CACHE_DIR, `${safeId}.bin`) : null;
     const isDiskCached = Boolean(binPath && fs.existsSync(binPath));
@@ -2347,68 +2406,6 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
     }
 
     const isActualDownload = Boolean(isDownload);
-
-    // 🔒 Master & Per-Note Download Gate Protection (MUST run BEFORE 302 Edge Offload Redirect & Telegram Download Alerts!)
-    const isSingleNoteDisabled = note.allowDownload === false || note.allowDownload === "false" || note.allowDownload === 0 || note.allowDownload === "0";
-    const isNoteDownloadDisabled = Boolean(isSingleNoteDisabled);
-
-    const adminEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
-    const isDownloadAdmin = requestingUser && (
-      requestingUser.role === "admin" ||
-      requestingUser.role === "half_admin" ||
-      requestingUser.role === "sub_admin" ||
-      requestingUser.isMainAdmin ||
-      requestingUser.isMasterAdmin ||
-      requestingUser.id === "admin-root" ||
-      Boolean(adminEmail && requestingUser.email && requestingUser.email.toLowerCase().trim() === adminEmail) ||
-      (Array.isArray(requestingUser.permissions) && requestingUser.permissions.includes("all"))
-    );
-    const isAdminInspectBypass = isDownloadAdmin && req.query.admin_inspect === "1";
-
-    // 🔒 Enforce Download Permission (Global Lock + Per-Student Grant + Per-Note Lock)
-    // ALSO blocks direct browser-tab navigation to /stream.pdf?preview=1 (prevents Save/Print bypass in raw Chrome PDF tab!)
-    let downloadAllowed = true;
-    let userDownloadGranted = false;
-    let pauseReason = "Notes download has been temporarily paused by the administrator. You can still read notes in the Online Reader.";
-    try {
-      const adminRoutes = require("./admin");
-      if (adminRoutes.isDownloadAllowed) {
-        downloadAllowed = adminRoutes.isDownloadAllowed();
-      }
-      if (adminRoutes.getTechSettings) {
-        const tSet = adminRoutes.getTechSettings();
-        if (tSet && tSet.downloadDisabledReason) pauseReason = tSet.downloadDisabledReason;
-      }
-      if (!isDownloadAdmin && !downloadAllowed && requestingUser?.id && typeof adminRoutes.hasUserDownloadPermission === "function") {
-        userDownloadGranted = await adminRoutes.hasUserDownloadPermission(requestingUser.id);
-      }
-    } catch (_) {}
-
-    const effectiveReason = note.downloadDisabledReason || pauseReason;
-    // Admins can download unlocked notes; Students can download ONLY if note is unlocked AND (Global ON OR Admin granted per-student permission)
-    const isBlockedForCaller = isDownloadAdmin
-      ? isNoteDownloadDisabled
-      : Boolean(isNoteDownloadDisabled || (!downloadAllowed && !userDownloadGranted));
-
-    const isDirectTabNav =
-      req.headers["sec-fetch-dest"] === "document" ||
-      req.headers["sec-fetch-mode"] === "navigate";
-
-    if (isBlockedForCaller && !isAdminInspectBypass && (isDownload || isDirectTabNav)) {
-      const isHtmlRequest =
-        isDirectTabNav ||
-        Boolean(req.headers["accept"] && req.headers["accept"].includes("text/html"));
-
-      if (isHtmlRequest) {
-        return res.status(403).send(renderDownloadPausedHtml(note.title, note.id || id, effectiveReason));
-      }
-
-      return res.status(403).json({
-        success: false,
-        downloadsDisabled: true,
-        message: effectiveReason,
-      });
-    }
 
     // ⚡ Zero-Render Bandwidth Offloader:
     // When downloading a PDF, redirect top-level browser downloads to Cloudflare Edge Worker CDN unless the request came from the worker itself,

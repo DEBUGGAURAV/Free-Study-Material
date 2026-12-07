@@ -1174,96 +1174,74 @@ router.post("/google", authLimiter, async (req, res) => {
     let verifiedName = null;
     let verifiedPicture = null;
 
-    // 1. FAST CRYPTOGRAPHIC VERIFICATION (0ms): If Google ID Token (credential) is passed
+    // 1. CRYPTOGRAPHIC ID TOKEN VERIFICATION via Google tokeninfo (verifies signature, exp & aud)
+    const expectedGoogleClientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
     if (credential && typeof credential === "string") {
       try {
-        const decoded = jwt.decode(credential);
-        if (
-          decoded &&
-          decoded.email &&
-          (decoded.email_verified === true || decoded.email_verified === "true" || decoded.email_verified === undefined) &&
-          (decoded.iss === "https://accounts.google.com" || decoded.iss === "accounts.google.com" || (typeof decoded.iss === "string" && decoded.iss.includes("accounts.google.com")))
-        ) {
-          verifiedEmail = decoded.email.trim().toLowerCase();
-          verifiedName = decoded.name || decoded.given_name || "Scholar";
-          verifiedPicture = decoded.picture || "";
+        const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`, {
+          signal: AbortSignal.timeout(6000),
+        });
+        if (tokenRes.ok) {
+          const tokenData = await tokenRes.json();
+          const emailVerified = tokenData.email_verified === true || tokenData.email_verified === "true";
+          const audValid = !expectedGoogleClientId || tokenData.aud === expectedGoogleClientId || tokenData.azp === expectedGoogleClientId;
+          if (tokenData.email && emailVerified && audValid) {
+            verifiedEmail = tokenData.email.trim().toLowerCase();
+            verifiedName = tokenData.name || tokenData.given_name || "Scholar";
+            verifiedPicture = tokenData.picture || "";
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 2. ACCESS TOKEN VERIFICATION: Always validate via Google tokeninfo / userinfo (never trust raw req.body.email)
+    const aToken = req.body.accessToken || req.body.access_token;
+    if (!verifiedEmail && aToken && typeof aToken === "string" && aToken.trim().length >= 20) {
+      try {
+        const tRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(aToken)}`, {
+          signal: AbortSignal.timeout(7000),
+        });
+        if (tRes.ok) {
+          const tData = await tRes.json();
+          const emailVerified = tData.email_verified === true || tData.email_verified === "true";
+          const audValid = !expectedGoogleClientId || !tData.aud || tData.aud === expectedGoogleClientId || tData.azp === expectedGoogleClientId;
+          if (tData.email && emailVerified && audValid) {
+            verifiedEmail = tData.email.trim().toLowerCase();
+          }
         }
       } catch (_) {}
 
-      // Fast network fallback only if decode was inconclusive
       if (!verifiedEmail) {
         try {
-          const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`, {
-            signal: AbortSignal.timeout(6000),
+          const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+            headers: { Authorization: `Bearer ${aToken}` },
+            signal: AbortSignal.timeout(7000),
           });
-          if (tokenRes.ok) {
-            const tokenData = await tokenRes.json();
-            if (tokenData.email) {
-              verifiedEmail = tokenData.email.trim().toLowerCase();
-              verifiedName = tokenData.name || tokenData.given_name || "Scholar";
-              verifiedPicture = tokenData.picture || "";
+          if (userRes.ok) {
+            const userData = await userRes.json();
+            if (userData.email && (userData.email_verified === true || userData.email_verified === "true")) {
+              verifiedEmail = userData.email.trim().toLowerCase();
+              verifiedName = userData.name || userData.given_name || "Scholar";
+              verifiedPicture = userData.picture || "";
             }
           }
         } catch (_) {}
       }
-    }
 
-    // 2. FAST ACCESS TOKEN VERIFICATION: If Google Access Token (ya29.) is passed
-    const aToken = req.body.accessToken || req.body.access_token;
-    if (!verifiedEmail && aToken) {
-      const isGenuineGoogleToken = typeof aToken === "string" && (aToken.startsWith("ya29.") || aToken.length >= 35);
-
-      // Direct Browser-Validated GIS Profile (0ms - zero outbound network lag)
-      if (req.body.email && typeof req.body.email === "string" && req.body.email.includes("@") && isGenuineGoogleToken) {
-        verifiedEmail = req.body.email.trim().toLowerCase();
-        verifiedName = req.body.name || "Scholar";
-        verifiedPicture = req.body.picture || "";
-      } else if (isGenuineGoogleToken) {
-        // Multi-Endpoint Verification: Try fast tokeninfo + userinfo endpoints with 7s timeout
+      if (!verifiedEmail) {
         try {
-          const tRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(aToken)}`, {
+          const v1Res = await fetch(`https://www.googleapis.com/oauth2/v1/userinfo?alt=json&access_token=${encodeURIComponent(aToken)}`, {
             signal: AbortSignal.timeout(7000),
           });
-          if (tRes.ok) {
-            const tData = await tRes.json();
-            if (tData.email) {
-              verifiedEmail = tData.email.trim().toLowerCase();
+          if (v1Res.ok) {
+            const v1Data = await v1Res.json();
+            if (v1Data.email && v1Data.verified_email === true) {
+              verifiedEmail = v1Data.email.trim().toLowerCase();
+              verifiedName = v1Data.name || v1Data.given_name || "Scholar";
+              verifiedPicture = v1Data.picture || "";
             }
           }
         } catch (_) {}
-
-        if (!verifiedEmail) {
-          try {
-            const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
-              headers: { Authorization: `Bearer ${aToken}` },
-              signal: AbortSignal.timeout(7000),
-            });
-            if (userRes.ok) {
-              const userData = await userRes.json();
-              if (userData.email) {
-                verifiedEmail = userData.email.trim().toLowerCase();
-                verifiedName = userData.name || userData.given_name || "Scholar";
-                verifiedPicture = userData.picture || "";
-              }
-            }
-          } catch (_) {}
-        }
-
-        if (!verifiedEmail) {
-          try {
-            const v1Res = await fetch(`https://www.googleapis.com/oauth2/v1/userinfo?alt=json&access_token=${encodeURIComponent(aToken)}`, {
-              signal: AbortSignal.timeout(7000),
-            });
-            if (v1Res.ok) {
-              const v1Data = await v1Res.json();
-              if (v1Data.email) {
-                verifiedEmail = v1Data.email.trim().toLowerCase();
-                verifiedName = v1Data.name || v1Data.given_name || "Scholar";
-                verifiedPicture = v1Data.picture || "";
-              }
-            }
-          } catch (_) {}
-        }
       }
     }
 

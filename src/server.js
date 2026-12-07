@@ -405,7 +405,7 @@ app.use("/api/help", helpRoutes);
 app.use("/api/security", securityRoutes);
 app.use("/api/exam", examRoutes);
 app.use("/api/push", pushRoutes);
-app.use("/api/ai", express.json({ limit: "15mb" }), aiRoutes);
+app.use("/api/ai", express.json({ limit: "15mb" }), globalSanitizer, aiRoutes);
 
 // Serve Client Web Application (Vite Dist) & Public Assets with proper PWA Cache-Control
 const distPath = path.join(__dirname, "../dist");

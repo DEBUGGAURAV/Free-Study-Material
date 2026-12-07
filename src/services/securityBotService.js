@@ -444,8 +444,9 @@ async function createPendingRegistration({ name, mobile, email, college, year, p
     existingReg = await getVerificationFromFirestore("reg", candidateKeys);
   }
 
-  // Preserve existing unexpired OTP and token so multiple triggers keep the exact same OTP
-  const otp = (existingReg && Date.now() < existingReg.expiresAt && existingReg.otp)
+  // Preserve existing unexpired OTP only if attempts remain; never reset attempts to 0 on same OTP
+  const reuseExistingReg = Boolean(existingReg && Date.now() < existingReg.expiresAt && existingReg.otp && (existingReg.attempts || 0) < 6);
+  const otp = reuseExistingReg
     ? existingReg.otp
     : crypto.randomInt(100000, 999999).toString();
 
@@ -464,8 +465,8 @@ async function createPendingRegistration({ name, mobile, email, college, year, p
     tgChatId: existingReg?.tgChatId || null,
     createdAt: Date.now(),
     expiresAt: Date.now() + 15 * 60 * 1000, // 15 mins validity
-    attempts: 0,
-    phoneVerified: false,
+    attempts: reuseExistingReg ? (existingReg.attempts || 0) : 0,
+    phoneVerified: reuseExistingReg ? Boolean(existingReg.phoneVerified) : false,
     verified: false,
   };
 
@@ -498,6 +499,9 @@ async function verifyRegistrationOtp(keyOrObj, inputOtp) {
   if (!record) {
     return { valid: false, message: "No active registration request found or session expired. Please try again." };
   }
+  if (!record.phoneVerified) {
+    return { valid: false, message: "Please share & verify your phone number in @fsm_security_otp_bot first." };
+  }
   record.attempts = (record.attempts || 0) + 1;
   if (record.attempts > 6) {
     await deleteVerificationRecord("reg", record);
@@ -508,6 +512,7 @@ async function verifyRegistrationOtp(keyOrObj, inputOtp) {
   const cleanStored = String(record.otp || "").replace(/\D/g, "");
 
   if (cleanInput.length !== 6 || cleanInput !== cleanStored) {
+    await saveVerificationToFirestore("reg", record).catch(() => {});
     return { valid: false, message: "Invalid 6-digit OTP code. Please check your Telegram chat." };
   }
 
@@ -534,7 +539,8 @@ async function createPendingReset({ mobile, email, userId, userName, college }) 
     existingRecord = await getVerificationFromFirestore("reset", candidateKeys);
   }
 
-  const otp = (existingRecord && Date.now() < existingRecord.expiresAt && existingRecord.otp)
+  const reuseExistingReset = Boolean(existingRecord && Date.now() < existingRecord.expiresAt && existingRecord.otp && (existingRecord.attempts || 0) < 6);
+  const otp = reuseExistingReset
     ? existingRecord.otp
     : crypto.randomInt(100000, 999999).toString();
 
@@ -551,8 +557,8 @@ async function createPendingReset({ mobile, email, userId, userName, college }) 
     tgChatId: existingRecord?.tgChatId || null,
     createdAt: Date.now(),
     expiresAt: Date.now() + 15 * 60 * 1000,
-    attempts: 0,
-    phoneVerified: false,
+    attempts: reuseExistingReset ? (existingRecord.attempts || 0) : 0,
+    phoneVerified: reuseExistingReset ? Boolean(existingRecord.phoneVerified) : false,
     verified: false,
     botUsername: BOT_USERNAME,
     botLink: `https://t.me/${BOT_USERNAME}?start=${resetToken}`,
@@ -587,6 +593,9 @@ async function verifyResetOtp(keyOrObj, inputOtp) {
   if (!record) {
     return { valid: false, message: "No active password recovery request found or code expired." };
   }
+  if (!record.phoneVerified) {
+    return { valid: false, message: "Please verify your mobile number in @fsm_security_otp_bot first." };
+  }
   record.attempts = (record.attempts || 0) + 1;
   if (record.attempts > 6) {
     await deleteVerificationRecord("reset", record);
@@ -597,6 +606,7 @@ async function verifyResetOtp(keyOrObj, inputOtp) {
   const cleanStored = String(record.otp || "").replace(/\D/g, "");
 
   if (cleanInput.length !== 6 || cleanInput !== cleanStored) {
+    await saveVerificationToFirestore("reset", record).catch(() => {});
     return { valid: false, message: "Invalid 6-digit recovery code. Please check your Telegram chat." };
   }
 

@@ -10897,6 +10897,120 @@ body:has(.modal-overlay) .mobile-floating-island-dock {
   color: #f8fafc !important;
 }
 
+/* =========================================================================
+   ALIBABA REVIEW UI PARITY: CLASS-BASED DARK & SEPIA OVERRIDES (NO RGB MISS)
+   ========================================================================= */
+[data-theme="dark"] .arcade-potd-nav-btn,
+.dark-theme .arcade-potd-nav-btn {
+  background: #1e293b !important;
+  border-color: #475569 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .potd-option-btn.is-correct,
+.dark-theme .potd-option-btn.is-correct {
+  background: rgba(16, 185, 129, 0.22) !important;
+  border-color: #10b981 !important;
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .potd-option-btn.is-wrong,
+.dark-theme .potd-option-btn.is-wrong {
+  background: rgba(239, 68, 68, 0.22) !important;
+  border-color: #ef4444 !important;
+  color: #fda4af !important;
+}
+
+[data-theme="dark"] .arcade-potd-explanation,
+.dark-theme .arcade-potd-explanation {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.42) !important;
+  color: #a7f3d0 !important;
+}
+
+[data-theme="dark"] .arcade-potd-explanation span,
+.dark-theme .arcade-potd-explanation span {
+  color: #a7f3d0 !important;
+}
+
+[data-theme="dark"] .arcade-potd-hint,
+.dark-theme .arcade-potd-hint {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border-color: rgba(251, 191, 36, 0.42) !important;
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .arcade-potd-hint span,
+.dark-theme .arcade-potd-hint span {
+  color: #fde68a !important;
+}
+
+[data-theme="dark"] .arcade-flip-hint,
+.dark-theme .arcade-flip-hint {
+  color: #93c5fd !important;
+}
+
+[data-theme="dark"] .arcade-flip-hint.is-flipped,
+.dark-theme .arcade-flip-hint.is-flipped {
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .arcade-trick-reply,
+.dark-theme .arcade-trick-reply {
+  background: #131c31 !important;
+  border: 1px solid rgba(56, 189, 248, 0.35) !important;
+  color: #e0f2fe !important;
+}
+
+[data-theme="dark"] .arcade-bottom-caption,
+[data-theme="dark"] .arcade-bottom-caption span,
+.dark-theme .arcade-bottom-caption,
+.dark-theme .arcade-bottom-caption span {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .arcade-upload-chip-btn,
+.dark-theme .arcade-upload-chip-btn {
+  background: #1e293b !important;
+  border-color: #475569 !important;
+  color: #f8fafc !important;
+}
+
+[data-theme="dark"] .arcade-revised-pill.active,
+.dark-theme .arcade-revised-pill.active {
+  background: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(52, 211, 153, 0.48) !important;
+  color: #6ee7b7 !important;
+}
+
+[data-theme="dark"] .scratchpad-modal-header,
+.dark-theme .scratchpad-modal-header {
+  background: rgba(180, 83, 9, 0.18) !important;
+  border-bottom-color: rgba(251, 191, 36, 0.3) !important;
+}
+
+[data-theme="dark"] .scratchpad-modal-subtitle,
+.dark-theme .scratchpad-modal-subtitle {
+  color: #fde68a !important;
+}
+
+[data-theme="sepia"] .search-rescue-hub.arcade-paper-card,
+[data-theme="sepia"] .scratchpad-modal-card,
+.sepia-theme .search-rescue-hub.arcade-paper-card,
+.sepia-theme .scratchpad-modal-card {
+  background: #fbf3e4 !important;
+  border-color: #d8c39e !important;
+  color: #3d2814 !important;
+}
+
+[data-theme="sepia"] .scratchpad-textarea,
+.sepia-theme .scratchpad-textarea {
+  background-color: #f5ebd6 !important;
+  border-color: #d8c39e !important;
+  color: #3d2814 !important;
+}
+
+
 
 
 

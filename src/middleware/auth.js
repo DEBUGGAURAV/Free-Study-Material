@@ -108,8 +108,9 @@ function authenticateToken(req, res, next) {
   let verifiedToken = null;
   for (const cand of candidateTokens) {
     try {
-      verifiedUser = jwt.verify(cand, JWT_SECRET, { algorithms: ["HS256"] });
-      if (verifiedUser) {
+      const parsed = jwt.verify(cand, JWT_SECRET, { algorithms: ["HS256"] });
+      if (parsed && parsed.scope !== "download") {
+        verifiedUser = parsed;
         verifiedToken = cand;
         break;
       }

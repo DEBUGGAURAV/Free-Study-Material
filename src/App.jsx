@@ -3385,6 +3385,7 @@ export default function App() {
                           className="btn-secondary"
                           style={{ padding: "10px 22px", fontSize: "0.88rem", fontWeight: 700 }}
                           onClick={() => {
+                            setAutoPaginatePaused(false);
                             setVisibleNotesCount((prev) => Math.min(sortedNotes.length, prev + NOTES_PAGE_SIZE));
                           }}
                         >
@@ -3584,10 +3585,12 @@ export default function App() {
       {/* Modals & Overlays - Ultra-Fast Lazy Loaded */}
       <React.Suspense fallback={null}>
         {isScratchpadOpen && (
-          <StickyScratchpadDrawer
-            isOpen={isScratchpadOpen}
-            onClose={() => setIsScratchpadOpen(false)}
-          />
+          <ModalErrorBoundary onClose={() => setIsScratchpadOpen(false)}>
+            <StickyScratchpadDrawer
+              isOpen={isScratchpadOpen}
+              onClose={() => setIsScratchpadOpen(false)}
+            />
+          </ModalErrorBoundary>
         )}
         {isUploadOpen && (
           <UploadModal
@@ -3953,21 +3956,23 @@ export default function App() {
       {/* ✏️ Global Live Screen Freehand Pencil Overlay (Lazy-loaded on demand!) */}
       {isScreenPencilActive && Boolean(currentUser) && (
         <React.Suspense fallback={null}>
-          <FreehandCircleOverlay
-            isActive={isScreenPencilActive && Boolean(currentUser)}
-            allNotes={notes}
-            onCancel={() => setIsScreenPencilActive(false)}
-            onOpenDirectModal={() => {
-              setIsScreenPencilActive(false);
-              setCircleSearchData(null);
-              setIsCircleSearchOpen(true);
-            }}
-            onComplete={(data) => {
-              setIsScreenPencilActive(false);
-              setCircleSearchData(data);
-              setIsCircleSearchOpen(true);
-            }}
-          />
+          <ModalErrorBoundary onClose={() => setIsScreenPencilActive(false)}>
+            <FreehandCircleOverlay
+              isActive={isScreenPencilActive && Boolean(currentUser)}
+              allNotes={notes}
+              onCancel={() => setIsScreenPencilActive(false)}
+              onOpenDirectModal={() => {
+                setIsScreenPencilActive(false);
+                setCircleSearchData(null);
+                setIsCircleSearchOpen(true);
+              }}
+              onComplete={(data) => {
+                setIsScreenPencilActive(false);
+                setCircleSearchData(data);
+                setIsCircleSearchOpen(true);
+              }}
+            />
+          </ModalErrorBoundary>
         </React.Suspense>
       )}
 

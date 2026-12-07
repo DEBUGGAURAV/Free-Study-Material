@@ -38,11 +38,12 @@ export default function StickyScratchpadDrawer({ isOpen, onClose }) {
       <div
         role="dialog"
         aria-modal="true"
+        aria-label="Quick Exam Cheat Pad"
         className="modal-box scratchpad-modal-card"
         style={{ maxWidth: "480px" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-header" style={{ background: "rgba(254, 243, 199, 0.55)", borderBottom: "1px solid rgba(217, 119, 6, 0.25)" }}>
+        <div className="modal-header scratchpad-modal-header" style={{ background: "rgba(254, 243, 199, 0.55)", borderBottom: "1px solid rgba(217, 119, 6, 0.25)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
             <span
               style={{
@@ -62,7 +63,7 @@ export default function StickyScratchpadDrawer({ isOpen, onClose }) {
               <h3 className="font-arcade-display" style={{ margin: 0, fontSize: "1.2rem", fontWeight: 800 }}>
                 Quick Exam Cheat Pad
               </h3>
-              <span style={{ fontSize: "0.72rem", color: "#92400e", fontWeight: 700 }}>
+              <span className="scratchpad-modal-subtitle" style={{ fontSize: "0.72rem", color: "#92400e", fontWeight: 700 }}>
                 Auto-saved locally on this device (0 KB Data)
               </span>
             </div>
@@ -74,6 +75,7 @@ export default function StickyScratchpadDrawer({ isOpen, onClose }) {
               onClick={() => setText("")}
               className="modal-close-btn"
               title="Clear Scratchpad"
+              aria-label="Clear Scratchpad"
             >
               <Trash2 size={16} color="#dc2626" />
             </button>

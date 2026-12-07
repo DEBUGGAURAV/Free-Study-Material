@@ -141,11 +141,11 @@ function checkAdminOrPermission(permissionKey) {
       return next();
     }
 
-    // Half Admin can view dashboard, hardware, telemetry, pipeline, cdn, performance, and manage notes/users
+    // Half Admin can view dashboard, hardware, telemetry, pipeline, cdn, performance, and manage notes/users (NOT 'all' system settings)
     if (
       isHalfAdmin &&
       requiredKeys.some((k) =>
-        ["all", "view_dashboard", "manage_notes", "manage_users", "manage_notices", "manage_cdn", "performance"].includes(k)
+        ["view_dashboard", "manage_notes", "manage_users", "manage_notices", "manage_cdn", "performance"].includes(k)
       )
     ) {
       return next();
@@ -1289,7 +1289,7 @@ router.patch("/users/:id/block", authenticateToken, checkAdminOrPermission("mana
 
     const targetUser = doc.data();
 
-    // 🛡️ IMMUNITY CHECK
+    // 🛡️ IMMUNITY & HIERARCHY CHECK
     if (targetUser.email?.toLowerCase() === MAIN_ADMIN_EMAIL) {
       return res.status(403).json({
         success: false,
@@ -1297,10 +1297,39 @@ router.patch("/users/:id/block", authenticateToken, checkAdminOrPermission("mana
       });
     }
 
+    const callerIsMain = Boolean(
+      req.user?.isMainAdmin ||
+      req.user?.isMasterAdmin ||
+      req.user?.id === "admin-root" ||
+      (MAIN_ADMIN_EMAIL && req.user?.email?.toLowerCase() === MAIN_ADMIN_EMAIL)
+    );
+    const callerIsHalf = req.user?.role === "half_admin" || req.user?.role === "sub_admin";
+    if (!callerIsMain && callerIsHalf && ["admin", "half_admin", "sub_admin"].includes(targetUser.role)) {
+      return res.status(403).json({
+        success: false,
+        message: "PERMISSION RESTRICTED: Sub/Half Administrators cannot block Administrators.",
+      });
+    }
+
     await docRef.update({
       isBlocked: Boolean(isBlocked),
       updatedAt: new Date().toISOString(),
     });
+
+    if (Boolean(isBlocked)) {
+      try {
+        const { setRevokedTokenVersion } = require("../middleware/auth");
+        if (typeof setRevokedTokenVersion === "function") {
+          setRevokedTokenVersion(id, Date.now());
+        }
+      } catch (_) {}
+      try {
+        const { terminateAllUserSessions } = require("../services/studentSessionService");
+        if (typeof terminateAllUserSessions === "function") {
+          await terminateAllUserSessions(id);
+        }
+      } catch (_) {}
+    }
 
     if (!isBlocked && typeof addPardonedIncident === "function") {
       const banIncidentId = `FSM-BAN-${(id || targetUser.email || "ACC").toString().replace(/[^a-zA-Z0-9]/g, "").slice(0, 10).toUpperCase()}`;
@@ -1384,7 +1413,7 @@ router.patch("/users/:id/download-permission", authenticateToken, checkAdminOrPe
  * Deletes a student from database
  * 🛡️ IMMUNITY: Main Admin can NEVER be deleted
  */
-router.delete("/users/:id", authenticateToken, checkAdminOrPermission("manage_users"), async (req, res) => {
+router.delete("/users/:id", authenticateToken, checkAdminOrPermission("delete_records"), async (req, res) => {
   try {
     const { id } = req.params;
     if (!checkDb(res, "DB unavailable")) return;

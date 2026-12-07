@@ -123,14 +123,15 @@ const uploadChatMedia = multer({
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     const mime = (file.mimetype || "").toLowerCase();
-    if (ext === ".svg" || mime === "image/svg+xml" || ext === ".html" || mime === "text/html") {
-      return cb(new Error("SVG and HTML script files are not permitted in chat for security reasons."));
+    const blockedExts = new Set([".svg", ".html", ".htm", ".xhtml", ".xml", ".shtml", ".js", ".mjs"]);
+    if (blockedExts.has(ext) || mime === "image/svg+xml" || mime.includes("html") || mime.includes("xml")) {
+      return cb(new Error("SVG, HTML, XML and script files are not permitted in chat for security reasons."));
     }
     const allowed = [
       ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".txt", ".doc", ".docx",
       ".webm", ".mp3", ".wav", ".ogg", ".m4a", ".aac"
     ];
-    if (allowed.includes(ext) || file.mimetype.startsWith("audio/") || (file.mimetype.startsWith("image/") && mime !== "image/svg+xml")) {
+    if (allowed.includes(ext) && (mime === "" || mime.startsWith("audio/") || mime.startsWith("image/") || mime === "application/pdf" || mime.startsWith("text/") || mime.includes("word") || mime === "application/octet-stream")) {
       cb(null, true);
     } else {
       cb(new Error("File format not supported in chat. Please share PDF, image, audio, or text documents."));
@@ -1535,6 +1536,12 @@ function initChatWebSocket(server) {
               : Array.isArray(targetRoomObj.members) && targetRoomObj.members.includes(user.id);
             const codeMatches = data.secretCode && targetRoomObj.secretCode &&
               String(data.secretCode).trim().toUpperCase() === String(targetRoomObj.secretCode).trim().toUpperCase();
+            const isBanned = targetRoomObj.bannedMembers instanceof Set
+              ? targetRoomObj.bannedMembers.has(user.id)
+              : Array.isArray(targetRoomObj.bannedMembers) && targetRoomObj.bannedMembers.includes(user.id);
+            if (isBanned && !isMain) {
+              return ws.send(JSON.stringify({ type: "error", message: "You are banned from this study pod." }));
+            }
             if (!targetRoomObj.isPrivate || isMain || isCreator || isMember || codeMatches) {
               ws.currentRoomId = roomId;
               if (!roomSockets.has(roomId)) roomSockets.set(roomId, new Map());
@@ -1542,6 +1549,8 @@ function initChatWebSocket(server) {
               if (!isMain && targetRoomObj.members instanceof Set) {
                 targetRoomObj.members.add(user.id);
               }
+            } else {
+              return ws.send(JSON.stringify({ type: "error", message: "Access denied: Private study pod membership required." }));
             }
           }
 
@@ -2369,8 +2378,7 @@ function handleUserLeaveRoom(ws) {
  * -------------------------------------------------------------
  */
 
-// Serve chat media attachments
-router.use("/media", express.static(CHAT_MEDIA_DIR, { maxAge: "2d", immutable: true }));
+// Serve chat media attachments strictly via hardened GET /media/:filename handler below (no static fallback)
 
 /**
  * ALL /api/chat/ws-token
@@ -3472,6 +3480,15 @@ router.post("/messages/:messageId/react", authenticateToken, requireAuth, async 
     const roomId = String(req.body?.roomId || PUBLIC_ROOM_ID).trim();
     const emoji = String(req.body?.emoji || "").trim().slice(0, 16);
     if (!emoji) return res.status(400).json({ success: false, message: "Emoji is required." });
+
+    const targetRoom = await getOrRestoreRoom(roomId);
+    if (!targetRoom) return res.status(404).json({ success: false, message: "Study pod not found." });
+    if (targetRoom.isPrivate && !isMainAdmin(user) && targetRoom.createdBy !== user.id) {
+      const isMem = targetRoom.members instanceof Set
+        ? targetRoom.members.has(user.id)
+        : Array.isArray(targetRoom.members) && targetRoom.members.includes(user.id);
+      if (!isMem) return res.status(403).json({ success: false, message: "Access denied for private pod reaction." });
+    }
 
     const msgs = await hydrateRoomMessagesIfEmpty(roomId);
     const msg = msgs.find((m) => m.id === messageId);

@@ -460,7 +460,7 @@ router.post("/reply", helpLimiter, authenticateToken, async (req, res) => {
     });
 
     if (!result.success) {
-      return res.status(400).json(result);
+      return res.status(result.status || 400).json(result);
     }
 
     return res.json({
@@ -557,7 +557,7 @@ router.post("/admin/reply", authenticateToken, async (req, res) => {
     });
 
     if (!result.success) {
-      return res.status(400).json(result);
+      return res.status(result.status || 400).json(result);
     }
 
     return res.json({

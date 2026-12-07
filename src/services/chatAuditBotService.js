@@ -554,6 +554,31 @@ async function processUpdate(update) {
   if (!update) return;
 
   try {
+    // 🛡️ Reject any update from unauthorized users/chats before handling admin callbacks or bot setup
+    const actorId = String(
+      update.callback_query?.from?.id ||
+      update.message?.from?.id ||
+      update.edited_message?.from?.id ||
+      update.my_chat_member?.from?.id ||
+      ""
+    ).trim();
+    const originChatId = String(
+      update.callback_query?.message?.chat?.id ||
+      update.message?.chat?.id ||
+      update.edited_message?.chat?.id ||
+      update.my_chat_member?.chat?.id ||
+      ""
+    ).trim();
+    const authorizedAdmin = String(activeAdminId || process.env.TELEGRAM_CHAT_AUDIT_ADMIN_ID || "").trim();
+    const authorizedGroup = String(supergroupId || process.env.TELEGRAM_CHAT_AUDIT_SUPERGROUP_ID || "").trim();
+    const isAuthorizedAuditActor = Boolean(
+      (authorizedAdmin && actorId && actorId === authorizedAdmin) ||
+      (authorizedGroup && originChatId && originChatId === authorizedGroup)
+    );
+    if (!isAuthorizedAuditActor) {
+      return;
+    }
+
     // 1b. Callback queries from inline buttons (Direct Admin interactive actions)
     if (update.callback_query) {
       const cb = update.callback_query;
@@ -823,21 +848,6 @@ async function processUpdate(update) {
       const chat = chatMember.chat;
       if ((chat.type === "supergroup" || chat.type === "group") && (status === "administrator" || status === "member")) {
         console.log(`[CHAT-AUDIT-BOT] 🔔 Bot added to chat: "${chat.title}" (${chat.id}) as ${status}`);
-        supergroupId = String(chat.id);
-        chatBotSettings.supergroupId = String(chat.id);
-        updateEnvFile("TELEGRAM_CHAT_AUDIT_SUPERGROUP_ID", String(chat.id));
-        if (dbRef) {
-          dbRef.collection("settings").doc("chat_bot").set({ supergroupId: String(chat.id) }, { merge: true }).catch(() => {});
-        }
-
-        await callTelegram("sendMessage", {
-          chat_id: chat.id,
-          text: `👑 <b>@${BOT_USERNAME} Connected!</b>\n\n` +
-            `• <b>Supergroup ID:</b> <code>${chat.id}</code>\n` +
-            `• <b>Mode:</b> 🟢 <b>Public Chat & Controller ONLY</b> (Subtopics Disabled)\n\n` +
-            `👉 <i>To bind Public Chat to any topic, open that topic and send <code>/set_topic</code>!</i>`,
-          parse_mode: "HTML",
-        });
         return;
       }
     }
@@ -1021,14 +1031,6 @@ async function processUpdate(update) {
 
     // 🤖 C. CLEAN COMMANDS MANUAL (/start and /help)
     if (text === "/start" || text.startsWith("/start ") || text === "/help" || text === "/commands") {
-      if (chatType === "private") {
-        activeAdminId = String(chatId);
-        chatBotSettings.adminId = String(chatId);
-        updateEnvFile("TELEGRAM_CHAT_AUDIT_ADMIN_ID", String(chatId));
-        if (dbRef) {
-          dbRef.collection("settings").doc("chat_bot").set({ adminId: String(chatId) }, { merge: true }).catch(() => {});
-        }
-      }
 
       await callTelegram("sendMessage", {
         chat_id: chatId,

@@ -427,6 +427,9 @@ async function getNoteFullContext(noteId, clientContext = "") {
     const doc = await db.collection("notes").doc(noteId).get();
     if (doc.exists) {
       const data = doc.data() || {};
+      if (data.isVisible === false) {
+        return combined;
+      }
       const ocr = (data.ocrText || "").trim();
       const desc = (data.description || "").trim();
       const extraParts = [];
