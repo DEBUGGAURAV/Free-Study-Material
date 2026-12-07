@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Client-Side Anti-Tamper & Zero-Trust Inspect Defense Sensor
  * - Active for ALL users across all routes (no client-side URL/localStorage/hostname bypasses)
  * - Powered by disable-devtool + F12/Shortcut/ContextMenu shield + window.fetch & DOM Script Mutation guards
@@ -210,7 +210,7 @@ export function triggerClientLockdown(reason = "Security quarantine active.", op
           statusEl.style.display = "block";
           statusEl.style.color = data.success ? "#34d399" : "#f87171";
           statusEl.textContent = data.success
-            ? "✅ Appeal sent to Administrator (Topic 750). Auto-unlocking upon pardon."
+            ? "✅ Appeal sent to Administrator. Auto-unlocking upon pardon."
             : `⚠️ ${data.message || "Failed to submit appeal."}`;
         }
         if (btn) {
@@ -280,10 +280,10 @@ function showStrikeWarning(strike, customMessage) {
           ${isFinalWarning ? "🚨 FINAL SECURITY WARNING (Attempt 2 of 3)" : "⚠️ SECURITY SHIELD: INSPECT / DEVTOOLS PROHIBITED (Attempt 1 of 3)"}
         </div>
         <div style="font-size:0.82rem;color:#f8fafc;line-height:1.45;margin-bottom:8px;">
-          ${escHtml(customMessage || "Free Study Material Vault par Developer Tools ya Inspect Mode open karna prohibited hai. Kripya DevTools band karein.")}
+          ${escHtml(customMessage || "Developer Tools and Inspect Mode are prohibited on Free Study Material Vault. Please close DevTools immediately.")}
         </div>
         <div style="font-size:0.74rem;color:${isFinalWarning ? "#f87171" : "#fbbf24"};font-weight:600;">
-          ⚠️ Notice: 3 baar violation karne par aapka account ban ho jayega aur IP jail ho jayegi.
+          ⚠️ Notice: After 3 violations, your account will be banned and your IP address will be restricted.
         </div>
       </div>
       <button id="fsm-warning-dismiss-btn" style="background:none;border:none;color:rgba(255,255,255,0.65);font-size:18px;cursor:pointer;padding:0;line-height:1;">✕</button>
@@ -331,8 +331,10 @@ async function reportTamperIncident(detail = "Unauthorized inspect / script tamp
 
     if (data.action === "BAN" || data.isBlocked || currentStrike >= 3) {
       triggerClientLockdown(data.message || "Repeated inspect / script tampering detected (3/3 attempts).", {
-        policyName: "Client Anti-Tamper & DevTools Shield (Strike 3)",
-        durationLabel: "24 Hours",
+        policyName: data.policyName || "Client Script / DevTools Tamper (Strike 3)",
+        durationLabel: data.durationLabel || "24 Hours",
+        autoReleasePolicy: data.autoReleasePolicy || "✅ Auto-release after 24 Hours",
+        targetTimestamp: data.targetTimestamp || (Date.now() + 24 * 60 * 60 * 1000),
         incidentId: data.incidentId,
       });
     } else {
@@ -340,7 +342,12 @@ async function reportTamperIncident(detail = "Unauthorized inspect / script tamp
     }
   } catch (_) {
     if (currentStrike >= 3) {
-      triggerClientLockdown("Security violation: Maximum inspect / tampering attempts exceeded.");
+      triggerClientLockdown("Security violation: Maximum inspect / tampering attempts exceeded.", {
+        policyName: "Client Script / DevTools Tamper (Strike 3)",
+        durationLabel: "24 Hours",
+        autoReleasePolicy: "✅ Auto-release after 24 Hours",
+        targetTimestamp: Date.now() + 24 * 60 * 60 * 1000,
+      });
     } else {
       showStrikeWarning(currentStrike);
     }

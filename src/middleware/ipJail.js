@@ -81,7 +81,7 @@ async function syncActiveJailsFromTurso() {
           jailedAt: r.jailedAt || now,
           reason: r.reason || "Security policy violation",
           durationLabel: r.durationLabel || formatDurationLabel(r.unjailTime - (r.jailedAt || now)),
-          requestCount: 999,
+          requestCount: 0,
           incidentId: r.incidentId || `FSM-SEC-${Math.floor(100000 + Math.random() * 900000)}`,
           deviceId: r.deviceId || "",
         });
@@ -900,28 +900,31 @@ function ipJailFirewall(req, res, next) {
   const isDeviceJailed = Boolean(deviceId && jailedDevices.has(deviceId) && (now < jailedDevices.get(deviceId)));
 
   if (isIpJailed || isDeviceJailed) {
-    const unjailTime = isIpJailed ? jailedIps.get(ip) : jailedDevices.get(deviceId);
-    const details = (isIpJailed ? jailedIpsDetails.get(ip) : jailedDevicesDetails.get(deviceId)) || {};
+    const ipUnjail = isIpJailed ? Number(jailedIps.get(ip) || 0) : 0;
+    const devUnjail = isDeviceJailed ? Number(jailedDevices.get(deviceId) || 0) : 0;
+    const useDevice = isDeviceJailed && (!isIpJailed || devUnjail >= ipUnjail);
+    const unjailTime = useDevice ? devUnjail : ipUnjail;
+    const details = (useDevice ? jailedDevicesDetails.get(deviceId) : jailedIpsDetails.get(ip)) || {};
     const remainingSec = Math.max(1, Math.ceil((unjailTime - now) / 1000));
     const reasonStr = details.reason || "Security violation detected";
     const incidentId = details.incidentId || `FSM-SEC-${Math.floor(100000 + Math.random() * 900000)}`;
 
     let policyName = "Administrative Security Detention";
     let durationLabel = details.durationLabel || formatDurationLabel(unjailTime - (Number(details.jailedAt) || now));
-    let autoReleasePolicy = "✅ Auto-release on expiration";
+    let autoReleasePolicy = `✅ Auto-release after ${durationLabel}`;
 
-    if (reasonStr.includes("Traffic") || reasonStr.includes("DoS") || details.requestCount > 600) {
-      policyName = "DDoS / Traffic Surge (>600 req/min)";
-      durationLabel = details.durationLabel || "3 Minutes";
-      autoReleasePolicy = "✅ Auto-release after 180s";
-    } else if (reasonStr.includes("Brute-Force")) {
+    if (/tamper|script|devtool/i.test(reasonStr)) {
+      policyName = "Client Script / DevTools Tamper (Strike 3)";
+      durationLabel = details.durationLabel || formatDurationLabel(unjailTime - (Number(details.jailedAt) || now));
+      autoReleasePolicy = `✅ Auto-release after ${durationLabel}`;
+    } else if (/brute[-\s]?force/i.test(reasonStr)) {
       policyName = "Credential Brute-Force Shield (20+ Failures)";
       durationLabel = details.durationLabel || "5 Minutes";
-      autoReleasePolicy = "✅ Auto-release after 5m";
-    } else if (reasonStr.includes("Tamper") || reasonStr.includes("Script") || reasonStr.includes("DevTools")) {
-      policyName = "Client Script / DevTools Tamper (Strike 3)";
-      durationLabel = details.durationLabel || "24 Hours";
-      autoReleasePolicy = "✅ Auto-release after 24h";
+      autoReleasePolicy = "✅ Auto-release after 5 Minutes";
+    } else if (/traffic|dos/i.test(reasonStr) || details.isDdos === true) {
+      policyName = "DDoS / Traffic Surge (>600 req/min)";
+      durationLabel = details.durationLabel || "3 Minutes";
+      autoReleasePolicy = "✅ Auto-release after 3 Minutes";
     }
 
     // Check if user is navigating with browser to load HTML (GET non-api)
@@ -1000,6 +1003,7 @@ function ipJailFirewall(req, res, next) {
       reason: `High Traffic Surge (${history.length} req/60s)`,
       durationLabel: "3 Minutes",
       requestCount: history.length,
+      isDdos: true,
       incidentId,
     });
     incidentsRegistry.set(incidentId, {
@@ -1389,7 +1393,7 @@ function jailSpecificIp(ip, reason = "Client Script Tampering", durationMs = 24 
     jailedAt: now,
     reason: isLoopback ? `${reason} (Localhost Test)` : reason,
     durationLabel,
-    requestCount: 999,
+    requestCount: 0,
     incidentId,
     deviceId,
   });
