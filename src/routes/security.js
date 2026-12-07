@@ -32,14 +32,22 @@ const { decryptUserObject } = require("../utils/cryptoVault");
 
 // Memory cache to track strikes per IP & user (TTL 24 hours)
 const tamperStrikes = new Map(); // key -> { count: number, violations: Array, lastAt: number }
+const ipTamperEscalation = new Map(); // ip -> { events: Array<{ actor: string, ts: number }>, lastAt: number }
 const recentAppeals = new Map(); // key -> timestamp (rate limit appeals)
 const telegramAlertCooldown = new Map(); // key -> timestamp (prevents Telegram Topic 6 flooding)
+
+const IP_ESCALATION_WINDOW_MS = 15 * 60 * 1000;
 
 setInterval(() => {
   const now = Date.now();
   for (const [key, val] of tamperStrikes.entries()) {
     if (now - val.lastAt > 24 * 60 * 60 * 1000) {
       tamperStrikes.delete(key);
+    }
+  }
+  for (const [ipKey, val] of ipTamperEscalation.entries()) {
+    if (now - val.lastAt > IP_ESCALATION_WINDOW_MS) {
+      ipTamperEscalation.delete(ipKey);
     }
   }
   for (const [k, time] of recentAppeals.entries()) {
@@ -338,7 +346,8 @@ router.post("/tamper-alert", apiLimiter, async (req, res) => {
         } catch (_) {}
       }
 
-      // C. Dual-Key Detention: 24h Device Quarantine + Shared-Network Safe IP Cool-off
+      // C. Dual-Key Detention: 24h Device Quarantine; Shared-Wi-Fi IP stays open for other students
+      // unless deviceId is missing OR repeated/multi-device attacks originate from the same IP.
       // 🛡️ SECURITY FIX: Only quarantine caller's own cookie/header deviceId (ignore arbitrary body-supplied deviceIds)
       const incidentId = `FSM-SEC-${Math.floor(100000 + Math.random() * 900000)}`;
       const rawDeviceId = String(req.cookies?.fsm_device_id || req.headers["x-device-id"] || "")
@@ -350,9 +359,26 @@ router.post("/tamper-alert", apiLimiter, async (req, res) => {
       if (rawDeviceId) {
         jailSpecificDevice(rawDeviceId, `Repeated client script tampering: 3 strikes exceeded (${fullUser.name})`, 24 * 60 * 60 * 1000, incidentId, clientIp);
       }
-      // IP receives a targeted 10-minute cool-off to avoid paralyzing innocent students on campus/hostel shared Wi-Fi
-      const ipDetentionMs = rawDeviceId ? (10 * 60 * 1000) : (60 * 60 * 1000);
-      jailSpecificIp(clientIp, `Repeated client script tampering: 3 strikes exceeded (${fullUser.name} • ${fullUser.email || clientIp})`, ipDetentionMs, incidentId, rawDeviceId);
+
+      const escRec = ipTamperEscalation.get(clientIp) || { events: [], lastAt: 0 };
+      const recentEvents = escRec.events.filter((ev) => now - ev.ts < IP_ESCALATION_WINDOW_MS);
+      recentEvents.push({ actor: rawDeviceId || strikeKey, ts: now });
+      if (ipTamperEscalation.size > 5000) {
+        const oldestIp = ipTamperEscalation.keys().next().value;
+        if (oldestIp) ipTamperEscalation.delete(oldestIp);
+      }
+      ipTamperEscalation.set(clientIp, { events: recentEvents, lastAt: now });
+
+      const distinctActors = new Set(recentEvents.map((ev) => ev.actor)).size;
+      const shouldJailIp = !rawDeviceId || distinctActors >= 2 || recentEvents.length >= 3;
+      if (shouldJailIp) {
+        const ipReason = !rawDeviceId
+          ? `Repeated client script tampering without device fingerprint (${fullUser.name} • ${fullUser.email || clientIp})`
+          : `Multi-attack tampering surge from same IP (${distinctActors} devices / ${recentEvents.length} bans in 15m)`;
+        jailSpecificIp(clientIp, ipReason, 60 * 60 * 1000, incidentId, rawDeviceId);
+      } else {
+        console.log(`[ANTI-TAMPER] 🛡️ Device ${rawDeviceId} jailed for 24h; shared IP ${clientIp} kept open for other Wi-Fi students (${recentEvents.length}/3 IP escalation).`);
+      }
 
       // D. Dispatch Critical Ban Alert to Telegram Supergroup Topic 6
       await dispatchTamperTelegramAlert({
