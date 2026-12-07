@@ -10,6 +10,7 @@ export const STREAM_BASE = "/api";
 import { acquireNoteDocument } from "./utils/cdnFailover";
 import { saveAuthSession, loadAuthSession, clearAuthSession, saveAuthToken } from "./utils/authIndexedDb";
 import { getEffectiveTechConfig } from "./utils/hardwareAdaptiveEngine";
+import { getHardwareFingerprintHash } from "./utils/deviceFingerprint";
 import { BACKEND_CLUSTER_URLS } from "./config/clientConfig";
 import "./utils/offlineQueue";
 
@@ -274,6 +275,13 @@ async function request(endpoint, options = {}) {
 
   if (!(options.body instanceof FormData) && !headers["Content-Type"]) {
     headers["Content-Type"] = "application/json";
+  }
+
+  if (!headers["X-Device-Fp"] && !headers["x-device-fp"]) {
+    try {
+      const fpHash = await getHardwareFingerprintHash();
+      if (fpHash) headers["X-Device-Fp"] = fpHash;
+    } catch (_) {}
   }
 
   let res;

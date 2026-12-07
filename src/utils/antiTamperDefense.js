@@ -5,6 +5,7 @@
  * - 3-Strike Warning & Server-Verified Quarantine Overlay (/api/security/tamper-alert)
  */
 import disableDevtool from "disable-devtool";
+import { getHardwareFingerprintHash } from "./deviceFingerprint";
 
 let lockedState = false;
 let isDefenseInitialized = false;
@@ -308,9 +309,12 @@ async function reportTamperIncident(detail = "Unauthorized inspect / script tamp
   const currentStrike = strikeCount;
 
   try {
+    const fpHash = await getHardwareFingerprintHash().catch(() => "");
+    const reqHeaders = { "Content-Type": "application/json" };
+    if (fpHash) reqHeaders["X-Device-Fp"] = fpHash;
     const res = await fetch("/api/security/tamper-alert", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: reqHeaders,
       credentials: "include",
       body: JSON.stringify({
         detail,

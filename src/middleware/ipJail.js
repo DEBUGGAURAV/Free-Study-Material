@@ -56,6 +56,13 @@ function extractDeviceIdFromReq(req) {
   return "";
 }
 
+function extractDeviceFpFromReq(req) {
+  if (!req) return "";
+  const raw = req.headers?.["x-device-fp"] || "";
+  if (!raw) return "";
+  return sanitizeDeviceId(raw);
+}
+
 // 🌐 Multi-Node Distributed Sync (Turso 4): Keep IP & Device Jails identical across all Render nodes & restarts
 let lastTursoSyncMs = 0;
 async function syncActiveJailsFromTurso() {
@@ -894,17 +901,24 @@ function ipJailFirewall(req, res, next) {
 
   const now = Date.now();
   const deviceId = extractDeviceIdFromReq(req);
+  const deviceFp = extractDeviceFpFromReq(req);
 
-  // 3. Dual-Key Check: IP Quarantine & Device Fingerprint Quarantine
+  // 3. Dual-Key + Hardware Fingerprint Check: IP Quarantine & Device/FP Quarantine (survives Incognito/Cookie clear)
   const isIpJailed = jailedIps.has(ip) && (now < jailedIps.get(ip));
-  const isDeviceJailed = Boolean(deviceId && jailedDevices.has(deviceId) && (now < jailedDevices.get(deviceId)));
+  const isCookieDevJailed = Boolean(deviceId && jailedDevices.has(deviceId) && (now < jailedDevices.get(deviceId)));
+  const isFpDevJailed = Boolean(deviceFp && jailedDevices.has(deviceFp) && (now < jailedDevices.get(deviceFp)));
+  const isDeviceJailed = isCookieDevJailed || isFpDevJailed;
+  const activeDeviceKey =
+    isFpDevJailed && (!isCookieDevJailed || Number(jailedDevices.get(deviceFp) || 0) >= Number(jailedDevices.get(deviceId) || 0))
+      ? deviceFp
+      : deviceId;
 
   if (isIpJailed || isDeviceJailed) {
     const ipUnjail = isIpJailed ? Number(jailedIps.get(ip) || 0) : 0;
-    const devUnjail = isDeviceJailed ? Number(jailedDevices.get(deviceId) || 0) : 0;
+    const devUnjail = isDeviceJailed ? Number(jailedDevices.get(activeDeviceKey) || 0) : 0;
     const useDevice = isDeviceJailed && (!isIpJailed || devUnjail >= ipUnjail);
     const unjailTime = useDevice ? devUnjail : ipUnjail;
-    const details = (useDevice ? jailedDevicesDetails.get(deviceId) : jailedIpsDetails.get(ip)) || {};
+    const details = (useDevice ? jailedDevicesDetails.get(activeDeviceKey) : jailedIpsDetails.get(ip)) || {};
     const remainingSec = Math.max(1, Math.ceil((unjailTime - now) / 1000));
     const reasonStr = details.reason || "Security violation detected";
     const incidentId = details.incidentId || `FSM-SEC-${Math.floor(100000 + Math.random() * 900000)}`;

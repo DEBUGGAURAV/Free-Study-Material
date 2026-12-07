@@ -354,15 +354,24 @@ router.post("/tamper-alert", apiLimiter, async (req, res) => {
         .trim()
         .replace(/[^a-zA-Z0-9._-]/g, "")
         .slice(0, 128);
+      const rawDeviceFp = String(req.headers["x-device-fp"] || "")
+        .trim()
+        .replace(/[^a-zA-Z0-9._-]/g, "")
+        .slice(0, 64);
 
-      // Device is quarantined for full 24 hours
+      // Device + Hardware Fingerprint are quarantined together for 24 hours (survives Incognito / cookie clear)
+      const tamperReason = `Repeated client script tampering: 3 strikes exceeded (${fullUser.name})`;
       if (rawDeviceId) {
-        jailSpecificDevice(rawDeviceId, `Repeated client script tampering: 3 strikes exceeded (${fullUser.name})`, 24 * 60 * 60 * 1000, incidentId, clientIp);
+        jailSpecificDevice(rawDeviceId, tamperReason, 24 * 60 * 60 * 1000, incidentId, clientIp);
+      }
+      if (rawDeviceFp && rawDeviceFp !== rawDeviceId) {
+        jailSpecificDevice(rawDeviceFp, tamperReason, 24 * 60 * 60 * 1000, incidentId, clientIp);
       }
 
+      const actorKey = rawDeviceFp || rawDeviceId || strikeKey;
       const escRec = ipTamperEscalation.get(clientIp) || { events: [], lastAt: 0 };
       const recentEvents = escRec.events.filter((ev) => now - ev.ts < IP_ESCALATION_WINDOW_MS);
-      recentEvents.push({ actor: rawDeviceId || strikeKey, ts: now });
+      recentEvents.push({ actor: actorKey, ts: now });
       if (ipTamperEscalation.size > 5000) {
         const oldestIp = ipTamperEscalation.keys().next().value;
         if (oldestIp) ipTamperEscalation.delete(oldestIp);
@@ -370,14 +379,14 @@ router.post("/tamper-alert", apiLimiter, async (req, res) => {
       ipTamperEscalation.set(clientIp, { events: recentEvents, lastAt: now });
 
       const distinctActors = new Set(recentEvents.map((ev) => ev.actor)).size;
-      const shouldJailIp = !rawDeviceId || distinctActors >= 2 || recentEvents.length >= 3;
+      const shouldJailIp = (!rawDeviceId && !rawDeviceFp) || distinctActors >= 2 || recentEvents.length >= 3;
       if (shouldJailIp) {
-        const ipReason = !rawDeviceId
+        const ipReason = (!rawDeviceId && !rawDeviceFp)
           ? `Repeated client script tampering without device fingerprint (${fullUser.name} • ${fullUser.email || clientIp})`
           : `Multi-attack tampering surge from same IP (${distinctActors} devices / ${recentEvents.length} bans in 15m)`;
-        jailSpecificIp(clientIp, ipReason, 60 * 60 * 1000, incidentId, rawDeviceId);
+        jailSpecificIp(clientIp, ipReason, 60 * 60 * 1000, incidentId, rawDeviceId || rawDeviceFp);
       } else {
-        console.log(`[ANTI-TAMPER] 🛡️ Device ${rawDeviceId} jailed for 24h; shared IP ${clientIp} kept open for other Wi-Fi students (${recentEvents.length}/3 IP escalation).`);
+        console.log(`[ANTI-TAMPER] 🛡️ Device/FP ${actorKey} jailed for 24h; shared IP ${clientIp} kept open for other Wi-Fi students (${recentEvents.length}/3 IP escalation).`);
       }
 
       // D. Dispatch Critical Ban Alert to Telegram Supergroup Topic 6
