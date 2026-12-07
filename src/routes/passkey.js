@@ -120,7 +120,18 @@ function isTrustedPasskeyOrigin(candidateOrigin) {
     const url = new URL(candidateOrigin);
     const host = url.hostname.toLowerCase();
     if (host === "localhost" || host === "127.0.0.1") return true;
-    if (host.endsWith(".pages.dev") || host.endsWith(".onrender.com") || host.endsWith(".workers.dev")) return true;
+    if (
+      host === "freestudymaterial.pages.dev" ||
+      host.endsWith(".freestudymaterial.pages.dev") ||
+      host === "freestudymaterial.onrender.com" ||
+      host === "freestudymaterial1.onrender.com" ||
+      host === "freestudymaterial2.onrender.com" ||
+      host === "fsm-edge.jnplotus.workers.dev" ||
+      host === "fsm-chat-edge.jnplotus.workers.dev" ||
+      host === "fsm-ai-edge.jnplotus.workers.dev"
+    ) {
+      return true;
+    }
     const configuredSite = getSiteUrl();
     if (configuredSite) {
       try {
@@ -490,17 +501,12 @@ router.post("/register-verify", authenticateToken, async (req, res) => {
           { merge: true }
         );
 
-        if (isAdmin) {
+        const adminEnvEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
+        if (isAdmin && (effectiveUserId === "admin-root" || (adminEnvEmail && email.toLowerCase().trim() === adminEnvEmail))) {
           await db.collection("users").doc("admin-root").set(
             { passkeys: updatedPasskeys, hasPasskey: true, updatedAt: new Date().toISOString() },
             { merge: true }
           ).catch(() => {});
-          if (effectiveUserId !== "am5wbG90dXNAZ21haWwuY29t") {
-            await db.collection("users").doc("am5wbG90dXNAZ21haWwuY29t").set(
-              { passkeys: updatedPasskeys, hasPasskey: true, updatedAt: new Date().toISOString() },
-              { merge: true }
-            ).catch(() => {});
-          }
         }
 
         await db.collection("passkeys").doc(newPasskey.id).set({
@@ -693,13 +699,16 @@ router.post("/login-verify", authLimiter, async (req, res) => {
 
     const challengeKey = `auth_${challenge}`;
     let stored = passkeyChallenges.get(challengeKey);
+    const tokenCandidate = challengeToken || req.cookies?.fsm_pk_ch || "";
     if (stored) {
-      // Clean up one-time local challenge immediately
+      // Clean up one-time local challenge AND burn any paired HMAC challengeToken immediately to prevent replay
       passkeyChallenges.delete(challengeKey);
+      if (tokenCandidate) {
+        consumePasskeyChallengeToken(tokenCandidate, "pk_auth");
+      }
     }
     // Cross-node fallback: verify stateless HMAC challengeToken (body or HttpOnly cookie) when verify hits another Render node
     if (!stored || stored.expiresAt < Date.now()) {
-      const tokenCandidate = challengeToken || req.cookies?.fsm_pk_ch || "";
       const decoded = consumePasskeyChallengeToken(tokenCandidate, "pk_auth");
       if (decoded && decoded.challenge === challenge) {
         stored = {

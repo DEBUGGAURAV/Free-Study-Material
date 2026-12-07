@@ -348,9 +348,10 @@ router.post("/tamper-alert", apiLimiter, async (req, res) => {
 
       // C. Dual-Key Detention: 24h Device Quarantine; Shared-Wi-Fi IP stays open for other students
       // unless deviceId is missing OR repeated/multi-device attacks originate from the same IP.
-      // 🛡️ SECURITY FIX: Only quarantine caller's own cookie/header deviceId (ignore arbitrary body-supplied deviceIds)
+      // 🛡️ SECURITY FIX: Never quarantine arbitrary unauthenticated header deviceIds (prevents framing other devices)
       const incidentId = `FSM-SEC-${Math.floor(100000 + Math.random() * 900000)}`;
-      const rawDeviceId = String(req.cookies?.fsm_device_id || req.headers["x-device-id"] || "")
+      const trustedCookieDevice = req.cookies?.fsm_device_id ? String(req.cookies.fsm_device_id) : "";
+      const rawDeviceId = (trustedCookieDevice || (authUser ? String(req.headers["x-device-id"] || "") : ""))
         .trim()
         .replace(/[^a-zA-Z0-9._-]/g, "")
         .slice(0, 128);

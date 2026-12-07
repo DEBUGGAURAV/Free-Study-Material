@@ -38,14 +38,52 @@ function applyCors(headers, req) {
   headers.set("Access-Control-Max-Age", "86400");
 }
 
-function hasValidAuthCredential(request, url) {
+async function verifyJwtHs256(token, secret) {
+  if (!token || !secret) return null;
+  try {
+    const parts = String(token).trim().split(".");
+    if (parts.length !== 3) return null;
+    const [hB64, pB64, sB64] = parts;
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    const sigStr = atob(sB64.replace(/-/g, "+").replace(/_/g, "/"));
+    const sigBytes = new Uint8Array(sigStr.length);
+    for (let i = 0; i < sigStr.length; i++) sigBytes[i] = sigStr.charCodeAt(i);
+    const ok = await crypto.subtle.verify("HMAC", key, sigBytes, enc.encode(`${hB64}.${pB64}`));
+    if (!ok) return null;
+    const payload = JSON.parse(atob(pB64.replace(/-/g, "+").replace(/_/g, "/")));
+    if (payload?.exp && Date.now() / 1000 > payload.exp) return null;
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function hasValidAuthCredential(request, url, env) {
   const auth = (request.headers.get("Authorization") || "").trim();
   const cookie = request.headers.get("Cookie") || "";
   const qToken = (url.searchParams.get("token") || url.searchParams.get("ticket") || "").trim();
-  const hasJwtBearer = /^Bearer\s+[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(auth);
-  const hasSessionCookie = /(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=[^;\s]+/.test(cookie);
-  const hasValidQueryToken = Boolean(qToken && qToken.length >= 16 && qToken !== "null" && qToken !== "undefined");
-  return hasJwtBearer || hasSessionCookie || hasValidQueryToken;
+  const bearerMatch = auth.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i);
+  const cookieMatch = cookie.match(/(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=([^;\s]+)/);
+  const jwtCandidate = bearerMatch?.[1] || cookieMatch?.[1] || (qToken.includes(".") ? qToken : null);
+
+  const jwtSecret = (env?.JWT_SECRET || "").trim();
+  if (jwtSecret && jwtCandidate) {
+    const payload = await verifyJwtHs256(jwtCandidate, jwtSecret);
+    return Boolean(payload && (payload.id || payload.email));
+  }
+  if (!jwtSecret) {
+    // When JWT_SECRET is not bound at edge, still require strong credential shape before forwarding to origin WS verifier
+    const hasValidQueryToken = Boolean(qToken && qToken.length >= 16 && qToken !== "null" && qToken !== "undefined");
+    return Boolean(bearerMatch || cookieMatch || hasValidQueryToken);
+  }
+  return false;
 }
 
 const failedOrigins = new Map();
@@ -110,7 +148,7 @@ export default {
           { status: 403, headers }
         );
       }
-      if (!hasValidAuthCredential(request, url)) {
+      if (!(await hasValidAuthCredential(request, url, env))) {
         const headers = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
         applyCors(headers, request);
         return new Response(

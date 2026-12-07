@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const { p2pLimiter, getClientIp } = require("../middleware/rateLimit");
+const { authenticateToken } = require("../middleware/auth");
 
 // Apply rate limiting across all P2P Mesh & AirDrop signaling endpoints
 router.use(p2pLimiter);
@@ -211,8 +212,11 @@ router.post("/signal", (req, res) => {
  * GET /api/p2p/signals/:peerId
  * Polls pending signaling messages for a peer
  */
-router.get("/signals/:peerId", (req, res) => {
+router.get("/signals/:peerId", authenticateToken, (req, res) => {
   try {
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({ success: false, message: "Authentication required for P2P signaling" });
+    }
     const peerId = String(req.params.peerId || "").slice(0, 100);
     const signals = signalQueue.get(peerId) || [];
     signalQueue.delete(peerId); // Cleanly flush and remove map key to prevent empty array memory leak
@@ -243,15 +247,21 @@ setInterval(() => {
  * POST /api/p2p/airdrop/offer
  * Sender registers WebRTC offer with pairing code
  */
-router.post("/airdrop/offer", (req, res) => {
+router.post("/airdrop/offer", authenticateToken, (req, res) => {
   try {
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({ success: false, message: "Authentication required for Campus AirDrop" });
+    }
     const { code, offerToken, note } = req.body || {};
     if (!code || !offerToken || typeof offerToken !== "string") {
       return res.status(400).json({ success: false, message: "Valid pairing code and offerToken are required" });
     }
     const cleanCode = String(code).trim().toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
-    if (cleanCode.length < 3) {
-      return res.status(400).json({ success: false, message: "Pairing code must be at least 3 characters" });
+    if (cleanCode.length < 4) {
+      return res.status(400).json({ success: false, message: "Pairing code must be at least 4 characters" });
+    }
+    if (airdropSessions.has(cleanCode)) {
+      return res.status(409).json({ success: false, message: "Pairing code already active; generate a fresh code" });
     }
     if (offerToken.length > 8192) {
       return res.status(400).json({ success: false, message: "offerToken exceeds permitted length" });

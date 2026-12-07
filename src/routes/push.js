@@ -36,11 +36,14 @@ router.get("/vapid-key", async (req, res) => {
 // 2. Subscribe current browser/device PushSubscription
 router.post("/subscribe", authenticateToken, async (req, res) => {
   try {
-    const subscription = req.body?.subscription || req.body;
     const user = req.user;
+    if (!user || !user.id) {
+      return res.status(401).json({ success: false, message: "Authentication required to subscribe push notifications." });
+    }
+    const subscription = req.body?.subscription || req.body;
     const result = await subscribeDevice(subscription, {
-      userId: user?.id || null,
-      userEmail: user?.email || null,
+      userId: user.id,
+      userEmail: user.email || null,
       userAgent: req.headers?.["user-agent"] || "",
     });
     return res.status(201).json({
@@ -54,8 +57,11 @@ router.post("/subscribe", authenticateToken, async (req, res) => {
 });
 
 // 3. Unsubscribe browser/device
-router.post("/unsubscribe", async (req, res) => {
+router.post("/unsubscribe", authenticateToken, async (req, res) => {
   try {
+    if (!req.user || !req.user.id) {
+      return res.status(401).json({ success: false, message: "Authentication required to unsubscribe push notifications." });
+    }
     const endpoint = String(req.body?.endpoint || req.body?.subscription?.endpoint || "").trim();
     if (!endpoint || endpoint.length > 1024 || !endpoint.startsWith("https://")) {
       return res.status(400).json({ success: false, message: "Valid HTTPS push subscription endpoint is required." });

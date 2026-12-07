@@ -167,6 +167,34 @@ async function subscribeDevice(subscription, meta = {}) {
     throw new Error("Invalid browser PushSubscription object");
   }
 
+  let parsedEndpoint;
+  try {
+    parsedEndpoint = new URL(subscription.endpoint);
+  } catch (_) {
+    throw new Error("Invalid push endpoint URL");
+  }
+  const epHost = parsedEndpoint.hostname.toLowerCase();
+  const isPrivateOrLocal =
+    epHost === "localhost" ||
+    epHost === "::1" ||
+    epHost === "[::1]" ||
+    /^127\./.test(epHost) ||
+    /^10\./.test(epHost) ||
+    /^192\.168\./.test(epHost) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(epHost) ||
+    /^169\.254\./.test(epHost) ||
+    /^(fc|fd|fe80)/i.test(epHost);
+  const allowedPushDomain =
+    epHost === "fcm.googleapis.com" ||
+    epHost.endsWith(".googleapis.com") ||
+    epHost.endsWith(".push.services.mozilla.com") ||
+    epHost === "web.push.apple.com" ||
+    epHost.endsWith(".push.apple.com") ||
+    epHost.endsWith(".notify.windows.com");
+  if (parsedEndpoint.protocol !== "https:" || (parsedEndpoint.port && parsedEndpoint.port !== "443") || isPrivateOrLocal || !allowedPushDomain) {
+    throw new Error("Unsupported or unsafe Web Push endpoint host");
+  }
+
   await ensureVapidKeys();
   const id = hashEndpoint(subscription.endpoint);
   const now = new Date().toISOString();

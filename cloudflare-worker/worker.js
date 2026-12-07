@@ -39,13 +39,53 @@ function applyCors(headers, req) {
   headers.set('Access-Control-Max-Age', '86400');
 }
 
-// 🛡️ Shared strict auth-credential detector (3-part JWT Bearer OR valid session cookie)
-function hasStrongSessionCredential(request) {
+// 🛡️ Web Crypto HS256 JWT Signature Verifier (Edge zero-dependency)
+async function verifyJwtHs256(token, secret) {
+  if (!token || !secret) return null;
+  try {
+    const parts = String(token).trim().split('.');
+    if (parts.length !== 3) return null;
+    const [hB64, pB64, sB64] = parts;
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      enc.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const sigStr = atob(sB64.replace(/-/g, '+').replace(/_/g, '/'));
+    const sigBytes = new Uint8Array(sigStr.length);
+    for (let i = 0; i < sigStr.length; i++) sigBytes[i] = sigStr.charCodeAt(i);
+    const ok = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(`${hB64}.${pB64}`));
+    if (!ok) return null;
+    const payload = JSON.parse(atob(pB64.replace(/-/g, '+').replace(/_/g, '/')));
+    if (payload?.exp && Date.now() / 1000 > payload.exp) return null;
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
+function extractCredentialJwt(request) {
   const auth = (request.headers.get('Authorization') || '').trim();
+  const bearerMatch = auth.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i);
+  if (bearerMatch) return bearerMatch[1];
   const cookie = request.headers.get('Cookie') || '';
-  const hasJwtBearer = /^Bearer\s+[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(auth);
-  const hasSessionCookie = /(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=[^;\s]+/.test(cookie);
-  return hasJwtBearer || hasSessionCookie;
+  const cookieMatch = cookie.match(/(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=([^;\s]+)/);
+  return cookieMatch ? cookieMatch[1] : null;
+}
+
+// 🛡️ Shared strict auth-credential detector (Cryptographic HS256 when JWT_SECRET bound)
+async function hasStrongSessionCredential(request, env) {
+  const token = extractCredentialJwt(request);
+  if (!token) return false;
+  const jwtSecret = (env?.JWT_SECRET || '').trim();
+  if (jwtSecret) {
+    const payload = await verifyJwtHs256(token, jwtSecret);
+    return Boolean(payload && (payload.id || payload.email));
+  }
+  return false;
 }
 
 // 🛡️ Detect intentional HTTP 503 Maintenance Lockdown so Worker NEVER fails over or serves cached PDFs!
@@ -67,22 +107,25 @@ async function isMaintenanceLockResponse(res) {
 }
 
 // 🛡️ Prevent unauthenticated Cache-Busting DoS via public GET ?purge=1, PURGE, or DELETE
-function isAuthorizedPurgeRequest(request, env) {
+async function isAuthorizedPurgeRequest(request, env) {
   const configuredSecret = (env?.CF_WORKER_SECRET || '').trim();
   const providedSecret = (
     request.headers.get('X-Worker-Secret') ||
     request.headers.get('X-Worker-Signature') ||
     ''
   ).trim();
-  if (configuredSecret) {
-    if (providedSecret && providedSecret === configuredSecret) return true;
-    return hasStrongSessionCredential(request);
+  if (configuredSecret && providedSecret && providedSecret === configuredSecret) {
+    return true;
   }
-  return Boolean(
-    request.method === 'PURGE' ||
-    hasStrongSessionCredential(request) ||
-    request.headers.get('X-Cluster-Sync') === '1'
-  );
+  const jwtSecret = (env?.JWT_SECRET || '').trim();
+  if (jwtSecret) {
+    const token = extractCredentialJwt(request);
+    const payload = await verifyJwtHs256(token, jwtSecret);
+    if (payload && ['admin', 'half_admin', 'sub_admin'].includes(payload.role)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // 🌐 In-Memory Origin Health & Auto-Cascade Cooldown Tracker across Edge executions (25s)
@@ -281,7 +324,7 @@ export default {
     // 2.5. 🤖 Zero-Server-CPU Academic AI Edge Proxy: /api/ai/ask
     // 🛡️ STRICT LOGIN GATE: Require valid JWT Bearer or session cookie before burning AI keys
     if (url.pathname === '/api/ai/ask' && request.method === 'POST') {
-      if (!hasStrongSessionCredential(request)) {
+      if (!(await hasStrongSessionCredential(request, env))) {
         const unauthHeaders = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
         applyCors(unauthHeaders, request);
         return new Response(JSON.stringify({
@@ -406,7 +449,7 @@ export default {
 
       // Handle Explicit Edge Cache Purge Request (Auth-gated to block public cache-busting DoS)
       if (request.method === 'PURGE' || request.method === 'DELETE' || url.searchParams.get('purge') === '1') {
-        if (!isAuthorizedPurgeRequest(request, env)) {
+        if (!(await isAuthorizedPurgeRequest(request, env))) {
           if (request.method === 'PURGE' || request.method === 'DELETE') {
             const denyHeaders = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             applyCors(denyHeaders, request);
@@ -844,7 +887,7 @@ export default {
       const catalogCacheKey = new Request(cleanCatalogUrl.toString(), { method: 'GET' });
 
       if (request.method === 'PURGE' || url.searchParams.get('purge') === '1') {
-        if (!isAuthorizedPurgeRequest(request, env)) {
+        if (!(await isAuthorizedPurgeRequest(request, env))) {
           if (request.method === 'PURGE') {
             const denyHeaders = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
             applyCors(denyHeaders, request);

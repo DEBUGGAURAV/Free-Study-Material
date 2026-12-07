@@ -772,9 +772,31 @@ export default {
       }
     }
 
-    // Fast Edge Handwritten OCR endpoint: /api/ai/ocr-handwriting
+    // Fast Edge Handwritten OCR endpoint: /api/ai/ocr-handwriting (Authenticated)
     if (url.pathname === "/api/ai/ocr-handwriting" && request.method === "POST") {
       try {
+        const jwtSecret = (env?.JWT_SECRET || "").trim();
+        const authHeader = (request.headers.get("Authorization") || "").trim();
+        const tokenMatch = authHeader.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i);
+        let ocrUser = null;
+        if (jwtSecret && tokenMatch) {
+          try {
+            const [hB64, pB64, sB64] = tokenMatch[1].split(".");
+            const enc = new TextEncoder();
+            const key = await crypto.subtle.importKey("raw", enc.encode(jwtSecret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+            const sigStr = atob(sB64.replace(/-/g, "+").replace(/_/g, "/"));
+            const sigBytes = new Uint8Array(sigStr.length);
+            for (let i = 0; i < sigStr.length; i++) sigBytes[i] = sigStr.charCodeAt(i);
+            const ok = await crypto.subtle.verify("HMAC", key, sigBytes, enc.encode(`${hB64}.${pB64}`));
+            if (ok) {
+              const p = JSON.parse(atob(pB64.replace(/-/g, "+").replace(/_/g, "/")));
+              if (!p?.exp || Date.now() / 1000 <= p.exp) ocrUser = p;
+            }
+          } catch (_) {}
+        }
+        if (!ocrUser) {
+          throw new Error("Fall through to authenticated origin when JWT_SECRET missing or unverified");
+        }
         const cloned = request.clone();
         const body = await cloned.json();
         if (body?.imageBase64) {
@@ -819,7 +841,7 @@ export default {
           }
         }
       } catch (_) {
-        // Fall through to Render origin if edge keys missing
+        // Fall through to Render origin if edge JWT_SECRET or keys missing
       }
     }
 
@@ -834,17 +856,23 @@ export default {
         const body = await clonedAiReq.json();
         const { query, context, imageBase64, imageMimeType, noteId, subject } = body;
 
-        let user = body?.user || null;
-        if (!user) {
-          const authHeader = request.headers.get("Authorization") || "";
-          if (authHeader.startsWith("Bearer ")) {
-            try {
-              const jwtPart = authHeader.split(" ")[1]?.split(".")[1];
-              if (jwtPart) {
-                const b64 = jwtPart.replace(/-/g, "+").replace(/_/g, "/");
-                const jsonStr = atob(b64);
-                const decoded = JSON.parse(jsonStr);
-                if (decoded && (decoded.id || decoded.email)) {
+        let user = null;
+        const jwtSecret = (env?.JWT_SECRET || "").trim();
+        const authHeader = request.headers.get("Authorization") || "";
+        if (jwtSecret && authHeader.startsWith("Bearer ")) {
+          try {
+            const parts = authHeader.split(" ")[1]?.split(".");
+            if (parts && parts.length === 3) {
+              const [hB64, pB64, sB64] = parts;
+              const enc = new TextEncoder();
+              const key = await crypto.subtle.importKey("raw", enc.encode(jwtSecret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+              const sigStr = atob(sB64.replace(/-/g, "+").replace(/_/g, "/"));
+              const sigBytes = new Uint8Array(sigStr.length);
+              for (let i = 0; i < sigStr.length; i++) sigBytes[i] = sigStr.charCodeAt(i);
+              const ok = await crypto.subtle.verify("HMAC", key, sigBytes, enc.encode(`${hB64}.${pB64}`));
+              if (ok) {
+                const decoded = JSON.parse(atob(pB64.replace(/-/g, "+").replace(/_/g, "/")));
+                if (decoded && (!decoded.exp || Date.now() / 1000 <= decoded.exp) && (decoded.id || decoded.email)) {
                   user = {
                     id: decoded.id,
                     name: decoded.name || decoded.userName || "Student Scholar",
@@ -853,8 +881,8 @@ export default {
                   };
                 }
               }
-            } catch (_) {}
-          }
+            }
+          } catch (_) {}
         }
 
         if (!user) {

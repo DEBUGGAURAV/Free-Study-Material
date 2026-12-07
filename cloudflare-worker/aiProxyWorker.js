@@ -113,12 +113,44 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function hasAiAuthCredential(request) {
+async function verifyJwtHs256(token, secret) {
+  if (!token || !secret) return null;
+  try {
+    const parts = String(token).trim().split(".");
+    if (parts.length !== 3) return null;
+    const [hB64, pB64, sB64] = parts;
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      "raw",
+      enc.encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    const sigStr = atob(sB64.replace(/-/g, "+").replace(/_/g, "/"));
+    const sigBytes = new Uint8Array(sigStr.length);
+    for (let i = 0; i < sigStr.length; i++) sigBytes[i] = sigStr.charCodeAt(i);
+    const ok = await crypto.subtle.verify("HMAC", key, sigBytes, enc.encode(`${hB64}.${pB64}`));
+    if (!ok) return null;
+    const payload = JSON.parse(atob(pB64.replace(/-/g, "+").replace(/_/g, "/")));
+    if (payload?.exp && Date.now() / 1000 > payload.exp) return null;
+    return payload;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function hasAiAuthCredential(request, env) {
   const auth = (request.headers.get("Authorization") || "").trim();
   const cookie = request.headers.get("Cookie") || "";
-  const hasJwtBearer = /^Bearer\s+[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/i.test(auth);
-  const hasSessionCookie = /(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=[^;\s]+/.test(cookie);
-  return hasJwtBearer || hasSessionCookie;
+  const bearerMatch = auth.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i);
+  const cookieMatch = cookie.match(/(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=([^;\s]+)/);
+  const token = bearerMatch?.[1] || cookieMatch?.[1] || null;
+  if (!token) return false;
+  const jwtSecret = (env?.JWT_SECRET || "").trim();
+  if (!jwtSecret) return false;
+  const payload = await verifyJwtHs256(token, jwtSecret);
+  return Boolean(payload && (payload.id || payload.email));
 }
 
 function hashClientIdentifier(str) {
@@ -710,7 +742,7 @@ export default {
 
     // Fast Edge Handwritten OCR endpoint: /api/ai/ocr-handwriting
     if (url.pathname === "/api/ai/ocr-handwriting" && request.method === "POST") {
-      if (!hasAiAuthCredential(request)) {
+      if (!(await hasAiAuthCredential(request, env))) {
         const unauthHeaders = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
         applyCors(unauthHeaders, request);
         return new Response(
@@ -781,7 +813,7 @@ export default {
       request.method === "POST";
 
     if (isAiEndpoint) {
-      if (!hasAiAuthCredential(request)) {
+      if (!(await hasAiAuthCredential(request, env))) {
         const unauthHeaders = new Headers({ "Content-Type": "application/json", "Cache-Control": "no-store" });
         applyCors(unauthHeaders, request);
         return new Response(
