@@ -1,4 +1,7 @@
 import "./utils/safariCompat";
+import { initAntiTamperDefense } from "./utils/antiTamperDefense";
+initAntiTamperDefense();
+
 import React from "react";
 import ReactDOM from "react-dom/client";
 import AdminPortalApp from "./AdminPortalApp";

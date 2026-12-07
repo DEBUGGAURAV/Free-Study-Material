@@ -590,6 +590,21 @@
             }
           }
         } catch (_e) {}
+
+        document.addEventListener("contextmenu", function (e) { e.preventDefault(); }, true);
+        document.addEventListener("keydown", function (e) {
+          var k = String(e.key || "").toUpperCase();
+          var mod = e.ctrlKey || e.metaKey;
+          if (
+            k === "F12" || e.keyCode === 123 ||
+            (mod && e.shiftKey && (k === "I" || k === "J" || k === "C" || k === "K")) ||
+            (mod && e.altKey && (k === "I" || k === "J" || k === "C" || k === "U")) ||
+            (mod && !e.shiftKey && k === "U")
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }, true);
       })();
     </script>
   </body>
