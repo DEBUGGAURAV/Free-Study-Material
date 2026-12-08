@@ -1219,8 +1219,9 @@ async function sendTelegramAuthNotice({
         }
       }
 
+      const resolvedRegName = user.userInputName || user.name || user.tgName || (user.email ? String(user.email).split("@")[0] : "Student");
       caption = `🟢 <b>Free Study Material — New Student Registration</b>\n\n` +
-        `👤 <b>Student Name:</b> <code>${escapeTgHtml(user.name || "Scholar")}</code>\n` +
+        `👤 <b>Student Name:</b> <code>${escapeTgHtml(resolvedRegName)}</code>\n` +
         (user.userInputName && user.userInputName !== user.name ? `📝 <b>Manual Input Name:</b> <code>${escapeTgHtml(user.userInputName)}</code>\n` : "") +
         `📧 <b>Email Address:</b> <code>${escapeTgHtml(user.email || "N/A")}</code>\n` +
         `📱 <b>Mobile Number:</b> <code>${escapeTgHtml(user.mobile || user.newMobile || "N/A")}</code>\n` +

@@ -240,6 +240,7 @@ export default function AuthModal({
   // Google Sign-In & Onboarding State
   const [googleUser, setGoogleUser] = useState(null);
   const [isGoogleOnboarding, setIsGoogleOnboarding] = useState(false);
+  const [googleName, setGoogleName] = useState("");
   const [googleMobile, setGoogleMobile] = useState("");
   const [googleCollege, setGoogleCollege] = useState("");
   const [googleYear, setGoogleYear] = useState("1st Year");
@@ -511,6 +512,7 @@ export default function AuthModal({
 
     setIsGoogleOnboarding(false);
     setGoogleUser(null);
+    setGoogleName("");
     setGoogleMobile("");
     setGoogleCollege("");
     setGoogleYear("1st Year");
@@ -719,7 +721,10 @@ export default function AuthModal({
             if (!gUser.email && decoded?.email) gUser.email = decoded.email;
           } catch (_) {}
         }
-        setGoogleUser(gUser);
+        const rawGName = String(gUser.name || "").trim();
+        const safeGName = /^(student|guest)?\s*scholar$/i.test(rawGName) ? "" : rawGName;
+        setGoogleName(safeGName);
+        setGoogleUser({ ...gUser, name: safeGName });
         setIsGoogleOnboarding(true);
         setTab("signin");
         setSuccessMsg("Google account verified! Please enter your mobile number and college to finish registration.");
@@ -942,9 +947,13 @@ export default function AuthModal({
   // Complete Google Student Profile
   const handleCompleteGoogleProfile = async (e) => {
     e.preventDefault();
+    const cleanName = String(googleName || googleUser?.name || "").trim();
     const cleanMobile = googleMobile.trim();
     const cleanCollege = googleCollege.trim();
 
+    if (!cleanName || /^(student|guest)?\s*scholar$/i.test(cleanName)) {
+      return setFormError("Full Name is mandatory.", "googleName");
+    }
     if (!cleanMobile || cleanMobile.length < 10) {
       return setFormError("Please enter a valid 10-digit mobile number.", "googleMobile");
     }
@@ -958,7 +967,7 @@ export default function AuthModal({
     try {
       const res = await api.googleCompleteProfile({
         email: googleUser.email,
-        name: googleUser.name,
+        name: cleanName,
         mobile: cleanMobile,
         college: cleanCollege,
         year: googleYear,
@@ -1825,6 +1834,24 @@ export default function AuthModal({
                 </span>
               </div>
 
+              <div className="form-group" id="field-group-googleName">
+                <label className="form-label">Full Name *</label>
+                <FieldNotice fieldKey="googleName" />
+                <input
+                  id="input-googleName"
+                  type="text"
+                  className="form-input"
+                  style={fieldErrors.googleName ? { borderColor: "#f43f5e", boxShadow: "0 0 0 1px #f43f5e" } : {}}
+                  placeholder="Enter your full name"
+                  value={googleName}
+                  onChange={(e) => {
+                    setGoogleName(e.target.value);
+                    clearFieldError("googleName");
+                  }}
+                  required
+                />
+              </div>
+
               <div className="form-group" id="field-group-googleMobile">
                 <label className="form-label">Mobile Number * (10 Digits)</label>
                 <FieldNotice fieldKey="googleMobile" />
@@ -1888,7 +1915,7 @@ export default function AuthModal({
               <button
                 type="submit"
                 className="btn-primary"
-                disabled={loading || googleMobile.length < 10 || !googleCollege.trim()}
+                disabled={loading || !googleName.trim() || googleMobile.length < 10 || !googleCollege.trim()}
                 style={{ width: "100%", justifyContent: "center", marginTop: "16px", background: "linear-gradient(135deg, #4285f4, #06b6d4)" }}
               >
                 {loading ? (

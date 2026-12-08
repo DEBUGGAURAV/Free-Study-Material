@@ -223,6 +223,21 @@ function rejectIfMaintenanceActive(res, actionLabel = "This action") {
  * Initializes a student registration session for Telegram Bot verification.
  * NO email is sent via Brevo (saves transactional email quota).
  */
+function isPlaceholderScholarName(val) {
+  return /^(student|guest)?\s*scholar$/i.test(String(val || "").trim());
+}
+
+function deriveNameFromEmail(email) {
+  const local = String(email || "").split("@")[0].replace(/[0-9._-]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!local || local.length < 2) return "Student";
+  return local
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+    .join(" ");
+}
+
 router.post("/register-telegram-initiate", authLimiter, async (req, res) => {
   if (rejectIfMaintenanceActive(res, "Student registration")) return;
   try {
@@ -323,12 +338,16 @@ router.post("/register-telegram-verify", authLimiter, async (req, res) => {
 
     const cleanMobile = String(verification.data.mobile || req.body.mobile || "").trim();
     const cleanEmail = String(req.body.email || verification.data.email || "").trim().toLowerCase();
-    const rawName = String(req.body.name || verification.data.name || "Scholar").trim();
+    const tgName = verification.data.tgName || null;
+    const tgDetails = verification.data.tgDetails || null;
+    const candidateName = String(req.body.name || verification.data.name || "").trim();
+    const rawName = (candidateName && !isPlaceholderScholarName(candidateName))
+      ? candidateName
+      : (tgName || deriveNameFromEmail(cleanEmail));
+
     const cleanCollege = String(req.body.college || verification.data.college || "Academic Institute").trim();
     const cleanYear = String(req.body.year || verification.data.year || "1st Year").trim();
     const studentPassword = req.body.password || verification.data.password || "";
-    const tgName = verification.data.tgName || null;
-    const tgDetails = verification.data.tgDetails || null;
 
     if (!cleanEmail) {
       return res.status(400).json({ success: false, message: "E-mail address is required to complete registration.", field: "email" });
@@ -431,7 +450,7 @@ router.post("/register-telegram-verify", authLimiter, async (req, res) => {
         id: userId,
         role: payload.role,
         name: newUser.name,
-        userInputName: rawName || newUser.userInputName || "Scholar",
+        userInputName: rawName || newUser.userInputName || deriveNameFromEmail(newUser.email),
         telegramName: tgName,
         email: newUser.email,
         mobile: newUser.mobile,
@@ -1187,7 +1206,7 @@ router.post("/google", authLimiter, async (req, res) => {
           const audValid = !expectedGoogleClientId || tokenData.aud === expectedGoogleClientId || tokenData.azp === expectedGoogleClientId;
           if (tokenData.email && emailVerified && audValid) {
             verifiedEmail = tokenData.email.trim().toLowerCase();
-            verifiedName = tokenData.name || tokenData.given_name || "Scholar";
+            verifiedName = tokenData.name || tokenData.given_name || "";
             verifiedPicture = tokenData.picture || "";
           }
         }
@@ -1196,22 +1215,24 @@ router.post("/google", authLimiter, async (req, res) => {
 
     // 2. ACCESS TOKEN VERIFICATION: Always validate via Google tokeninfo / userinfo (never trust raw req.body.email)
     const aToken = req.body.accessToken || req.body.access_token;
-    if (!verifiedEmail && aToken && typeof aToken === "string" && aToken.trim().length >= 20) {
-      try {
-        const tRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(aToken)}`, {
-          signal: AbortSignal.timeout(7000),
-        });
-        if (tRes.ok) {
-          const tData = await tRes.json();
-          const emailVerified = tData.email_verified === true || tData.email_verified === "true";
-          const audValid = !expectedGoogleClientId || !tData.aud || tData.aud === expectedGoogleClientId || tData.azp === expectedGoogleClientId;
-          if (tData.email && emailVerified && audValid) {
-            verifiedEmail = tData.email.trim().toLowerCase();
-          }
-        }
-      } catch (_) {}
-
+    if ((!verifiedEmail || !verifiedName) && aToken && typeof aToken === "string" && aToken.trim().length >= 20) {
       if (!verifiedEmail) {
+        try {
+          const tRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(aToken)}`, {
+            signal: AbortSignal.timeout(7000),
+          });
+          if (tRes.ok) {
+            const tData = await tRes.json();
+            const emailVerified = tData.email_verified === true || tData.email_verified === "true";
+            const audValid = !expectedGoogleClientId || !tData.aud || tData.aud === expectedGoogleClientId || tData.azp === expectedGoogleClientId;
+            if (tData.email && emailVerified && audValid) {
+              verifiedEmail = tData.email.trim().toLowerCase();
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (!verifiedEmail || !verifiedName) {
         try {
           const userRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
             headers: { Authorization: `Bearer ${aToken}` },
@@ -1220,15 +1241,15 @@ router.post("/google", authLimiter, async (req, res) => {
           if (userRes.ok) {
             const userData = await userRes.json();
             if (userData.email && (userData.email_verified === true || userData.email_verified === "true")) {
-              verifiedEmail = userData.email.trim().toLowerCase();
-              verifiedName = userData.name || userData.given_name || "Scholar";
-              verifiedPicture = userData.picture || "";
+              if (!verifiedEmail) verifiedEmail = userData.email.trim().toLowerCase();
+              verifiedName = verifiedName || userData.name || userData.given_name || "";
+              verifiedPicture = verifiedPicture || userData.picture || "";
             }
           }
         } catch (_) {}
       }
 
-      if (!verifiedEmail) {
+      if (!verifiedEmail || !verifiedName) {
         try {
           const v1Res = await fetch(`https://www.googleapis.com/oauth2/v1/userinfo?alt=json&access_token=${encodeURIComponent(aToken)}`, {
             signal: AbortSignal.timeout(7000),
@@ -1236,9 +1257,9 @@ router.post("/google", authLimiter, async (req, res) => {
           if (v1Res.ok) {
             const v1Data = await v1Res.json();
             if (v1Data.email && v1Data.verified_email === true) {
-              verifiedEmail = v1Data.email.trim().toLowerCase();
-              verifiedName = v1Data.name || v1Data.given_name || "Scholar";
-              verifiedPicture = v1Data.picture || "";
+              if (!verifiedEmail) verifiedEmail = v1Data.email.trim().toLowerCase();
+              verifiedName = verifiedName || v1Data.name || v1Data.given_name || "";
+              verifiedPicture = verifiedPicture || v1Data.picture || "";
             }
           }
         } catch (_) {}
@@ -1426,11 +1447,15 @@ router.post("/google", authLimiter, async (req, res) => {
       );
     }
 
+    const fallbackGoogleName = (verifiedName && !isPlaceholderScholarName(verifiedName))
+      ? verifiedName.trim()
+      : (req.body?.name && !isPlaceholderScholarName(req.body.name) ? String(req.body.name).trim() : deriveNameFromEmail(verifiedEmail));
+
     const signupToken = jwt.sign(
       {
         purpose: "google_onboarding",
         email: verifiedEmail,
-        name: verifiedName || "Scholar",
+        name: fallbackGoogleName,
         picture: verifiedPicture || "",
       },
       JWT_SECRET,
@@ -1444,7 +1469,7 @@ router.post("/google", authLimiter, async (req, res) => {
       message: "Google verification successful. Please complete your student profile.",
       googleUser: {
         email: verifiedEmail,
-        name: verifiedName || "Scholar",
+        name: fallbackGoogleName,
         picture: verifiedPicture || "",
         photoUrl: verifiedPicture || "",
       },
@@ -1493,7 +1518,11 @@ router.post("/google-complete-profile", authLimiter, async (req, res) => {
     const cleanEmail = String(verifiedGoogleClaims.email).trim().toLowerCase();
     const cleanMobile = (mobile || "").trim();
     const cleanCollege = (college || "").trim();
-    const cleanName = (name || verifiedGoogleClaims.name || "").trim();
+    const submittedName = String(name || "").trim();
+    const claimName = String(verifiedGoogleClaims.name || "").trim();
+    const cleanName = (submittedName && !isPlaceholderScholarName(submittedName))
+      ? submittedName
+      : (claimName && !isPlaceholderScholarName(claimName) ? claimName : deriveNameFromEmail(cleanEmail));
     const cleanYear = (year || "1st Year").trim();
     const avatarPhotoUrl = String(verifiedGoogleClaims.picture || "").trim();
 
