@@ -1,7 +1,28 @@
-import { useMemo, lazy, Suspense } from "react";
-import katex from "katex";
-import "katex/dist/katex.min.css";
+import { useMemo, useState, useEffect, lazy, Suspense } from "react";
 import { useTechFlags } from "../utils/techFlagsStore";
+
+// 🚀 Dynamic code-split KaTeX (524KB) — only loaded when content actually contains math syntax
+let katexModule = null;
+let katexLoadPromise = null;
+
+function hasMathSyntaxInContent(text) {
+  if (!text || typeof text !== "string") return false;
+  return /\$|\\\[|\\\(|\\(?:frac|sqrt|boxed|mathcal|mathbf|mathrm|int|sum|prod|lim|alpha|beta|theta|lambda|sigma|omega|partial|nabla|infty)\b/.test(text);
+}
+
+function loadKatexAsync() {
+  if (katexModule) return Promise.resolve(katexModule);
+  if (!katexLoadPromise) {
+    katexLoadPromise = Promise.all([
+      import("katex"),
+      import("katex/dist/katex.min.css"),
+    ]).then(([mod]) => {
+      katexModule = mod.default || mod;
+      return katexModule;
+    });
+  }
+  return katexLoadPromise;
+}
 
 // 🚀 Dynamic code-split Mermaid to prevent 2.2MB layout bundle overhead on plain math/text
 const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
@@ -25,7 +46,11 @@ function renderMathSafely(mathText, isBlock = false) {
       return mathRenderCache.get(cacheKey);
     }
 
-    let rendered = katex.renderToString(clean, {
+    if (!katexModule) {
+      return `<code class="math-fallback">${escapeHtml(clean)}</code>`;
+    }
+
+    let rendered = katexModule.renderToString(clean, {
       displayMode: isBlock,
       throwOnError: false,
       output: "htmlAndMathml",
@@ -45,7 +70,7 @@ function renderMathSafely(mathText, isBlock = false) {
       } else if (openCount > closeCount) {
         repaired += "}".repeat(openCount - closeCount);
       }
-      const retry = katex.renderToString(repaired, {
+      const retry = katexModule.renderToString(repaired, {
         displayMode: isBlock,
         throwOnError: false,
         output: "htmlAndMathml",
@@ -416,6 +441,24 @@ function renderMarkdownBlockToHtml(content = "") {
  */
 export default function MathMarkdown({ content = "", className = "", style = {} }) {
   const { enableAiMermaid } = useTechFlags();
+  const [katexReady, setKatexReady] = useState(() => Boolean(katexModule));
+
+  useEffect(() => {
+    if (katexModule) {
+      if (!katexReady) setKatexReady(true);
+      return;
+    }
+    if (!hasMathSyntaxInContent(content)) return;
+    let cancelled = false;
+    loadKatexAsync()
+      .then(() => {
+        if (!cancelled) setKatexReady(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [content]);
 
   const renderedSegments = useMemo(() => {
     const rawParts = splitMarkdownAndMermaid(content);
@@ -431,7 +474,7 @@ export default function MathMarkdown({ content = "", className = "", style = {} 
       }
       return { type: "html", html: renderMarkdownBlockToHtml(part.content) };
     });
-  }, [content, enableAiMermaid]);
+  }, [content, enableAiMermaid, katexReady]);
 
   return (
     <div

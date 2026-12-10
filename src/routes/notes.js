@@ -43,6 +43,19 @@ function isAdminUser(user) {
   );
 }
 
+const VALID_STUDY_YEARS = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
+
+function isNoteAllowedForUserYear(noteData, user) {
+  if (isAdminUser(user)) return true;
+  const userStudyYear = String(user?.year || "").trim();
+  if (!VALID_STUDY_YEARS.includes(userStudyYear)) return true;
+  const noteYear = String(noteData?.year || "").trim().toLowerCase();
+  const noteSem = String(noteData?.semester || "").trim().toLowerCase();
+  if (!noteYear || noteYear === "all" || noteYear === "all years") return true;
+  const target = userStudyYear.toLowerCase();
+  return noteYear === target || noteSem.includes(target);
+}
+
 // In-Memory Edge CDN & RAM Buffer Cache (Ultra-Lightweight Zero-RAM Mode: 0 MB Heap Buffer)
 const noteBufferCache = new Map();
 let dbWritesPreventedCount = 0;
@@ -1063,10 +1076,15 @@ router.get("/live-stream", (req, res) => {
 router.get("/", authenticateToken, async (req, res) => {
   try {
     const { branch, course, year, semester, subject, search, limit, all } = req.query;
-    const adminEmail = (process.env.ADMIN_EMAIL || "").toLowerCase().trim();
-    const isAdmin = req.user?.role === "admin" || Boolean(adminEmail && req.user?.email && req.user.email.toLowerCase().trim() === adminEmail);
+    const isAdmin = isAdminUser(req.user);
+    const validStudyYears = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
+    const userStudyYear = String(req.user?.year || "").trim();
+    const effectiveYear =
+      !isAdmin && validStudyYears.includes(userStudyYear)
+        ? userStudyYear
+        : year;
 
-    const cacheKey = `notes_${branch || "all"}_${course || "all"}_${year || "all"}_${semester || "all"}_${subject || "all"}_${search || "none"}_${limit || "all"}_${isAdmin ? "admin" : "public"}`;
+    const cacheKey = `notes_${branch || "all"}_${course || "all"}_${effectiveYear || "all"}_${semester || "all"}_${subject || "all"}_${search || "none"}_${limit || "all"}_${isAdmin ? "admin" : "public"}`;
     const cachedData = ramCache.get(cacheKey);
 
     if (cachedData) {
@@ -1120,10 +1138,10 @@ router.get("/", authenticateToken, async (req, res) => {
     }
 
     // Flexible Filter by Year (e.g. 1st Year, 2nd Year, 3rd Year, 4th Year)
-    if (year && year !== "All" && year !== "All Years") {
+    if (effectiveYear && effectiveYear !== "All" && effectiveYear !== "All Years") {
       notes = notes.filter((n) => 
-        (n.year || "").toLowerCase() === year.toLowerCase() ||
-        (n.semester || "").toLowerCase().includes(year.toLowerCase())
+        (n.year || "").toLowerCase() === effectiveYear.toLowerCase() ||
+        (n.semester || "").toLowerCase().includes(effectiveYear.toLowerCase())
       );
     }
 
@@ -1224,9 +1242,16 @@ router.get("/exam-prefetch", authenticateToken, async (req, res) => {
   try {
     const { year, branch, recentIds, limit = 6 } = req.query;
     const maxItems = Math.min(parseInt(limit, 10) || 6, 12);
+    const isAdmin = isAdminUser(req.user);
+    const validStudyYears = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
+    const userStudyYear = String(req.user?.year || "").trim();
 
-    // Target Year: from query or authenticated student profile
-    const targetYear = (year || req.user?.year || "").trim();
+    // Target Year: non-admins with a profile year are locked to their own year
+    const targetYear = (
+      !isAdmin && validStudyYears.includes(userStudyYear)
+        ? userStudyYear
+        : (year || req.user?.year || "")
+    ).trim();
     const targetBranch = (branch || req.user?.branch || "").trim();
 
     // Parse recent IDs array
@@ -1428,6 +1453,14 @@ router.get("/:id", authenticateToken, async (req, res) => {
       return res.status(404).json({ success: false, message: "Note not found in cloud vault." });
     }
 
+    if (!isNoteAllowedForUserYear(noteData, req.user)) {
+      return res.status(403).json({
+        success: false,
+        yearRestricted: true,
+        message: `Year Restricted: This note belongs to ${noteData.year}. Your account is set to ${req.user.year}.`,
+      });
+    }
+
     let cleanDesc = noteData.description;
     if (cleanDesc && (cleanDesc.includes("TECH TITAN STORAGE") || cleanDesc.includes("Synced from Telegram"))) {
       cleanDesc = "📚 Verified Academic Notes • Free Study Material";
@@ -1451,7 +1484,7 @@ router.get("/:id/access", downloadLimiter, authenticateToken, async (req, res) =
         const clientIp = getClientIp(req);
         const isIpMatch = !ticketMeta.ip || ticketMeta.ip === clientIp || clientIp === "127.0.0.1" || clientIp.includes("::1");
         if (isIpMatch) {
-          user = { id: ticketMeta.userId, role: ticketMeta.role, email: ticketMeta.email };
+          user = { id: ticketMeta.userId, role: ticketMeta.role, email: ticketMeta.email, year: ticketMeta.year };
         }
       }
     }
@@ -1503,6 +1536,14 @@ router.get("/:id/access", downloadLimiter, authenticateToken, async (req, res) =
 
     if (!noteData || (noteData.isVisible === false && !callerIsAdmin)) {
       return res.status(404).json({ success: false, message: "Note not found in cloud vault." });
+    }
+
+    if (!isNoteAllowedForUserYear(noteData, user)) {
+      return res.status(403).json({
+        success: false,
+        yearRestricted: true,
+        message: `Year Restricted: This note belongs to ${noteData.year}. Your account is set to ${user.year}.`,
+      });
     }
 
     // 🔒 Enforce Single-Note & Global Download Lock / Curfew / Exam Guard on Edge Cache HITs too!
@@ -2153,6 +2194,7 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
             mobile: ticketMeta.mobile,
             college: ticketMeta.college,
             year: ticketMeta.year,
+            role: ticketMeta.role,
             viaTicket: true,
           };
         } else {
@@ -2214,6 +2256,14 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
 
     if (note.isVisible === false && !isAdminUser(requestingUser)) {
       return res.status(404).json({ success: false, message: "Note not found in cloud vault." });
+    }
+
+    if (requestingUser && !isNoteAllowedForUserYear(note, requestingUser)) {
+      return res.status(403).json({
+        success: false,
+        yearRestricted: true,
+        message: `Year Restricted: This note belongs to ${note.year}.`,
+      });
     }
 
     // 🔒 STRICT MAINTENANCE MODE LOCKDOWN ON PDF STREAMING (Blocks BOTH online reading & downloads for non-admins!)

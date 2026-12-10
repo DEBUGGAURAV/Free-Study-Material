@@ -8,7 +8,11 @@ import {
   Flame,
   UploadCloud,
   CheckCircle2,
+  HardDrive,
+  Zap,
+  Moon,
 } from "lucide-react";
+import { getAllOfflineFlashcards } from "../utils/offlineQueue";
 
 export default function SpotlightModal({
   isOpen,
@@ -19,24 +23,36 @@ export default function SpotlightModal({
   onOpenCircleSearch,
   onOpenSwipeToRevise,
   onOpenUpload,
-  currentUser,
+  onOpenAirDrop,
+  onOpenStorageVault,
+  onToggleTheme,
 }) {
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [offlineFlashcards, setOfflineFlashcards] = useState([]);
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
   // Auto-focus input when opened & reset state
   useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setSelectedIndex(0);
-      setTimeout(() => {
-        if (inputRef.current) {
-          inputRef.current.focus();
-        }
-      }, 50);
-    }
+    if (!isOpen) return;
+    let cancelled = false;
+    setQuery("");
+    setSelectedIndex(0);
+    getAllOfflineFlashcards()
+      .then((cards) => {
+        if (!cancelled) setOfflineFlashcards(Array.isArray(cards) ? cards : []);
+      })
+      .catch(() => {});
+    const tid = setTimeout(() => {
+      if (!cancelled && inputRef.current) {
+        inputRef.current.focus();
+      }
+    }, 50);
+    return () => {
+      cancelled = true;
+      clearTimeout(tid);
+    };
   }, [isOpen]);
 
   // Lock body scroll when modal is open
@@ -137,9 +153,72 @@ export default function SpotlightModal({
           },
         });
       }
+      actions.push({
+        id: "action-airdrop",
+        type: "action",
+        title: "⚡ Campus AirDrop (Share Notes & Flashcard Decks Offline)",
+        subtitle: "P2P WebRTC Mesh & QR offline transfer for hostels",
+        icon: <Zap size={16} color="#7c3aed" />,
+        badge: "OFFLINE P2P",
+        badgeColor: "#7c3aed",
+        run: () => {
+          if (onOpenAirDrop) onOpenAirDrop();
+          else window.dispatchEvent(new CustomEvent("open_campus_airdrop", { detail: { initialMode: "qr" } }));
+          onClose();
+        },
+      });
+      actions.push({
+        id: "action-vault",
+        type: "action",
+        title: "💾 Offline Storage Vault (Manage PDFs & Flashcards)",
+        subtitle: `${offlineFlashcards.length} offline flashcards & cached PDFs on this device`,
+        icon: <HardDrive size={16} color="#0284c7" />,
+        badge: "VAULT",
+        badgeColor: "#0284c7",
+        run: () => {
+          if (onOpenStorageVault) onOpenStorageVault();
+          else window.dispatchEvent(new CustomEvent("open_storage_vault"));
+          onClose();
+        },
+      });
+      if (onToggleTheme) {
+        actions.push({
+          id: "action-theme",
+          type: "action",
+          title: "🌗 Toggle Dark / Light Mode",
+          subtitle: "Switch reading & dashboard theme",
+          icon: <Moon size={16} color="#475569" />,
+          badge: "THEME",
+          badgeColor: "#475569",
+          run: () => {
+            onToggleTheme();
+            onClose();
+          },
+        });
+      }
+    } else {
+      const q = query.trim().toLowerCase();
+      const matchingCards = offlineFlashcards
+        .filter((c) => (c.question || "").toLowerCase().includes(q) || (c.subject || "").toLowerCase().includes(q))
+        .slice(0, 3);
+      for (const card of matchingCards) {
+        actions.push({
+          id: `card-${card.id}`,
+          type: "action",
+          title: `🗂️ Flashcard (${card.subject}): ${String(card.question || "").slice(0, 68)}`,
+          subtitle: card.correctAnswer || card.explanation || "Open in Swipe Revise",
+          icon: <Flame size={16} color="#f59e0b" />,
+          badge: "FLASHCARD",
+          badgeColor: "#f59e0b",
+          run: () => {
+            if (onOpenSwipeToRevise) onOpenSwipeToRevise();
+            onClose();
+          },
+        });
+      }
     }
     return actions;
-  }, [query, onOpenAiStudyPod, onOpenCircleSearch, onOpenSwipeToRevise, onOpenUpload, onClose]);
+  }, [query, offlineFlashcards, onOpenAiStudyPod, onOpenCircleSearch, onOpenSwipeToRevise, onOpenUpload, onOpenAirDrop, onOpenStorageVault, onToggleTheme, onClose]);
 
   // Combined selectable list: Notes + Actions
   const combinedItems = useMemo(() => {

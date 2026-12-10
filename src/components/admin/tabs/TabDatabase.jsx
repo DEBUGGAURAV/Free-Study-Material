@@ -54,6 +54,17 @@ export default function TabDatabase(props) {
   const [recoveryPreviewLoading, setRecoveryPreviewLoading] = useState(false);
   const [recoveryRunning, setRecoveryRunning] = useState(false);
   const [recoveryPassword, setRecoveryPassword] = useState("");
+  const [selectedCollections, setSelectedCollections] = useState([
+    "notes",
+    "users",
+    "notices",
+    "settings",
+    "subject_forum_topics",
+    "deleted_records",
+  ]);
+  const [autoPreSnapshot, setAutoPreSnapshot] = useState(true);
+  const [activeInspectCol, setActiveInspectCol] = useState("");
+  const [snapshotDownloading, setSnapshotDownloading] = useState(false);
   const [showRecoveryPanel, setShowRecoveryPanel] = useState(() => {
     try {
       if (typeof window !== "undefined") {
@@ -124,6 +135,8 @@ export default function TabDatabase(props) {
       });
       if (res?.success) {
         setRecoveryPreview(res);
+        const firstCol = Object.keys(res.counts || {}).find((k) => (res.counts?.[k] || 0) > 0) || "";
+        setActiveInspectCol(firstCol);
       } else {
         setGoogleBackupMsg({
           type: "error",
@@ -137,11 +150,56 @@ export default function TabDatabase(props) {
     }
   };
 
+  const handleToggleRecoveryCollection = (colName) => {
+    setSelectedCollections((prev) =>
+      prev.includes(colName) ? prev.filter((c) => c !== colName) : [...prev, colName]
+    );
+  };
+
+  const handleDownloadSnapshotJson = async () => {
+    setSnapshotDownloading(true);
+    setGoogleBackupMsg(null);
+    try {
+      const res = await api.exportGoogleDisasterSnapshot({
+        source: recoverySource,
+        snapshotId: recoverySource === "snapshot" ? selectedSnapshotId : "legacy_firestore_root",
+        collections: selectedCollections.length > 0 ? selectedCollections : null,
+      });
+      if (!res?.success || !res?.collections) {
+        throw new Error(res?.message || "Failed to export snapshot JSON");
+      }
+      const blob = new Blob([JSON.stringify(res, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fsm-backup-${res.snapshotId || "snapshot"}.json`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        try {
+          if (a.parentNode) a.parentNode.removeChild(a);
+          URL.revokeObjectURL(url);
+        } catch (_) {}
+      }, 1500);
+    } catch (err) {
+      setGoogleBackupMsg({ type: "error", text: `❌ Snapshot Export failed: ${err.message}` });
+    } finally {
+      setSnapshotDownloading(false);
+    }
+  };
+
   const handleExecuteFirebaseRecovery = async () => {
     if (!recoveryPassword.trim()) {
       setGoogleBackupMsg({
         type: "error",
         text: "🔒 Enter Master Admin password to authorize Cluster Recovery from Firebase.",
+      });
+      return;
+    }
+    if (selectedCollections.length === 0) {
+      setGoogleBackupMsg({
+        type: "error",
+        text: "⚠️ Select at least one collection to restore.",
       });
       return;
     }
@@ -152,15 +210,18 @@ export default function TabDatabase(props) {
         source: recoverySource,
         snapshotId: recoverySource === "snapshot" ? selectedSnapshotId : "legacy_firestore_root",
         mode: recoveryMode,
+        collections: selectedCollections,
+        autoPreSnapshot,
         password: recoveryPassword,
       });
       if (res?.success) {
         const syncedNodes = Array.isArray(res.clusterNodesSync)
           ? res.clusterNodesSync.map((n) => `${n.origin.replace(/^https?:\/\//, "")}: ${n.status}`).join(", ")
           : "Cluster synced";
+        const safetyText = res.safetySnapshotId ? ` • Safety Backup: ${res.safetySnapshotId}` : "";
         setGoogleBackupMsg({
           type: "success",
-          text: `✅ Cluster Recovery Complete (${res.totalRestored || 0} records restored via ${res.nodeId || "Primary"} in ${res.durationMs || 0}ms). Turso & Nodes synced: ${syncedNodes}`,
+          text: `✅ Cluster Recovery Complete (${res.totalRestored || 0} records restored via ${res.nodeId || "Primary"} in ${res.durationMs || 0}ms${safetyText}). Turso & Nodes synced: ${syncedNodes}`,
         });
         setRecoveryPassword("");
         setRecoveryPreview(null);
@@ -540,16 +601,112 @@ export default function TabDatabase(props) {
                           color: "#065f46",
                         }}
                       >
-                        <div style={{ fontWeight: 800, color: "#047857", marginBottom: "6px" }}>
-                          🔍 Dry-Run Preview Ready: {recoveryPreview.totalDocs} Total Records ({recoveryPreview.formatVersion})
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                          <div style={{ fontWeight: 800, color: "#047857" }}>
+                            🔍 Dry-Run Preview Ready: {recoveryPreview.totalDocs} Total Records ({recoveryPreview.formatVersion})
+                          </div>
+                          <button
+                            type="button"
+                            onClick={handleDownloadSnapshotJson}
+                            disabled={snapshotDownloading}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "5px",
+                              padding: "4px 10px",
+                              borderRadius: "6px",
+                              border: "1px solid #10b981",
+                              background: "#ffffff",
+                              color: "#047857",
+                              fontWeight: 700,
+                              fontSize: "0.72rem",
+                              cursor: snapshotDownloading ? "wait" : "pointer",
+                            }}
+                          >
+                            <Download size={12} />
+                            <span>{snapshotDownloading ? "Exporting..." : "Download Snapshot (.json)"}</span>
+                          </button>
                         </div>
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                          {Object.entries(recoveryPreview.counts || {}).map(([col, cnt]) => (
-                            <span key={col} style={{ background: "#ffffff", border: "1px solid #6ee7b7", color: "#0f172a", padding: "3px 8px", borderRadius: "6px" }}>
-                              <strong>{col}:</strong> {cnt}
-                            </span>
-                          ))}
+
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
+                          {Object.entries(recoveryPreview.counts || {}).map(([col, cnt]) => {
+                            const checked = selectedCollections.includes(col);
+                            const inspecting = activeInspectCol === col;
+                            return (
+                              <div
+                                key={col}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  background: inspecting ? "#d1fae5" : "#ffffff",
+                                  border: inspecting ? "1.5px solid #059669" : "1px solid #6ee7b7",
+                                  color: "#0f172a",
+                                  padding: "4px 9px",
+                                  borderRadius: "7px",
+                                  opacity: checked ? 1 : 0.6,
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => handleToggleRecoveryCollection(col)}
+                                  title={`Include ${col} in restore`}
+                                  style={{ cursor: "pointer" }}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveInspectCol(inspecting ? "" : col)}
+                                  style={{
+                                    background: "none",
+                                    border: "none",
+                                    padding: 0,
+                                    color: "#0f172a",
+                                    cursor: "pointer",
+                                    fontSize: "0.74rem",
+                                  }}
+                                  title={`Click to inspect sample records in ${col}`}
+                                >
+                                  <strong>{col}:</strong> {cnt}
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
+
+                        {activeInspectCol && Array.isArray(recoveryPreview.sampleRecords?.[activeInspectCol]) && (
+                          <div
+                            style={{
+                              marginTop: "6px",
+                              background: "#ffffff",
+                              border: "1px solid #a7f3d0",
+                              borderRadius: "8px",
+                              maxHeight: "170px",
+                              overflowY: "auto",
+                              padding: "6px 8px",
+                            }}
+                          >
+                            <div style={{ fontSize: "0.7rem", fontWeight: 800, color: "#047857", marginBottom: "4px" }}>
+                              Showing up to {recoveryPreview.sampleRecords[activeInspectCol].length} records from <code>{activeInspectCol}</code>:
+                            </div>
+                            {recoveryPreview.sampleRecords[activeInspectCol].length === 0 ? (
+                              <div style={{ fontSize: "0.72rem", color: "#64748b" }}>No records in this collection.</div>
+                            ) : (
+                              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.72rem" }}>
+                                <tbody>
+                                  {recoveryPreview.sampleRecords[activeInspectCol].map((rec, idx) => (
+                                    <tr key={rec.id || `${rec.title}-${idx}`} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                                      <td style={{ padding: "4px 6px", fontWeight: 700, color: "#0f172a" }}>{rec.title}</td>
+                                      <td style={{ padding: "4px 6px", color: "#475569" }}>{rec.meta || "—"}</td>
+                                      <td style={{ padding: "4px 6px", color: "#64748b", fontFamily: "monospace", textAlign: "right" }}>{rec.id}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </div>
+                        )}
+
                         {recoveryPreview.warning && (
                           <div style={{ marginTop: "6px", color: "#b45309", fontWeight: 700 }}>
                             ⚠️ {recoveryPreview.warning}
@@ -557,6 +714,15 @@ export default function TabDatabase(props) {
                         )}
                       </div>
                     )}
+
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", fontSize: "0.73rem", color: "#334155", fontWeight: 600, marginBottom: "10px", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={autoPreSnapshot}
+                        onChange={(e) => setAutoPreSnapshot(e.target.checked)}
+                      />
+                      <span>Auto-save Pre-Restore Safety Snapshot before applying changes (Recommended)</span>
+                    </label>
 
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                       <button
@@ -596,7 +762,7 @@ export default function TabDatabase(props) {
                       <button
                         type="button"
                         onClick={handleExecuteFirebaseRecovery}
-                        disabled={recoveryRunning || !recoveryPassword.trim()}
+                        disabled={recoveryRunning || !recoveryPassword.trim() || selectedCollections.length === 0}
                         className="btn-primary"
                         style={{
                           display: "inline-flex",

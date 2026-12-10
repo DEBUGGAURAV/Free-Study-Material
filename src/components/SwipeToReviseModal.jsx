@@ -10,8 +10,13 @@ import {
   VolumeX,
   Filter,
   CheckCircle2,
+  Plus,
+  HardDrive,
+  Printer,
 } from "lucide-react";
 import { playPop } from "../utils/soundEffects";
+import { saveFlashcardsOffline, getAllOfflineFlashcards } from "../utils/offlineQueue";
+import { exportCheatSheetA4 } from "../utils/cheatSheetExporter";
 
 // High-Yield Question Deck curated for Engineering, B.Tech, BCA, MCA & College Exams
 const REVISION_DECK = [
@@ -122,13 +127,34 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
   const [revisionIds, setRevisionIds] = useState([]);
   const [starredIds, setStarredIds] = useState([]);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [confettiActive, setConfettiActive] = useState(false);
+  const [customCards, setCustomCards] = useState([]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedSubject(initialSubject || "All");
+      setCurrentIndex(0);
+      setIsFlipped(false);
+    }
+  }, [isOpen, initialSubject]);
+  const [offlineVaultReady, setOfflineVaultReady] = useState(false);
+  const [showAddCard, setShowAddCard] = useState(false);
+  const [newCardSubject, setNewCardSubject] = useState("Custom Notes");
+  const [newCardQuestion, setNewCardQuestion] = useState("");
+  const [newCardAnswer, setNewCardAnswer] = useState("");
+  const [newCardTrick, setNewCardTrick] = useState("");
 
   const cardRef = useRef(null);
   const startPos = useRef({ x: 0, y: 0 });
   const canvasRef = useRef(null);
+  const confettiRafRef = useRef(null);
 
-  // Load saved streak and progress from localStorage
+  useEffect(() => {
+    return () => {
+      if (confettiRafRef.current) cancelAnimationFrame(confettiRafRef.current);
+    };
+  }, []);
+
+  // Load saved streak and progress from localStorage + sync flashcards into IndexedDB
   useEffect(() => {
     try {
       const savedStreak = localStorage.getItem("fsm_swipe_streak");
@@ -138,20 +164,79 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
       if (savedXp) setXpPoints(parseInt(savedXp, 10));
       if (savedMastered) setMasteredIds(JSON.parse(savedMastered));
     } catch (_) {}
+
+    let cancelled = false;
+    (async () => {
+      try {
+        await saveFlashcardsOffline(REVISION_DECK);
+        const stored = await getAllOfflineFlashcards();
+        if (!cancelled && Array.isArray(stored)) {
+          const builtInIds = new Set(REVISION_DECK.map((c) => String(c.id)));
+          const extras = stored.filter((c) => c && c.id && !builtInIds.has(String(c.id)));
+          setCustomCards(extras);
+          setOfflineVaultReady(true);
+        }
+      } catch (_) {}
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const allCards = useMemo(() => {
+    const seen = new Set();
+    const merged = [];
+    for (const c of [...customCards, ...REVISION_DECK]) {
+      if (!c || !c.id || seen.has(String(c.id))) continue;
+      seen.add(String(c.id));
+      merged.push(c);
+    }
+    return merged;
+  }, [customCards]);
 
   // Filtered Cards Deck
   const deck = useMemo(() => {
-    if (selectedSubject === "All") return REVISION_DECK;
-    return REVISION_DECK.filter((c) => c.subject === selectedSubject);
-  }, [selectedSubject]);
+    if (selectedSubject === "All") return allCards;
+    return allCards.filter((c) => c.subject === selectedSubject);
+  }, [selectedSubject, allCards]);
 
   const currentCard = deck[currentIndex] || deck[0];
 
   const subjectsList = useMemo(() => {
-    const set = new Set(REVISION_DECK.map((c) => c.subject));
+    const set = new Set(allCards.map((c) => c.subject));
     return ["All", ...Array.from(set)];
-  }, []);
+  }, [allCards]);
+
+  const handleSaveCustomOfflineCard = async (e) => {
+    e.preventDefault();
+    const q = newCardQuestion.trim();
+    const a = newCardAnswer.trim();
+    if (!q || !a) return;
+    const card = {
+      id: `custom-${Date.now().toString(36)}`,
+      subject: newCardSubject.trim() || "Custom Notes",
+      code: "Saved Offline Card",
+      question: q,
+      options: [],
+      correctAnswer: a,
+      desiTrick: newCardTrick.trim() || "Saved directly inside your Offline Study Vault (IndexedDB).",
+      explanation: a,
+      examProbability: "Custom Revision Card",
+      marks: "Self Note",
+      isCustomOffline: true,
+    };
+    const ok = await saveFlashcardsOffline([card]);
+    if (ok) setOfflineVaultReady(true);
+    setCustomCards((prev) => [card, ...prev]);
+    setSelectedSubject("All");
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setIsDeckFinished(false);
+    setNewCardQuestion("");
+    setNewCardAnswer("");
+    setNewCardTrick("");
+    setShowAddCard(false);
+  };
 
   // Trigger tactile haptics on mobile phones
   const triggerHaptic = (pattern = [30]) => {
@@ -164,7 +249,6 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
 
   // Zero-dependency Canvas Confetti Celebration
   const triggerConfetti = () => {
-    setConfettiActive(true);
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -209,13 +293,14 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
       });
 
       if (alive) {
-        animId = requestAnimationFrame(render);
+        confettiRafRef.current = requestAnimationFrame(render);
       } else {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        setConfettiActive(false);
+        confettiRafRef.current = null;
       }
     };
-    animId = requestAnimationFrame(render);
+    if (confettiRafRef.current) cancelAnimationFrame(confettiRafRef.current);
+    confettiRafRef.current = requestAnimationFrame(render);
   };
 
   // Perform card transition
@@ -498,16 +583,150 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
               </select>
             </div>
 
-            <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#4f46e5" }}>
-              Card {currentIndex + 1} of {deck.length}
-            </span>
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              {offlineVaultReady && (
+                <span
+                  title="Flashcards cached in IndexedDB for 100% offline hostel revision"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                    background: "#ecfdf5",
+                    border: "1px solid #a7f3d0",
+                    color: "#059669",
+                    fontSize: "0.7rem",
+                    fontWeight: 700,
+                  }}
+                >
+                  <HardDrive size={11} />
+                  <span>Offline Ready ({allCards.length})</span>
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  exportCheatSheetA4({
+                    title: `Swipe Revise Cheat Sheet (${selectedSubject})`,
+                    subject: selectedSubject,
+                    flashcards: deck,
+                  })
+                }
+                title="Export visible flashcards as 2-column A4 Printable Cheat Sheet PDF"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "3px 9px",
+                  borderRadius: "8px",
+                  border: "1px solid #86efac",
+                  background: "#ecfdf5",
+                  color: "#047857",
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Printer size={12} />
+                <span>A4 Sheet</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddCard((v) => !v)}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "3px 9px",
+                  borderRadius: "8px",
+                  border: "1px solid #c7d2fe",
+                  background: showAddCard ? "#4f46e5" : "#eef2ff",
+                  color: showAddCard ? "#ffffff" : "#4338ca",
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Plus size={12} />
+                <span>{showAddCard ? "Cancel" : "Add Offline Card"}</span>
+              </button>
+              <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#4f46e5" }}>
+                Card {currentIndex + 1} of {deck.length}
+              </span>
+            </div>
           </div>
+
+          {showAddCard && (
+            <form
+              onSubmit={handleSaveCustomOfflineCard}
+              style={{
+                marginBottom: "10px",
+                padding: "10px",
+                borderRadius: "10px",
+                background: "#ffffff",
+                border: "1px solid #cbd5e1",
+                display: "grid",
+                gap: "6px",
+              }}
+            >
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: "6px" }}>
+                <input
+                  type="text"
+                  placeholder="Subject (e.g. DBMS)"
+                  value={newCardSubject}
+                  onChange={(e) => setNewCardSubject(e.target.value)}
+                  style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.76rem", color: "#0f172a" }}
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Question / Topic..."
+                  value={newCardQuestion}
+                  onChange={(e) => setNewCardQuestion(e.target.value)}
+                  style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.76rem", color: "#0f172a" }}
+                />
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="Answer / Key Formula..."
+                value={newCardAnswer}
+                onChange={(e) => setNewCardAnswer(e.target.value)}
+                style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.76rem", color: "#0f172a" }}
+              />
+              <div style={{ display: "flex", gap: "6px" }}>
+                <input
+                  type="text"
+                  placeholder="Optional Desi Trick / Memory Aid..."
+                  value={newCardTrick}
+                  onChange={(e) => setNewCardTrick(e.target.value)}
+                  style={{ flex: 1, padding: "6px 8px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.76rem", color: "#0f172a" }}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    padding: "6px 12px",
+                    borderRadius: "6px",
+                    border: "none",
+                    background: "#059669",
+                    color: "#ffffff",
+                    fontSize: "0.74rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  Save Offline
+                </button>
+              </div>
+            </form>
+          )}
 
           {/* Progress Bar */}
           <div style={{ width: "100%", height: "5px", background: "#e2e8f0", borderRadius: "999px", overflow: "hidden" }}>
             <div
               style={{
-                width: `${((currentIndex + 1) / deck.length) * 100}%`,
+                width: `${deck.length > 0 ? ((currentIndex + 1) / deck.length) * 100 : 0}%`,
                 height: "100%",
                 background: "linear-gradient(90deg, #4f46e5, #06b6d4)",
                 borderRadius: "999px",
@@ -770,7 +989,7 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
                         color: "#4338ca",
                       }}
                     >
-                      {currentCard.subject}
+                      {currentCard?.subject || "General"}
                     </span>
                     <span
                       style={{
@@ -782,7 +1001,7 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
                         color: "#475569",
                       }}
                     >
-                      {currentCard.code}
+                      {currentCard?.code || "Notes"}
                     </span>
                   </div>
 

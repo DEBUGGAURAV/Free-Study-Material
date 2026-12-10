@@ -62,12 +62,35 @@ export default function MermaidDiagram({ code = "" }) {
   const [showRaw, setShowRaw] = useState(false);
   const [copied, setCopied] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [isNearViewport, setIsNearViewport] = useState(
+    () => typeof IntersectionObserver === "undefined"
+  );
   const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (isNearViewport) return;
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setIsNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setIsNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isNearViewport]);
 
   useEffect(() => {
     let cancelled = false;
     async function renderDiagram() {
-      if (!cleanCode) return;
+      if (!cleanCode || !isNearViewport) return;
       setRenderError("");
       try {
         const mermaid = await getMermaidInstance();
@@ -87,7 +110,7 @@ export default function MermaidDiagram({ code = "" }) {
     return () => {
       cancelled = true;
     };
-  }, [cleanCode, reactId]);
+  }, [cleanCode, reactId, isNearViewport]);
 
   const handleCopy = () => {
     navigator.clipboard?.writeText(cleanCode).then(() => {
@@ -111,6 +134,7 @@ export default function MermaidDiagram({ code = "" }) {
 
   return (
     <div
+      ref={containerRef}
       style={{
         margin: "12px 0",
         borderRadius: "12px",
@@ -215,7 +239,6 @@ export default function MermaidDiagram({ code = "" }) {
         </div>
       ) : (
         <div
-          ref={containerRef}
           style={{
             padding: "14px",
             overflowX: "auto",

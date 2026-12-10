@@ -781,6 +781,7 @@ export default function VirtualPdfReader({
 
   const [pdfDoc, setPdfDoc] = useState(null);
   const [currentPage, setCurrentPage] = useState(() => {
+    if (note?._startFromPageOne) return 1;
     if (initialPage && Number(initialPage) > 1) return Number(initialPage);
     if (typeof window !== "undefined") {
       const p = new URLSearchParams(window.location.search).get("page");
@@ -926,6 +927,7 @@ export default function VirtualPdfReader({
 
   // 🔖 Zero-DB-Cost Local Study Features: Resume Last Page + Bookmarks/Highlights + Focus Timer
   const [resumedPageNotice, setResumedPageNotice] = useState(() => {
+    if (note?._startFromPageOne) return null;
     if (initialPage && Number(initialPage) > 1) return null;
     if (typeof window !== "undefined") {
       const p = new URLSearchParams(window.location.search).get("page");
@@ -974,7 +976,13 @@ export default function VirtualPdfReader({
     const urlPageParam = typeof window !== "undefined" ? Number(new URLSearchParams(window.location.search).get("page")) : 0;
     const hasExplicitPage = (initialPage && Number(initialPage) > 1) || (urlPageParam > 1);
 
-    if (hasExplicitPage) {
+    if (note?._startFromPageOne) {
+      resumeTargetPageRef.current = 1;
+      isResumeScrollLockRef.current = false;
+      hasAttemptedResumeRef.current = true;
+      setCurrentPage(1);
+      isProgressLoadedRef.current = true;
+    } else if (hasExplicitPage) {
       const target = (initialPage && Number(initialPage) > 1) ? Number(initialPage) : urlPageParam;
       resumeTargetPageRef.current = target;
       isResumeScrollLockRef.current = true;
@@ -8913,6 +8921,36 @@ export default function VirtualPdfReader({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ✨ Floating Quick AI Page Study Pill inside Reader */}
+      {!aiStudyPodOpen && !isCircleSearchMode && !circleModalOpen && Boolean(getActiveReaderUser()) && (
+        <button
+          type="button"
+          onClick={() => setAiStudyPodOpen(true)}
+          title="Explain current PDF page or generate flashcards with AI"
+          style={{
+            position: "fixed",
+            bottom: "22px",
+            right: "22px",
+            zIndex: 1040,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "7px",
+            padding: "10px 16px",
+            borderRadius: "999px",
+            border: "1px solid rgba(244, 114, 182, 0.55)",
+            background: "linear-gradient(135deg, #7c3aed 0%, #a855f7 55%, #ec4899 100%)",
+            color: "#ffffff",
+            fontSize: "0.78rem",
+            fontWeight: 800,
+            boxShadow: "0 10px 28px rgba(124, 58, 237, 0.42)",
+            cursor: "pointer",
+          }}
+        >
+          <Sparkles size={15} />
+          <span>Explain Page</span>
+        </button>
       )}
 
       {/* ✏️ Pencil / Circle to Search & Solve Modal */}

@@ -3916,9 +3916,20 @@ router.post("/database/google-backup/preview", authenticateToken, checkAdminOrPe
   }
 });
 
+router.post("/database/google-backup/download", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
+  try {
+    const { source = "snapshot", snapshotId = "latest", collections = null } = req.body || {};
+    const { exportFirebaseSnapshotBundle } = require("../services/googleCloudDisasterRecoveryService");
+    const exported = await exportFirebaseSnapshotBundle({ source, snapshotId, collections });
+    return res.json(exported);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.post("/database/google-backup/restore", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
   try {
-    const { source = "snapshot", snapshotId = "latest", mode = "merge", collections = null, password = "" } = req.body || {};
+    const { source = "snapshot", snapshotId = "latest", mode = "merge", collections = null, autoPreSnapshot = true, password = "" } = req.body || {};
 
     if (!password || typeof password !== "string") {
       return res.status(400).json({ success: false, message: "Master Admin password is required to execute Cluster Recovery." });
@@ -3934,6 +3945,7 @@ router.post("/database/google-backup/restore", authenticateToken, checkAdminOrPe
       snapshotId,
       mode: mode === "replace" ? "replace" : "merge",
       collections: Array.isArray(collections) && collections.length > 0 ? collections : null,
+      autoPreSnapshot: autoPreSnapshot !== false,
       triggeredBy: `Master Admin (${req.user?.email || "Admin"})`,
       authHeader: req.headers.authorization || "",
     });

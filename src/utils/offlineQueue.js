@@ -4,9 +4,10 @@
  */
 
 const DB_NAME = 'fsm_offline_vault';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NOTES = 'offline_notes';
 const STORE_ACTIONS = 'pending_actions';
+const STORE_FLASHCARDS = 'offline_flashcards';
 
 function openDatabase(timeoutMs = 1200) {
   return new Promise((resolve, reject) => {
@@ -37,6 +38,9 @@ function openDatabase(timeoutMs = 1200) {
         }
         if (!db.objectStoreNames.contains(STORE_ACTIONS)) {
           db.createObjectStore(STORE_ACTIONS, { autoIncrement: true, keyPath: 'queueId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_FLASHCARDS)) {
+          db.createObjectStore(STORE_FLASHCARDS, { keyPath: 'id' });
         }
       };
       request.onsuccess = () => {
@@ -667,13 +671,92 @@ export async function wipeAllDeviceOfflineStorage() {
 }
 
 /**
+ * Saves an array of flashcards into IndexedDB for 100% offline hostel/low-network revision
+ * @param {Array<object>} cards
+ */
+export async function saveFlashcardsOffline(cards = []) {
+  if (!Array.isArray(cards) || cards.length === 0) return false;
+  let db = null;
+  try {
+    db = await openDatabase(1200);
+    if (!db.objectStoreNames.contains(STORE_FLASHCARDS)) return false;
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction([STORE_FLASHCARDS], 'readwrite');
+      const store = tx.objectStore(STORE_FLASHCARDS);
+      const now = new Date().toISOString();
+      for (const card of cards) {
+        if (!card || !card.id) continue;
+        store.put({
+          ...card,
+          id: String(card.id),
+          savedOfflineAt: card.savedOfflineAt || now,
+        });
+      }
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => reject(tx.error || new Error('Failed saving offline flashcards'));
+    });
+  } catch (err) {
+    console.warn('[OFFLINE-VAULT] Flashcard save failed:', err?.message || err);
+    return false;
+  } finally {
+    if (db) try { db.close(); } catch (_) {}
+  }
+}
+
+/**
+ * Retrieves all flashcards stored in IndexedDB (`offline_flashcards`)
+ */
+export async function getAllOfflineFlashcards() {
+  let db = null;
+  try {
+    db = await openDatabase(1200);
+    if (!db.objectStoreNames.contains(STORE_FLASHCARDS)) return [];
+    return await new Promise((resolve) => {
+      const tx = db.transaction([STORE_FLASHCARDS], 'readonly');
+      const store = tx.objectStore(STORE_FLASHCARDS);
+      const req = store.getAll();
+      req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+      req.onerror = () => resolve([]);
+    });
+  } catch (_) {
+    return [];
+  } finally {
+    if (db) try { db.close(); } catch (_) {}
+  }
+}
+
+/**
+ * Deletes a single flashcard from IndexedDB (`offline_flashcards`)
+ * @param {string} cardId
+ */
+export async function deleteOfflineFlashcard(cardId) {
+  if (!cardId) return false;
+  let db = null;
+  try {
+    db = await openDatabase(1200);
+    if (!db.objectStoreNames.contains(STORE_FLASHCARDS)) return false;
+    return await new Promise((resolve) => {
+      const tx = db.transaction([STORE_FLASHCARDS], 'readwrite');
+      tx.objectStore(STORE_FLASHCARDS).delete(String(cardId));
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch (_) {
+    return false;
+  } finally {
+    if (db) try { db.close(); } catch (_) {}
+  }
+}
+
+/**
  * Queues an action taken while offline (e.g. Bookmark, Rating)
  * @param {string} actionType 
  * @param {object} payload 
  */
 export async function queueOfflineAction(actionType, payload) {
+  let db = null;
   try {
-    const db = await openDatabase();
+    db = await openDatabase();
     await new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_ACTIONS], 'readwrite');
       const store = tx.objectStore(STORE_ACTIONS);
@@ -684,6 +767,7 @@ export async function queueOfflineAction(actionType, payload) {
       });
       tx.oncomplete = resolve;
       tx.onerror = reject;
+      tx.onabort = resolve;
     });
 
     // Request Service Worker Background Sync if supported
@@ -693,27 +777,34 @@ export async function queueOfflineAction(actionType, payload) {
     }
   } catch (err) {
     console.warn('[OFFLINE-QUEUE] Failed to queue offline action:', err);
+  } finally {
+    if (db) try { db.close(); } catch (_) {}
   }
 }
 
 // Auto-sync listener when browser reconnects to internet
 if (typeof window !== 'undefined') {
   window.addEventListener('online', async () => {
-    console.log('[OFFLINE-RESILIENCE] 🌐 Internet reconnected! Checking offline queue...');
+    let db = null;
     try {
-      const db = await openDatabase();
-      const tx = db.transaction([STORE_ACTIONS], 'readwrite');
-      const store = tx.objectStore(STORE_ACTIONS);
-      const actions = await new Promise((res) => {
+      db = await openDatabase();
+      await new Promise((resolve) => {
+        const tx = db.transaction([STORE_ACTIONS], 'readwrite');
+        const store = tx.objectStore(STORE_ACTIONS);
         const req = store.getAll();
-        req.onsuccess = () => res(req.result || []);
+        req.onsuccess = () => {
+          const actions = req.result || [];
+          if (actions.length > 0) {
+            store.clear();
+          }
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = resolve;
+        tx.onabort = resolve;
       });
-
-      if (actions.length > 0) {
-        console.log(`[OFFLINE-RESILIENCE] Flushing ${actions.length} pending offline actions to cloud.`);
-        store.clear();
-      }
-    } catch (_) {}
+    } catch (_) {} finally {
+      if (db) try { db.close(); } catch (_) {}
+    }
   });
 }
 

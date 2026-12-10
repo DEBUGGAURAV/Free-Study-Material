@@ -212,8 +212,118 @@ export default function StudentCommandCenter({
   const [cardIdx, setCardIdx] = useState(0);
   const [cardFlipped, setCardFlipped] = useState(false);
 
-  // Interactive Sprint Checklist State
-  const [sprintChecklist, setSprintChecklist] = useState(INITIAL_CHECKLIST);
+  // Interactive Sprint Checklist State (persisted in localStorage)
+  const [sprintChecklist, setSprintChecklist] = useState(() => {
+    try {
+      const saved = localStorage.getItem("fsm_sprint_checklist_v1");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (_) {}
+    return INITIAL_CHECKLIST;
+  });
+  const [newSprintTopic, setNewSprintTopic] = useState("");
+
+  // 🎓 Exam Countdown + Circular Daily Goal Ring + Smart Timetable Detector
+  const [examTargetDate, setExamTargetDate] = useState(() => {
+    try {
+      const saved = localStorage.getItem("fsm_exam_target_date_v1");
+      if (saved) return saved;
+    } catch (_) {}
+    const d = new Date(Date.now() + 12 * 86400000);
+    return d.toISOString().slice(0, 10);
+  });
+  const [editingExamDate, setEditingExamDate] = useState(false);
+  const [dailyGoalTarget, setDailyGoalTarget] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem("fsm_daily_goal_target_v1") || "3", 10);
+      return Number.isFinite(v) && v > 0 ? v : 3;
+    } catch (_) {
+      return 3;
+    }
+  });
+  const [dailyNotesDone, setDailyNotesDone] = useState(() => {
+    try {
+      const v = parseInt(localStorage.getItem("fsm_daily_notes_done_v1") || "2", 10);
+      return Number.isFinite(v) && v >= 0 ? v : 2;
+    } catch (_) {
+      return 2;
+    }
+  });
+  const [timetableText, setTimetableText] = useState(() => {
+    try {
+      return localStorage.getItem("fsm_exam_timetable_v1") || "";
+    } catch (_) {
+      return "";
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("fsm_exam_target_date_v1", examTargetDate);
+      localStorage.setItem("fsm_daily_goal_target_v1", String(dailyGoalTarget));
+      localStorage.setItem("fsm_daily_notes_done_v1", String(dailyNotesDone));
+      localStorage.setItem("fsm_exam_timetable_v1", timetableText);
+    } catch (_) {}
+  }, [examTargetDate, dailyGoalTarget, dailyNotesDone, timetableText]);
+
+  const examDaysRemaining = useMemo(() => {
+    if (!examTargetDate) return 12;
+    const targetMs = new Date(`${examTargetDate}T00:00:00`).getTime();
+    if (!Number.isFinite(targetMs)) return 12;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    return Math.max(0, Math.ceil((targetMs - today.getTime()) / 86400000));
+  }, [examTargetDate]);
+
+  const detectedTimetableSubjects = useMemo(() => {
+    const raw = String(timetableText || "").trim();
+    if (!raw) return [];
+    const KNOWN_SUBJECTS = [
+      { key: "DBMS", rx: /\b(dbms|database management|sql)\b/i },
+      { key: "Operating Systems", rx: /\b(operating systems?|os)\b/i },
+      { key: "Computer Networks", rx: /\b(computer networks?|cn|networking)\b/i },
+      { key: "Data Structures", rx: /\b(data structures?|dsa|algorithms?)\b/i },
+      { key: "Java", rx: /\b(java|oops?)\b/i },
+      { key: "Python", rx: /\bpython\b/i },
+      { key: "AI & ML", rx: /\b(artificial intelligence|machine learning|ai|ml)\b/i },
+      { key: "TOC", rx: /\b(theory of computation|toc|automata)\b/i },
+      { key: "Compiler Design", rx: /\b(compiler design|compiler)\b/i },
+      { key: "Software Engineering", rx: /\b(software engineering|se)\b/i },
+      { key: "Mathematics", rx: /\b(maths?|mathematics|discrete math)\b/i },
+      { key: "Cloud Computing", rx: /\b(cloud computing|cloud)\b/i },
+      { key: "Cyber Security", rx: /\b(cyber security|security)\b/i },
+      { key: "Web Technologies", rx: /\b(web tech|web technologies|html|react)\b/i },
+    ];
+    const found = [];
+    const seen = new Set();
+    for (const item of KNOWN_SUBJECTS) {
+      if (item.rx.test(raw) && !seen.has(item.key)) {
+        seen.add(item.key);
+        found.push(item.key);
+      }
+    }
+    const lines = raw.split(/\r?\n/);
+    for (const line of lines) {
+      const cleaned = line
+        .replace(/\b\d{1,2}[\/\-]\d{1,2}(?:[\/\-]\d{2,4})?\b/g, "")
+        .replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s*\d{0,2}\b/gi, "")
+        .replace(/[:\-–|•]+/g, " ")
+        .trim();
+      if (cleaned.length >= 2 && cleaned.length <= 36 && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        found.push(cleaned);
+      }
+    }
+    return found.slice(0, 12);
+  }, [timetableText]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("fsm_sprint_checklist_v1", JSON.stringify(sprintChecklist));
+    } catch (_) {}
+  }, [sprintChecklist]);
 
   // Pomodoro Focus Timer State
   const [pomoSeconds, setPomoSeconds] = useState(25 * 60);
@@ -996,8 +1106,28 @@ export default function StudentCommandCenter({
               </div>
             </div>
 
-            {/* Interactive Unit Sprint Checkboxes */}
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "14px" }}>
+            {/* Interactive Unit Sprint Checkboxes + Live Readiness */}
+            <div style={{ marginBottom: "10px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.72rem", fontWeight: 700, marginBottom: "4px", color: "#475569" }}>
+                <span>Live Syllabus Checklist Readiness</span>
+                <span style={{ color: "#7c3aed", fontWeight: 800 }}>
+                  {sprintChecklist.filter((i) => i.done).length}/{sprintChecklist.length} Units ({sprintChecklist.length ? Math.round((sprintChecklist.filter((i) => i.done).length / sprintChecklist.length) * 100) : 0}%)
+                </span>
+              </div>
+              <div style={{ height: "5px", background: "#f3ece0", borderRadius: "999px", overflow: "hidden", marginBottom: "8px" }}>
+                <div
+                  style={{
+                    width: `${sprintChecklist.length ? Math.round((sprintChecklist.filter((i) => i.done).length / sprintChecklist.length) * 100) : 0}%`,
+                    height: "100%",
+                    background: "linear-gradient(90deg, #8b5cf6, #ec4899)",
+                    borderRadius: "999px",
+                    transition: "width 0.3s ease",
+                  }}
+                />
+              </div>
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginBottom: "10px" }}>
               {sprintChecklist.map((item) => (
                 <button
                   key={item.id}
@@ -1022,6 +1152,48 @@ export default function StudentCommandCenter({
                 </button>
               ))}
             </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const label = newSprintTopic.trim();
+                if (!label) return;
+                setSprintChecklist((prev) => [...prev, { id: `unit-${Date.now().toString(36)}`, label, done: false }]);
+                setNewSprintTopic("");
+              }}
+              style={{ display: "flex", gap: "6px", marginBottom: "12px" }}
+            >
+              <input
+                type="text"
+                placeholder="+ Add syllabus topic (e.g. DBMS B-Trees)"
+                value={newSprintTopic}
+                onChange={(e) => setNewSprintTopic(e.target.value)}
+                style={{
+                  flex: 1,
+                  padding: "6px 10px",
+                  borderRadius: "8px",
+                  border: "1px solid #d6cbb8",
+                  background: "#ffffff",
+                  fontSize: "0.74rem",
+                  color: "#1c1917",
+                }}
+              />
+              <button
+                type="submit"
+                style={{
+                  padding: "6px 12px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "#4f46e5",
+                  color: "#ffffff",
+                  fontSize: "0.74rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Add
+              </button>
+            </form>
 
             <button
               type="button"
@@ -1463,6 +1635,196 @@ export default function StudentCommandCenter({
             >
               + Upload Class Notes
             </button>
+          </div>
+        </div>
+
+        {/* 🎓 Compact Apple-Fitness Exam Countdown + Circular Daily Goal Ring + Smart Timetable Detector */}
+        <div
+          className="command-center-card"
+          style={{
+            marginTop: "14px",
+            padding: "16px 18px",
+            borderRadius: "20px",
+            background: "linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.92))",
+            border: "1px solid rgba(56, 189, 248, 0.3)",
+            color: "#f8fafc",
+            boxShadow: "0 12px 32px rgba(2, 6, 23, 0.25)",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+            gap: "16px",
+            alignItems: "center",
+          }}
+        >
+          {/* Left: Circular Daily Goal Ring + Exam Countdown */}
+          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+            {(() => {
+              const pct = Math.min(100, Math.round((dailyNotesDone / Math.max(1, dailyGoalTarget)) * 100));
+              const r = 28;
+              const circ = 2 * Math.PI * r;
+              const offset = circ - (pct / 100) * circ;
+              return (
+                <div style={{ position: "relative", width: "70px", height: "70px", flexShrink: 0 }}>
+                  <svg width="70" height="70" viewBox="0 0 70 70" style={{ transform: "rotate(-90deg)" }}>
+                    <circle cx="35" cy="35" r={r} fill="none" stroke="rgba(148, 163, 184, 0.22)" strokeWidth="7" />
+                    <circle
+                      cx="35"
+                      cy="35"
+                      r={r}
+                      fill="none"
+                      stroke="#38bdf8"
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      strokeDasharray={circ}
+                      strokeDashoffset={offset}
+                      style={{ transition: "stroke-dashoffset 0.4s ease" }}
+                    />
+                  </svg>
+                  <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.78rem", fontWeight: 900, color: "#38bdf8" }}>
+                    {pct}%
+                  </div>
+                </div>
+              );
+            })()}
+            <div style={{ flex: 1 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "0.9rem", fontWeight: 800, color: "#ffffff" }}>
+                  🎓 Exam in {examDaysRemaining} {examDaysRemaining === 1 ? "Day" : "Days"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setEditingExamDate((v) => !v)}
+                  style={{
+                    padding: "2px 8px",
+                    borderRadius: "6px",
+                    border: "1px solid rgba(56, 189, 248, 0.4)",
+                    background: "rgba(56, 189, 248, 0.14)",
+                    color: "#7dd3fc",
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {editingExamDate ? "Done" : "Edit Date"}
+                </button>
+              </div>
+              {editingExamDate && (
+                <div style={{ display: "flex", gap: "6px", marginTop: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                  <input
+                    type="date"
+                    value={examTargetDate}
+                    onChange={(e) => setExamTargetDate(e.target.value)}
+                    style={{ padding: "3px 6px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#f8fafc", fontSize: "0.72rem" }}
+                  />
+                  <label style={{ fontSize: "0.68rem", color: "#cbd5e1", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                    Target:
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={dailyGoalTarget}
+                      onChange={(e) => setDailyGoalTarget(Math.max(1, parseInt(e.target.value || "1", 10)))}
+                      style={{ width: "42px", padding: "2px 5px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#f8fafc", fontSize: "0.72rem" }}
+                    />
+                  </label>
+                </div>
+              )}
+              <div style={{ fontSize: "0.74rem", color: "#cbd5e1", fontWeight: 600, marginTop: "4px" }}>
+                {dailyNotesDone}/{dailyGoalTarget} Notes Goal Today • Streak: {streakCount}d 🔥
+              </div>
+              <div style={{ display: "flex", gap: "6px", marginTop: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  onClick={() => setDailyNotesDone((n) => n + 1)}
+                  style={{ padding: "4px 10px", borderRadius: "8px", border: "none", background: "#10b981", color: "#ffffff", fontSize: "0.7rem", fontWeight: 800, cursor: "pointer" }}
+                >
+                  +1 Note Done
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenSwipeToRevise}
+                  style={{ padding: "4px 10px", borderRadius: "8px", border: "1px solid rgba(251, 191, 36, 0.45)", background: "rgba(251, 191, 36, 0.14)", color: "#fcd34d", fontSize: "0.7rem", fontWeight: 800, cursor: "pointer" }}
+                >
+                  ▶ Practice Flashcards
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Paste / Type / Upload Exam Timetable -> Auto-Detect Subjects & Open Notes */}
+          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+              <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#e2e8f0" }}>
+                📅 Paste / Upload Timetable → Auto-Match Notes
+              </span>
+              <label
+                style={{
+                  padding: "3px 8px",
+                  borderRadius: "6px",
+                  border: "1px solid rgba(168, 85, 247, 0.45)",
+                  background: "rgba(168, 85, 247, 0.16)",
+                  color: "#e9d5ff",
+                  fontSize: "0.68rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                Upload .txt
+                <input
+                  type="file"
+                  accept=".txt,.csv,text/plain"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || file.size > 256 * 1024) return;
+                    const reader = new FileReader();
+                    reader.onload = () => setTimetableText(String(reader.result || ""));
+                    reader.readAsText(file);
+                  }}
+                />
+              </label>
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Paste/Type timetable (e.g. 15 Dec: DBMS, 17 Dec: Operating Systems, 20 Dec: CN)..."
+              value={timetableText}
+              onChange={(e) => setTimetableText(e.target.value)}
+              style={{
+                width: "100%",
+                padding: "7px 10px",
+                borderRadius: "10px",
+                border: "1px solid rgba(148, 163, 184, 0.3)",
+                background: "rgba(15, 23, 42, 0.7)",
+                color: "#f8fafc",
+                fontSize: "0.74rem",
+                boxSizing: "border-box",
+              }}
+            />
+            {detectedTimetableSubjects.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+                {detectedTimetableSubjects.map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => {
+                      window.dispatchEvent(new CustomEvent("fsm:filter-subject", { detail: { subject: sub } }));
+                    }}
+                    title={`Click to filter & view ${sub} notes`}
+                    style={{
+                      padding: "3px 9px",
+                      borderRadius: "999px",
+                      border: "1px solid rgba(56, 189, 248, 0.45)",
+                      background: "rgba(56, 189, 248, 0.16)",
+                      color: "#bae6fd",
+                      fontSize: "0.7rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    📚 {sub} → Notes
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </div>

@@ -449,3 +449,164 @@ export function toggleNoteRevised(noteId) {
   writeIdSet(REVISED_KEY, set, "fsm:revised-changed", key, nextActive);
   return { active: nextActive, ids: [...set] };
 }
+
+function deleteIdbStoreSafe(dbName, storeName) {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || !window.indexedDB) return resolve(false);
+    try {
+      const req = window.indexedDB.open(dbName);
+      req.onsuccess = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(storeName)) {
+          try { db.close(); } catch (_) {}
+          return resolve(true);
+        }
+        try {
+          const tx = db.transaction([storeName], "readwrite");
+          tx.objectStore(storeName).clear();
+          tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
+          tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
+        } catch (_) {
+          try { db.close(); } catch (_) {}
+          resolve(false);
+        }
+      };
+      req.onerror = () => resolve(false);
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
+export async function clearSelectiveBrowserCaches({ clearOcrSearch = false, clearP2p = false } = {}) {
+  const tasks = [];
+  if (clearOcrSearch) {
+    tasks.push(deleteIdbStoreSafe("fsm_circle_search_vault", "cache"));
+    tasks.push(deleteIdbStoreSafe("fsm_notes_catalog", "catalog"));
+  }
+  if (clearP2p) {
+    tasks.push(deleteIdbStoreSafe("fsm_p2p_cache_v1", "cached_notes"));
+  }
+  await Promise.all(tasks);
+  return true;
+}
+
+export async function exportStudyDataSnapshot() {
+  const bookmarkedIds = [...readIdSetCached(BOOKMARKS_KEY)];
+  const revisedIds = [...readIdSetCached(REVISED_KEY)];
+  let readingProgress = [];
+  let annotations = [];
+  let pomodoro = null;
+
+  let db = null;
+  try {
+    db = await openStudyDb();
+    const readAll = (storeName) =>
+      new Promise((resolve) => {
+        const tx = db.transaction([storeName], "readonly");
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => resolve([]);
+      });
+    const [progRows, annRows, pomRows] = await Promise.all([
+      readAll(STORE_PROGRESS),
+      readAll(STORE_ANNOTATIONS),
+      readAll(STORE_POMODORO),
+    ]);
+    readingProgress = progRows;
+    annotations = annRows;
+    pomodoro = pomRows.find((r) => r && r.id === "daily") || null;
+  } catch (_) {} finally {
+    try { if (db) db.close(); } catch (_) {}
+  }
+
+  return {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    bookmarkedIds,
+    revisedIds,
+    readingProgress,
+    annotations,
+    pomodoro,
+  };
+}
+
+export async function importStudyDataSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") {
+    throw new Error("Invalid study backup JSON file.");
+  }
+  const incomingBookmarks = Array.isArray(snapshot.bookmarkedIds)
+    ? snapshot.bookmarkedIds.slice(0, 500).map((v) => String(v || "").slice(0, 128)).filter(Boolean)
+    : [];
+  const incomingRevised = Array.isArray(snapshot.revisedIds)
+    ? snapshot.revisedIds.slice(0, 500).map((v) => String(v || "").slice(0, 128)).filter(Boolean)
+    : [];
+  const incomingProgress = Array.isArray(snapshot.readingProgress)
+    ? snapshot.readingProgress
+        .filter((p) => p && p.noteId && Number.isFinite(Number(p.lastPage)) && Number(p.lastPage) >= 1)
+        .slice(0, 500)
+        .map((p) => ({
+          noteId: String(p.noteId).slice(0, 128),
+          lastPage: Math.max(1, Math.floor(Number(p.lastPage))),
+          numPages: Math.max(0, Math.floor(Number(p.numPages) || 0)),
+          updatedAt: String(p.updatedAt || new Date().toISOString()).slice(0, 64),
+        }))
+    : [];
+  const incomingAnnotations = Array.isArray(snapshot.annotations)
+    ? snapshot.annotations.filter((a) => a && a.id).slice(0, 500)
+    : [];
+
+  const mergedBookmarks = new Set([...readIdSetCached(BOOKMARKS_KEY), ...incomingBookmarks]);
+  const mergedRevised = new Set([...readIdSetCached(REVISED_KEY), ...incomingRevised]);
+  idSetSyncCache.set(BOOKMARKS_KEY, mergedBookmarks);
+  idSetSyncCache.set(REVISED_KEY, mergedRevised);
+
+  try {
+    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify([...mergedBookmarks]));
+    localStorage.setItem(REVISED_KEY, JSON.stringify([...mergedRevised]));
+  } catch (_) {}
+
+  for (const p of incomingProgress) {
+    if (p && p.noteId && Number(p.lastPage) >= 1) {
+      const k = String(p.noteId);
+      progressSyncCache.set(k, p);
+      try { localStorage.setItem(`fsm_reader_progress_${k}`, JSON.stringify(p)); } catch (_) {}
+    }
+  }
+
+  let db = null;
+  try {
+    db = await openStudyDb();
+    await new Promise((resolve) => {
+      const tx = db.transaction([STORE_PROGRESS, STORE_ANNOTATIONS, STORE_POMODORO], "readwrite");
+      const pStore = tx.objectStore(STORE_PROGRESS);
+      const aStore = tx.objectStore(STORE_ANNOTATIONS);
+      for (const p of incomingProgress) {
+        if (p && p.noteId) pStore.put(p);
+      }
+      for (const a of incomingAnnotations) {
+        if (a && a.id) aStore.put(a);
+      }
+      if (snapshot.pomodoro && snapshot.pomodoro.id) {
+        tx.objectStore(STORE_POMODORO).put(snapshot.pomodoro);
+      }
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    });
+  } catch (_) {} finally {
+    try { if (db) db.close(); } catch (_) {}
+  }
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("fsm:bookmarks-changed", { detail: { ids: [...mergedBookmarks] } }));
+    window.dispatchEvent(new CustomEvent("fsm:revised-changed", { detail: { ids: [...mergedRevised] } }));
+    window.dispatchEvent(new CustomEvent("fsm:reading-progress-changed", { detail: {} }));
+  }
+
+  return {
+    bookmarksCount: mergedBookmarks.size,
+    revisedCount: mergedRevised.size,
+    progressCount: incomingProgress.length,
+    annotationsCount: incomingAnnotations.length,
+  };
+}

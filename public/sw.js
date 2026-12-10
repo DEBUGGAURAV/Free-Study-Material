@@ -618,7 +618,7 @@ function getNoteBufferFromIndexedDB(noteId) {
 
       function tryVault() {
         try {
-          const req2 = indexedDB.open('fsm_offline_vault', 1);
+          const req2 = indexedDB.open('fsm_offline_vault');
           req2.onsuccess = () => {
             try {
               const db2 = req2.result;

@@ -1327,6 +1327,14 @@ export const api = {
     return data;
   },
 
+  getStudySync: () => request("/auth/study-sync"),
+
+  saveStudySync: (payload) =>
+    request("/auth/study-sync", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+
   requestProfileMobileOtp: (newMobile) =>
     request("/auth/profile/request-mobile-otp", {
       method: "POST",
@@ -2271,6 +2279,11 @@ export const api = {
   getGoogleDisasterSnapshots: () => request("/admin/database/google-backup/snapshots"),
   previewGoogleDisasterRecovery: (payload) =>
     request("/admin/database/google-backup/preview", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
+  exportGoogleDisasterSnapshot: (payload) =>
+    request("/admin/database/google-backup/download", {
       method: "POST",
       body: JSON.stringify(payload || {}),
     }),

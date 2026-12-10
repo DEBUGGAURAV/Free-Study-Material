@@ -1,5 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from "react";
-import { X, User, Lock, CheckCircle2, AlertCircle, Key, Shield, Eye, EyeOff, Trash2, Database, HardDrive, RefreshCw, FileText, Clock, Pin, LogOut, ShieldAlert, Smartphone, Laptop, Activity, Sparkles, Copy, Check, MessageSquare, Layers, Zap } from "lucide-react";
+import { X, User, Lock, CheckCircle2, AlertCircle, Key, Shield, Eye, EyeOff, Trash2, Database, HardDrive, RefreshCw, FileText, Clock, Pin, LogOut, ShieldAlert, Smartphone, Laptop, Activity, Sparkles, Copy, Check, MessageSquare, Layers, Zap, Download, Printer } from "lucide-react";
+import { exportCheatSheetA4 } from "../utils/cheatSheetExporter";
 import { api, getClientDeviceSpecs, getClientDeviceSpecsAsync } from "../api";
 import { registerDevicePasskey, isPasskeySupported } from "../utils/passkeyClient";
 import { detectClientHardwareProfile } from "../utils/hardwareAdaptiveEngine";
@@ -13,6 +14,8 @@ import {
   togglePinOfflineNote,
   getDeviceDynamicLRUCapacity,
   runOfflineVaultAutoMaintenance,
+  getAnyCachedNoteBuffer,
+  getAllOfflineFlashcards,
 } from "../utils/offlineQueue";
 import {
   getAllStoredCircleNotes,
@@ -22,6 +25,11 @@ import {
   saveIndexedDbCircleCache,
 } from "../utils/circleSearchEngine";
 import { getStudySessionHistory } from "../utils/studentSessionHistory";
+import {
+  clearSelectiveBrowserCaches,
+  exportStudyDataSnapshot,
+  importStudyDataSnapshot,
+} from "../utils/readerStudyStore";
 import GeminiIcon from "./GeminiIcon";
 const MathMarkdown = lazy(() => import("./MathMarkdown"));
 
@@ -32,8 +40,14 @@ const RESERVED_NAMES = [
   "coreconcepts", "bot", "ai", "team", "securitybot", "fsmchat"
 ];
 
-export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUpdated }) {
-  const [tab, setTab] = useState("profile"); // 'profile' or 'password'
+export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUpdated, initialTab = "profile" }) {
+  const [tab, setTab] = useState(initialTab || "profile"); // 'profile' | 'password' | 'storage'
+
+  useEffect(() => {
+    if (isOpen && initialTab) {
+      setTab(initialTab);
+    }
+  }, [isOpen, initialTab]);
 
   // Profile fields
   const [name, setName] = useState("");
@@ -66,9 +80,17 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
   const [supportsPasskey, setSupportsPasskey] = useState(true);
   const [storageInfo, setStorageInfo] = useState(null);
   const [clearingStorage, setClearingStorage] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
   const [storedNotes, setStoredNotes] = useState([]);
+  const [storedFlashcards, setStoredFlashcards] = useState([]);
   const [loadingStoredNotes, setLoadingStoredNotes] = useState(false);
   const [deletingNoteId, setDeletingNoteId] = useState(null);
+  const [exportingNoteId, setExportingNoteId] = useState(null);
+  const [clearingUnpinned, setClearingUnpinned] = useState(false);
+  const [showCheatBuilder, setShowCheatBuilder] = useState(false);
+  const [cheatIncludeCards, setCheatIncludeCards] = useState(true);
+  const [cheatIncludeSummaries, setCheatIncludeSummaries] = useState(true);
+  const [cheatCustomNotes, setCheatCustomNotes] = useState("");
   const [refreshingStorage, setRefreshingStorage] = useState(false);
   const [refreshSuccess, setRefreshSuccess] = useState(false);
   const [lastRefreshedAt, setLastRefreshedAt] = useState(null);
@@ -178,6 +200,15 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
     } catch (_) {}
   };
 
+  const loadStoredFlashcards = async () => {
+    try {
+      const cards = await getAllOfflineFlashcards();
+      setStoredFlashcards(Array.isArray(cards) ? cards : []);
+    } catch (_) {
+      setStoredFlashcards([]);
+    }
+  };
+
   const handleRefreshAllStorage = async () => {
     try {
       setRefreshingStorage(true);
@@ -187,6 +218,7 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
         fetchStorageInfo(),
         loadStoredNotes(),
         loadStoredCircleNotes(),
+        loadStoredFlashcards(),
       ]);
       if (freshSpecs) {
         setClientSpecs(freshSpecs);
@@ -209,6 +241,7 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
       fetchStorageInfo();
       loadStoredNotes();
       loadStoredCircleNotes();
+      loadStoredFlashcards();
     }
   }, [tab, isOpen]);
 
@@ -251,6 +284,174 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
     }
   };
 
+  const handleExportSingleNote = async (note) => {
+    try {
+      setExportingNoteId(note.id);
+      const buf = await getAnyCachedNoteBuffer(note.id);
+      if (!buf) {
+        setMsg({ type: "error", text: `Offline PDF bytes not found for "${note.title || note.id}". Open once online to cache.` });
+        return;
+      }
+      const blob = new Blob([buf], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const safeName = String(note.title || note.id || "study-note").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      a.download = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setMsg({ type: "success", text: `Exported "${note.title || "Note"}" as PDF.` });
+    } catch (err) {
+      setMsg({ type: "error", text: "Failed to export offline PDF: " + (err?.message || "Unknown error") });
+    } finally {
+      setExportingNoteId(null);
+    }
+  };
+
+  const handleClearUnpinnedNotes = async () => {
+    const unpinned = storedNotes.filter((n) => !pinnedIds.includes(n.id));
+    if (unpinned.length === 0) {
+      setMsg({ type: "success", text: "No old/unpinned PDFs to clear — all cached PDFs are pinned." });
+      return;
+    }
+    if (!window.confirm(`Delete ${unpinned.length} old/unpinned PDF(s) from offline storage? Pinned PDFs will stay safe.`)) return;
+    try {
+      setClearingUnpinned(true);
+      for (const n of unpinned) {
+        await deleteSingleOfflineNote(n.id);
+      }
+      await loadStoredNotes();
+      await fetchStorageInfo();
+      setMsg({ type: "success", text: `Cleared ${unpinned.length} unpinned PDF(s) from offline vault.` });
+    } catch (err) {
+      setMsg({ type: "error", text: "Failed to clear unpinned PDFs: " + (err?.message || "Unknown error") });
+    } finally {
+      setClearingUnpinned(false);
+    }
+  };
+
+  const handleExportFlashcards = () => {
+    if (!storedFlashcards.length) return;
+    const payload = JSON.stringify({ exportedAt: new Date().toISOString(), count: storedFlashcards.length, cards: storedFlashcards }, null, 2);
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fsm-offline-flashcards-${storedFlashcards.length}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setMsg({ type: "success", text: `Exported ${storedFlashcards.length} offline flashcards (.json).` });
+  };
+
+  const handleExportStudyBackup = async () => {
+    try {
+      const data = await exportStudyDataSnapshot();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fsm-study-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      setMsg({
+        type: "success",
+        text: `Exported study backup (${data.bookmarkedIds.length} bookmarks, ${data.readingProgress.length} reading positions, ${data.annotations.length} highlights).`,
+      });
+    } catch (err) {
+      setMsg({ type: "error", text: "Failed to export study backup: " + err.message });
+    }
+  };
+
+  const handleCloudStudySync = async () => {
+    try {
+      setCloudSyncing(true);
+      const snap = await exportStudyDataSnapshot();
+      const res = await api.saveStudySync({
+        bookmarkedIds: snap.bookmarkedIds,
+        revisedIds: snap.revisedIds,
+        readingProgress: snap.readingProgress,
+      });
+      const synced = res?.studySync || snap;
+      setMsg({
+        type: "success",
+        text: `Synced to Cloud (${(synced.bookmarkedIds || []).length} bookmarks, ${(synced.revisedIds || []).length} revised, ${(synced.readingProgress || []).length} progress).`,
+      });
+    } catch (err) {
+      setMsg({ type: "error", text: "Cloud sync failed: " + (err?.message || "Unknown error") });
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleCloudStudyRestore = async () => {
+    try {
+      setCloudSyncing(true);
+      const res = await api.getStudySync();
+      if (!res?.studySync) {
+        setMsg({ type: "info", text: "No cloud study backup found yet. Click Sync to Cloud first." });
+        return;
+      }
+      const stats = await importStudyDataSnapshot(res.studySync);
+      setMsg({
+        type: "success",
+        text: `Restored from Cloud: ${stats.bookmarksCount} bookmarks, ${stats.revisedCount} revised, ${stats.progressCount} progress items.`,
+      });
+    } catch (err) {
+      setMsg({ type: "error", text: "Cloud restore failed: " + (err?.message || "Unknown error") });
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
+
+  const handleImportStudyBackup = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setMsg({ type: "error", text: "Study backup file is too large (max 2 MB)." });
+      return;
+    }
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw);
+      const res = await importStudyDataSnapshot(parsed);
+      setMsg({
+        type: "success",
+        text: `Restored study backup: ${res.bookmarksCount} bookmarks, ${res.progressCount} reading positions, ${res.annotationsCount} annotations!`,
+      });
+    } catch (err) {
+      setMsg({ type: "error", text: "Invalid study backup file: " + err.message });
+    }
+  };
+
+  const handleSelectiveCacheClear = async (mode) => {
+    try {
+      setClearingStorage(true);
+      await clearSelectiveBrowserCaches({
+        clearOcrSearch: mode === "ocr",
+        clearP2p: mode === "p2p",
+      });
+      if (mode === "ocr") setStoredCircleNotes([]);
+      await fetchStorageInfo();
+      setMsg({
+        type: "success",
+        text: mode === "ocr"
+          ? "Cleared OCR & Search caches (bookmarks & offline PDFs preserved)."
+          : "Cleared P2P PDF cache (bookmarks & reading progress preserved).",
+      });
+    } catch (err) {
+      setMsg({ type: "error", text: "Failed to clear selected cache: " + err.message });
+    } finally {
+      setClearingStorage(false);
+    }
+  };
+
   const handleWipeStorage = async () => {
     if (!window.confirm("Are you sure you want to delete all offline notes cached on this device? This will free up storage space.")) return;
     try {
@@ -258,6 +459,7 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
       await Promise.all([wipeAllDeviceOfflineStorage(), clearAllStoredCircleNotes()]);
       setStoredNotes([]);
       setStoredCircleNotes([]);
+      setStoredFlashcards([]);
       setMsg({ type: "success", text: "Offline notes and storage cache successfully cleared from this device!" });
       await fetchStorageInfo();
     } catch (err) {
@@ -1610,7 +1812,15 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.82rem", marginBottom: "6px", flexWrap: "wrap", gap: "6px" }}>
                 <span style={{ color: "#334155", fontWeight: 600 }}>📚 Stored Offline Notes Vault:</span>
                 <span style={{ fontWeight: 800, color: totalNotesBytes > 0 ? "#0369a1" : "#047857", background: totalNotesBytes > 0 ? "#e0f2fe" : "#d1fae5", border: `1px solid ${totalNotesBytes > 0 ? "#7dd3fc" : "#6ee7b7"}`, padding: "2px 8px", borderRadius: "6px" }}>
-                  {totalNotesMB} MB ({storedNotes.length} {storedNotes.length === 1 ? "Note" : "Notes"} Cached)
+                  {totalNotesMB} MB ({storedNotes.length} {storedNotes.length === 1 ? "PDF" : "PDFs"} Cached)
+                </span>
+              </div>
+
+              {/* Offline Flashcards Metric */}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.8rem", marginBottom: "6px", flexWrap: "wrap", gap: "6px" }}>
+                <span style={{ color: "#334155", fontWeight: 600 }}>🗂️ Offline Flashcards Vault:</span>
+                <span style={{ fontWeight: 800, color: "#4338ca", background: "#eef2ff", border: "1px solid #c7d2fe", padding: "2px 8px", borderRadius: "6px" }}>
+                  {storedFlashcards.length} Cards ({storedFlashcards.filter((c) => c.isCustomOffline).length} Custom)
                 </span>
               </div>
 
@@ -1641,6 +1851,133 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                 <span>Available Browser Quota: {storageInfo ? `${(Number(storageInfo.quotaMB) / 1024).toFixed(1)} GB` : "Unlimited"}</span>
                 <span>{storageInfo ? `${storageInfo.percentUsed}% Utilized` : "0.00% Utilized"}</span>
               </div>
+
+              {showCheatBuilder && (
+                <div
+                  style={{
+                    marginTop: "10px",
+                    padding: "12px 14px",
+                    borderRadius: "12px",
+                    background: "#f0fdf4",
+                    border: "1.5px solid #86efac",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px",
+                  }}
+                >
+                  <div style={{ fontSize: "0.82rem", fontWeight: 800, color: "#065f46", display: "flex", alignItems: "center", gap: "6px" }}>
+                    <Printer size={14} />
+                    <span>1-Click A4 Printable &quot;Last-Minute Cheat Sheet&quot; Builder (2-Column)</span>
+                  </div>
+                  <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", fontSize: "0.75rem", fontWeight: 700, color: "#0f172a" }}>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
+                      <input type="checkbox" checked={cheatIncludeCards} onChange={(e) => setCheatIncludeCards(e.target.checked)} />
+                      <span>Saved Flashcards ({storedFlashcards.length})</span>
+                    </label>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", cursor: "pointer" }}>
+                      <input type="checkbox" checked={cheatIncludeSummaries} onChange={(e) => setCheatIncludeSummaries(e.target.checked)} />
+                      <span>AI Summaries &amp; Solutions ({storedCircleNotes.length})</span>
+                    </label>
+                  </div>
+                  <textarea
+                    rows={2}
+                    placeholder="Optional: Add custom last-minute formulas, mnemonics, or exam notes here..."
+                    value={cheatCustomNotes}
+                    onChange={(e) => setCheatCustomNotes(e.target.value)}
+                    style={{ width: "100%", padding: "7px 9px", borderRadius: "8px", border: "1px solid #bbf7d0", fontSize: "0.74rem", color: "#0f172a", boxSizing: "border-box" }}
+                  />
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cards = cheatIncludeCards ? storedFlashcards : [];
+                        const sums = cheatIncludeSummaries ? storedCircleNotes : [];
+                        if (!cards.length && !sums.length && !cheatCustomNotes.trim()) {
+                          setMsg({ type: "error", text: "Select at least one Flashcard, AI Summary, or type Custom Notes first." });
+                          return;
+                        }
+                        exportCheatSheetA4({
+                          title: "Last-Minute Exam Cheat Sheet",
+                          subject: "Offline Study Vault",
+                          flashcards: cards,
+                          summaries: sums,
+                          customNotes: cheatCustomNotes,
+                        });
+                      }}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: "8px",
+                        border: "none",
+                        background: "#059669",
+                        color: "#ffffff",
+                        fontSize: "0.76rem",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                      }}
+                    >
+                      <Printer size={13} />
+                      <span>Print / Save A4 PDF</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px", paddingTop: "8px", borderTop: "1px dashed #cbd5e1" }}>
+                <button
+                  type="button"
+                  disabled={clearingStorage}
+                  onClick={() => handleSelectiveCacheClear("ocr")}
+                  style={{ padding: "4px 9px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#ffffff", color: "#334155", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}
+                  title="Clear OCR & Catalog search cache while keeping bookmarks and reading progress"
+                >
+                  Clear OCR &amp; Search Cache
+                </button>
+                <button
+                  type="button"
+                  disabled={clearingStorage}
+                  onClick={() => handleSelectiveCacheClear("p2p")}
+                  style={{ padding: "4px 9px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#ffffff", color: "#334155", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}
+                  title="Clear P2P PDF cache while keeping bookmarks and reading progress"
+                >
+                  Clear P2P PDF Cache
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportStudyBackup}
+                  style={{ padding: "4px 9px", borderRadius: "6px", border: "1px solid #bfdbfe", background: "#eff6ff", color: "#1d4ed8", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}
+                  title="Download bookmarks, highlights & reading progress (.json)"
+                >
+                  Export Study Backup
+                </button>
+                <label
+                  style={{ padding: "4px 9px", borderRadius: "6px", border: "1px solid #bbf7d0", background: "#f0fdf4", color: "#15803d", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}
+                  title="Import previously exported study progress (.json)"
+                >
+                  Import Study Backup
+                  <input type="file" accept=".json,application/json" onChange={handleImportStudyBackup} style={{ display: "none" }} />
+                </label>
+                <button
+                  type="button"
+                  disabled={cloudSyncing}
+                  onClick={handleCloudStudySync}
+                  style={{ padding: "4px 9px", borderRadius: "6px", border: "1px solid #a5f3fc", background: "#ecfeff", color: "#0e7490", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}
+                  title="Sync bookmarks, revised status & reading progress to your account for cross-device restore"
+                >
+                  {cloudSyncing ? "Syncing..." : "☁️ Sync to Cloud"}
+                </button>
+                <button
+                  type="button"
+                  disabled={cloudSyncing}
+                  onClick={handleCloudStudyRestore}
+                  style={{ padding: "4px 9px", borderRadius: "6px", border: "1px solid #ddd6fe", background: "#f5f3ff", color: "#6d28d9", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}
+                  title="Restore bookmarks, revised status & reading progress from your cloud account"
+                >
+                  ☁️ Restore Cloud
+                </button>
+              </div>
             </div>
 
             {/* Stored Offline Notes Section */}
@@ -1650,7 +1987,75 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                   <FileText size={15} style={{ color: "#0284c7" }} />
                   <span>Stored Offline Notes Vault ({storedNotes.length})</span>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                  {storedNotes.some((n) => !pinnedIds.includes(n.id)) && (
+                    <button
+                      type="button"
+                      onClick={handleClearUnpinnedNotes}
+                      disabled={clearingUnpinned}
+                      title="Delete all unpinned/old PDFs while keeping pinned favorites"
+                      style={{
+                        background: "#fffbeb",
+                        border: "1px solid #fcd34d",
+                        borderRadius: "6px",
+                        color: "#b45309",
+                        padding: "4px 9px",
+                        cursor: clearingUnpinned ? "not-allowed" : "pointer",
+                        fontSize: "0.7rem",
+                        fontWeight: 700,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "4px",
+                      }}
+                    >
+                      <Trash2 size={11} />
+                      <span>{clearingUnpinned ? "Clearing..." : "Clear Old PDFs"}</span>
+                    </button>
+                  )}
+                  {storedFlashcards.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportFlashcards}
+                      title="Export all offline flashcards as JSON"
+                      style={{
+                        background: "#eef2ff",
+                        border: "1px solid #c7d2fe",
+                        borderRadius: "6px",
+                        color: "#4338ca",
+                        padding: "4px 9px",
+                        cursor: "pointer",
+                        fontSize: "0.7rem",
+                        fontWeight: 700,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "4px",
+                      }}
+                    >
+                      <Download size={11} />
+                      <span>Export Cards</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowCheatBuilder((v) => !v)}
+                    title="Build 2-column A4 Printable Last-Minute Cheat Sheet (Flashcards + AI Summaries + Custom Notes)"
+                    style={{
+                      background: showCheatBuilder ? "#0f172a" : "#ecfdf5",
+                      border: "1px solid #86efac",
+                      borderRadius: "6px",
+                      color: showCheatBuilder ? "#ffffff" : "#047857",
+                      padding: "4px 9px",
+                      cursor: "pointer",
+                      fontSize: "0.7rem",
+                      fontWeight: 700,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "4px",
+                    }}
+                  >
+                    <Printer size={11} />
+                    <span>A4 Cheat Sheet</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1837,6 +2242,28 @@ export default function ProfileModal({ isOpen, onClose, currentUser, onProfileUp
                           >
                             <Pin size={11} style={{ transform: isPinned ? "rotate(-45deg)" : "none" }} />
                             {isPinned ? "Pinned" : "Keep"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleExportSingleNote(n)}
+                            disabled={exportingNoteId === n.id}
+                            title="Export / Download this cached PDF to your device"
+                            style={{
+                              background: "#f0fdf4",
+                              border: "1px solid #86efac",
+                              color: "#15803d",
+                              padding: "4px 8px",
+                              borderRadius: "6px",
+                              cursor: exportingNoteId === n.id ? "not-allowed" : "pointer",
+                              display: "flex",
+                              alignItems: "center",
+                              gap: "4px",
+                              fontSize: "0.68rem",
+                              fontWeight: 600,
+                            }}
+                          >
+                            <Download size={11} />
+                            {exportingNoteId === n.id ? "..." : "Export"}
                           </button>
                           <button
                             type="button"

@@ -3500,4 +3500,71 @@ router.post("/heartbeat", authenticateToken, (req, res) => {
   }
 });
 
+/**
+ * ☁️ GET /api/auth/study-sync
+ * Fetch lightweight Bookmarks, Revised status & Reading Progress for cross-device restore
+ */
+router.get("/study-sync", authenticateToken, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  if (!req.user?.id) {
+    return res.status(401).json({ success: false, message: "Not authenticated" });
+  }
+  if (!db || req.user.id === "admin-root") {
+    return res.json({ success: true, studySync: null });
+  }
+  try {
+    const snap = await db.collection("users").doc(req.user.id).get();
+    const data = snap && snap.exists ? snap.data() : null;
+    return res.json({ success: true, studySync: data?.studySync || null });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+/**
+ * ☁️ PUT /api/auth/study-sync
+ * Save lightweight Bookmarks, Revised status & Reading Progress to user's account
+ */
+router.put("/study-sync", authenticateToken, async (req, res) => {
+  if (!req.user?.id) {
+    return res.status(401).json({ success: false, message: "Not authenticated" });
+  }
+  if (!db || req.user.id === "admin-root") {
+    return res.json({ success: true, studySync: null });
+  }
+  try {
+    const body = req.body || {};
+    const bookmarkedIds = Array.isArray(body.bookmarkedIds)
+      ? [...new Set(body.bookmarkedIds.map((v) => String(v || "").slice(0, 128)).filter(Boolean))].slice(0, 500)
+      : [];
+    const revisedIds = Array.isArray(body.revisedIds)
+      ? [...new Set(body.revisedIds.map((v) => String(v || "").slice(0, 128)).filter(Boolean))].slice(0, 500)
+      : [];
+    const readingProgress = Array.isArray(body.readingProgress)
+      ? body.readingProgress
+          .filter((p) => p && p.noteId && Number.isFinite(Number(p.lastPage)) && Number(p.lastPage) >= 1)
+          .slice(0, 500)
+          .map((p) => ({
+            noteId: String(p.noteId).slice(0, 128),
+            lastPage: Math.max(1, Math.floor(Number(p.lastPage))),
+            numPages: Math.max(0, Math.floor(Number(p.numPages) || 0)),
+            updatedAt: String(p.updatedAt || new Date().toISOString()).slice(0, 64),
+          }))
+      : [];
+
+    const studySync = {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      bookmarkedIds,
+      revisedIds,
+      readingProgress,
+    };
+
+    await db.collection("users").doc(req.user.id).set({ studySync }, { merge: true });
+    return res.json({ success: true, studySync });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 module.exports = router;

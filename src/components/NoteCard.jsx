@@ -35,7 +35,6 @@ import {
   toggleNoteRevised,
 } from "../utils/readerStudyStore";
 import { playPop, playChime, playSuccess } from "../utils/soundEffects";
-import { shareWhatsAppStoryCard } from "../utils/revisionCardCanvas";
 
 // Pure In-Memory Color Theme Generator for Clean Modern Aesthetic (0 CPU / 0 Server Load)
 function getSubjectTheme(subject = "", branch = "") {
@@ -263,6 +262,7 @@ function NoteCard({
   const [bookmarked, setBookmarked] = useState(() => isNoteBookmarked(note?.id));
   const [revised, setRevised] = useState(() => isNoteRevised(note?.id));
   const [readingProgress, setReadingProgress] = useState(() => getReadingProgressSync(note?.id));
+  const [showResumeChoice, setShowResumeChoice] = useState(false);
 
   // Zero-re-render 60fps 3D Interactive Card Tilt & Specular Reflection (RAF-throttled to avoid layout thrashing)
   const handleCardMouseMove = (e) => {
@@ -315,6 +315,7 @@ function NoteCard({
       setBookmarked(isNoteBookmarked(note.id));
       setRevised(isNoteRevised(note.id));
       setReadingProgress(getReadingProgressSync(note.id));
+      setShowResumeChoice(false);
     } else if (note.isOfflineCached) {
       setIsCachedOffline(true);
     }
@@ -407,12 +408,12 @@ function NoteCard({
   const handleDeleteOfflineCopy = async (e) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!window.confirm(`Delete "${note.title}" from local device offline storage?`)) return;
+    playPop();
     await deleteSingleOfflineNote(note.id);
     if (!isMountedRef.current) return;
     setIsCachedOffline(false);
     setIsPinned(false);
-    window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
+    window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed", { detail: { noteId: note.id } }));
   };
 
   const formattedSize = useMemo(
@@ -448,6 +449,7 @@ function NoteCard({
 
     const noteUrl = `${window.location.origin}/note/${encodeURIComponent(note.id)}`;
     try {
+      const { shareWhatsAppStoryCard } = await import("../utils/revisionCardCanvas");
       const res = await shareWhatsAppStoryCard(note, noteUrl);
       if (isMountedRef.current && (res?.method === "shared" || res?.method === "copied")) {
         setCopied(true);
@@ -600,7 +602,17 @@ function NoteCard({
     e.preventDefault();
     e.stopPropagation();
     playPop();
-    const resumePage = targetPage || (readingProgress?.lastPage > 1 ? readingProgress.lastPage : 1);
+    const savedLastPage = Number(readingProgress?.lastPage || 0);
+    if (targetPage === undefined && savedLastPage > 1) {
+      setShowResumeChoice((prev) => !prev);
+      return;
+    }
+    setShowResumeChoice(false);
+    if (targetPage === 1 && savedLastPage > 1) {
+      onPreview({ ...note, _startFromPageOne: true }, 1);
+      return;
+    }
+    const resumePage = targetPage || (savedLastPage > 1 ? savedLastPage : 1);
     onPreview(note, resumePage);
   };
 
@@ -826,21 +838,100 @@ function NoteCard({
             <span>{revised ? "Revised ✓" : "Mark Done"}</span>
           </button>
 
+          <button
+            type="button"
+            className="note-study-pill"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (!currentUser && onRequireAuth) {
+                onRequireAuth("signin");
+                return;
+              }
+              window.dispatchEvent(
+                new CustomEvent("open_ai_study_pod", {
+                  detail: { note, initialTab: "summary" },
+                })
+              );
+            }}
+            title="Generate instant AI Summary & Key Exam Points for this note"
+            style={{
+              background: "linear-gradient(135deg, rgba(124, 58, 237, 0.14), rgba(236, 72, 153, 0.14))",
+              borderColor: "rgba(168, 85, 247, 0.35)",
+              color: "#7c3aed",
+            }}
+          >
+            <Sparkles size={11} />
+            <span>AI Summary</span>
+          </button>
+
           {readingProgress?.lastPage > 1 && (
             <button
               type="button"
               className="note-study-pill resume"
-              onClick={(e) => handleDocumentPreviewClick(e, readingProgress.lastPage)}
-              title={`Resume reading from Page ${readingProgress.lastPage}${readingProgress.numPages ? ` of ${readingProgress.numPages}` : ""}`}
+              onClick={(e) => handleDocumentPreviewClick(e)}
+              title={`Choose: Resume from Page ${readingProgress.lastPage} or Start from Page 1`}
             >
               <Bookmark size={11} />
               <span>
-                Pg {readingProgress.lastPage}
+                Resume Pg {readingProgress.lastPage}
                 {readingProgress.numPages ? `/${readingProgress.numPages}` : ""}
               </span>
             </button>
           )}
         </div>
+
+        {/* Mini Smart Reading Progress Bar */}
+        {readingProgress?.lastPage > 1 && (
+          <div
+            style={{
+              margin: "2px 0 6px 0",
+              display: "flex",
+              flexDirection: "column",
+              gap: "3px",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                fontSize: "0.66rem",
+                fontWeight: 700,
+                color: "#4f46e5",
+              }}
+            >
+              <span>📖 Last read: Page {readingProgress.lastPage}</span>
+              <span>
+                {readingProgress.numPages > 0
+                  ? `${Math.min(100, Math.round((readingProgress.lastPage / readingProgress.numPages) * 100))}%`
+                  : "In Progress"}
+              </span>
+            </div>
+            <div
+              style={{
+                width: "100%",
+                height: "4px",
+                borderRadius: "999px",
+                background: "rgba(99, 102, 241, 0.14)",
+                overflow: "hidden",
+              }}
+            >
+              <div
+                style={{
+                  width: `${
+                    readingProgress.numPages > 0
+                      ? Math.min(100, Math.max(6, Math.round((readingProgress.lastPage / readingProgress.numPages) * 100)))
+                      : 35
+                  }%`,
+                  height: "100%",
+                  borderRadius: "999px",
+                  background: "linear-gradient(90deg, #6366f1, #06b6d4)",
+                  transition: "width 0.25s ease",
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* 4. Crisp 3-Column Authentic Specs Strip */}
         <div className="note-specs-hud">
@@ -914,41 +1005,124 @@ function NoteCard({
           </div>
         )}
 
-        {/* Device Offline Cache Control Bar */}
-        {isCachedOffline && (
+        {/* Unified Device Offline Sync Status Pill (P2P Cache + Offline Queue) */}
+        {(isCachedOffline || isPinned) && (
           <div className={`note-offline-bar ${isPinned ? "pinned" : "expiring"}`}>
             <span
               className="offline-bar-label"
               title={
-                isPinned
-                  ? "Kept Forever: Exempt from 48h auto-deletion and dynamic LRU"
-                  : "Will auto-delete after 48h to prevent phone storage bloat"
+                isCachedOffline
+                  ? isPinned
+                    ? `Saved Offline (${formattedSize}) • Pinned Forever (exempt from 48h auto-cleanup)`
+                    : `Saved Offline (${formattedSize}) • Auto-cleans after 48h unless pinned`
+                  : "Pinned in Offline Queue • Click Read or Download to re-sync local cache"
               }
             >
               <HardDrive size={13} className="offline-icon" />
-              <span>{isPinned ? "Kept Offline" : "48h Auto-Delete"}</span>
+              <span>
+                {isCachedOffline
+                  ? isPinned
+                    ? `Pinned Offline • ${formattedSize}`
+                    : `Saved Offline • ${formattedSize}`
+                  : `Pinned • Re-sync (${formattedSize})`}
+              </span>
             </span>
 
             <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
               <button
                 type="button"
                 onClick={handleToggleCardPin}
-                title={isPinned ? "Click to set 48h auto-expire" : "Click to keep note forever"}
+                title={isPinned ? "Unpin (allow 48h auto-cleanup)" : "Pin forever in offline vault"}
                 className={`btn-offline-pin ${isPinned ? "active" : ""}`}
               >
                 <Pin size={11} style={{ transform: isPinned ? "rotate(-45deg)" : "none" }} />
-                <span>{isPinned ? "Pinned" : "Keep Note"}</span>
+                <span>{isPinned ? "Pinned" : "Pin"}</span>
               </button>
 
+              {isCachedOffline && (
+                <button
+                  type="button"
+                  onClick={handleDeleteOfflineCopy}
+                  title="Remove offline cache from this device"
+                  className="btn-offline-trash"
+                >
+                  <Trash2 size={11} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Smart Resume vs Start from Page 1 Prompt */}
+        {showResumeChoice && readingProgress?.lastPage > 1 && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "6px",
+              padding: "6px 8px",
+              marginBottom: "6px",
+              borderRadius: "10px",
+              background: "linear-gradient(135deg, rgba(79, 70, 229, 0.12), rgba(6, 182, 212, 0.10))",
+              border: "1px solid rgba(99, 102, 241, 0.35)",
+              fontSize: "0.72rem",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap", flex: 1 }}>
               <button
                 type="button"
-                onClick={handleDeleteOfflineCopy}
-                title="Delete this note from device offline storage"
-                className="btn-offline-trash"
+                onClick={(e) => handleDocumentPreviewClick(e, readingProgress.lastPage)}
+                style={{
+                  padding: "4px 9px",
+                  borderRadius: "7px",
+                  border: "none",
+                  background: "linear-gradient(135deg, #4f46e5, #6366f1)",
+                  color: "#fff",
+                  fontWeight: 700,
+                  fontSize: "0.71rem",
+                  cursor: "pointer",
+                }}
               >
-                <Trash2 size={11} />
+                ▶ Resume Pg {readingProgress.lastPage}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleDocumentPreviewClick(e, 1)}
+                style={{
+                  padding: "4px 9px",
+                  borderRadius: "7px",
+                  border: "1px solid rgba(99, 102, 241, 0.35)",
+                  background: "rgba(255, 255, 255, 0.85)",
+                  color: "#1e293b",
+                  fontWeight: 700,
+                  fontSize: "0.71rem",
+                  cursor: "pointer",
+                }}
+              >
+                ⏮ Page 1
               </button>
             </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setShowResumeChoice(false);
+              }}
+              aria-label="Close resume options"
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "#64748b",
+                fontWeight: 800,
+                cursor: "pointer",
+                padding: "2px 4px",
+              }}
+            >
+              ✕
+            </button>
           </div>
         )}
 

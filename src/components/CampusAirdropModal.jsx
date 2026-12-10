@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
-import { X, Share2, Camera, Copy, Check, RefreshCw, Zap, ShieldCheck, CheckCircle2, AlertTriangle } from "lucide-react";
+import { X, Share2, Camera, Copy, Check, RefreshCw, Zap, ShieldCheck, CheckCircle2, AlertTriangle, Layers } from "lucide-react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
-import { getAllStoredOfflineNotes, getAnyCachedNoteBuffer } from "../utils/offlineQueue";
+import { getAllStoredOfflineNotes, getAnyCachedNoteBuffer, getAllOfflineFlashcards, saveFlashcardsOffline } from "../utils/offlineQueue";
 import { createAirDropSenderSession, completeSenderWithAnswer, createAirDropReceiverSession, cancelAirDropSession } from "../utils/p2pCampusAirdrop";
 
 
@@ -26,7 +26,6 @@ export default function CampusAirdropModal({
   directBuffer = null,
   pdfDoc = null,
   onNoteReceived = null,
-  initialMode = "qr",
 }) {
   const [selectedNote, setSelectedNote] = useState(currentNote || null);
   const [availableOfflineNotes, setAvailableOfflineNotes] = useState([]);
@@ -43,6 +42,14 @@ export default function CampusAirdropModal({
   const [senderDone, setSenderDone] = useState(false);
   const [showAnswerInput, setShowAnswerInput] = useState(false);
   const [answerInputText, setAnswerInputText] = useState("");
+
+  // Offline Flashcard Deck Share state
+  const [offlineFlashcards, setOfflineFlashcards] = useState([]);
+  const [deckShareFilter, setDeckShareFilter] = useState("custom"); // "custom" | "all"
+  const [deckQrUrl, setDeckQrUrl] = useState("");
+  const [deckShareToken, setDeckShareToken] = useState("");
+  const [deckImportText, setDeckImportText] = useState("");
+  const [deckStatusMsg, setDeckStatusMsg] = useState("");
   const [showSenderScanner, setShowSenderScanner] = useState(false);
 
   // Receiver state
@@ -52,14 +59,13 @@ export default function CampusAirdropModal({
   const [receivedNoteData, setReceivedNoteData] = useState(null);
   const [receiverDone, setReceiverDone] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
-  const [hasBarcodeDetector, setHasBarcodeDetector] = useState(true);
   const [manualOfferText, setManualOfferText] = useState("");
   const [showManualReceive, setShowManualReceive] = useState(false);
-  const broadcastChannelRef = useRef(null);
 
   const videoRef = useRef(null);
   const mediaStreamRef = useRef(null);
   const scanIntervalRef = useRef(null);
+  const cameraCancelledRef = useRef(false);
   const senderSessionRef = useRef(null);
   const receiverSessionRef = useRef(null);
   const isProcessingOfferRef = useRef(false);
@@ -300,17 +306,23 @@ export default function CampusAirdropModal({
   const startCamera = async () => {
     setErrorMsg("");
     stopCamera();
+    cameraCancelledRef.current = false;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" } },
       });
+      if (cameraCancelledRef.current || !isOpen) {
+        stream.getTracks().forEach((t) => {
+          try { t.stop(); } catch (_) {}
+        });
+        return;
+      }
       mediaStreamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         videoRef.current.play().catch(() => {});
       }
       setCameraActive(true);
-      setHasBarcodeDetector(true);
 
       let nativeDetector = null;
       if ("BarcodeDetector" in window) {
@@ -449,16 +461,7 @@ export default function CampusAirdropModal({
         }).catch(() => {});
       }
 
-      // 5. Also broadcast to local BroadcastChannel (for same-machine multi-tab pairing)
-      if (broadcastChannelRef.current && session.answerToken) {
-        try {
-          broadcastChannelRef.current.postMessage({
-            type: "AIRDROP_ANSWER",
-            pairingPin: computedPin,
-            answerToken: session.answerToken,
-          });
-        } catch (_) {}
-      }
+      // Clean up stopCamera cancellation flag when stopping
 
       // 6. Render Answer QR safely for 100% offline visual camera scan
       try {
@@ -639,7 +642,7 @@ export default function CampusAirdropModal({
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: "1fr 1fr",
+            gridTemplateColumns: "1fr 1fr 1fr",
             padding: "5px",
             margin: "14px 20px 0",
             background: "#f1f5f9",
@@ -700,6 +703,40 @@ export default function CampusAirdropModal({
           >
             <Camera size={15} strokeWidth={2.2} />
             <span>📷 Receive Note</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={async () => {
+              stopCamera();
+              setActiveTab("deck");
+              setDeckStatusMsg("");
+              try {
+                const cards = await getAllOfflineFlashcards();
+                setOfflineFlashcards(Array.isArray(cards) ? cards : []);
+              } catch (_) {
+                setOfflineFlashcards([]);
+              }
+            }}
+            style={{
+              padding: "10px 10px",
+              borderRadius: "10px",
+              border: "none",
+              background: activeTab === "deck" ? "linear-gradient(135deg, #059669, #10b981)" : "transparent",
+              color: activeTab === "deck" ? "#ffffff" : "#475569",
+              fontWeight: activeTab === "deck" ? 800 : 600,
+              fontSize: "0.8rem",
+              boxShadow: activeTab === "deck" ? "0 3px 12px rgba(16, 185, 129, 0.28)" : "none",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "6px",
+              transition: "all 0.18s ease",
+            }}
+          >
+            <Layers size={15} strokeWidth={2.2} />
+            <span>🗂️ Flashcard Deck</span>
           </button>
         </div>
 
@@ -1423,6 +1460,173 @@ export default function CampusAirdropModal({
               )}
             </div>
           )}
+
+          {/* ===================== TAB 3: OFFLINE FLASHCARD DECK SHARE ===================== */}
+          {activeTab === "deck" && (() => {
+            const customOnly = offlineFlashcards.filter((c) => c && c.isCustomOffline);
+            const activePool = deckShareFilter === "custom" ? customOnly : offlineFlashcards;
+            const generateDeckShare = async () => {
+              if (!activePool.length) {
+                setErrorMsg("No flashcards in this filter to share. Add custom cards in Swipe Revise first!");
+                return;
+              }
+              setErrorMsg("");
+              const compact = activePool.slice(0, 25).map((c) => ({
+                id: String(c.id || `shared-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`),
+                s: c.subject || "Custom Notes",
+                q: c.question || "",
+                a: c.correctAnswer || c.explanation || "",
+                t: c.desiTrick || "",
+              }));
+              const jsonStr = JSON.stringify(compact);
+              const bytes = new TextEncoder().encode(jsonStr);
+              let bin = "";
+              for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+              const token = `FSM_DECK_V1:${btoa(bin)}`;
+              setDeckShareToken(token);
+              if (token.length <= 1850) {
+                try {
+                  const qr = await QRCode.toDataURL(token, { width: 220, margin: 1 });
+                  setDeckQrUrl(qr);
+                } catch (_) {
+                  setDeckQrUrl("");
+                }
+              } else {
+                setDeckQrUrl("");
+              }
+              setDeckStatusMsg(`Ready to share ${compact.length} flashcard(s) offline!`);
+            };
+
+            const handleImportDeck = async () => {
+              const raw = deckImportText.trim();
+              if (!raw) return;
+              if (raw.length > 250000) {
+                setErrorMsg("Deck payload too large (max 250 KB).");
+                return;
+              }
+              setErrorMsg("");
+              try {
+                let parsed;
+                if (raw.startsWith("FSM_DECK_V1:")) {
+                  const b64 = raw.slice("FSM_DECK_V1:".length);
+                  const bin = atob(b64);
+                  const bytes = new Uint8Array(bin.length);
+                  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+                  parsed = JSON.parse(new TextDecoder().decode(bytes));
+                } else {
+                  const json = JSON.parse(raw);
+                  parsed = Array.isArray(json) ? json : (Array.isArray(json?.cards) ? json.cards : []);
+                }
+                if (!Array.isArray(parsed) || parsed.length === 0) {
+                  setErrorMsg("Invalid deck format. Paste an FSM_DECK_V1 token or exported flashcards JSON.");
+                  return;
+                }
+                const normalized = parsed
+                  .slice(0, 100)
+                  .filter((c) => c && typeof c === "object" && (c.q || c.question) && (c.a || c.correctAnswer || c.explanation))
+                  .map((c, idx) => ({
+                    id: `imported-${Date.now().toString(36)}-${idx}`,
+                    subject: String(c.s || c.subject || "Shared Offline Deck").slice(0, 120),
+                    code: "AirDrop Offline Card",
+                    question: String(c.q || c.question).slice(0, 2000),
+                    options: Array.isArray(c.options) ? c.options.slice(0, 8).map((o) => String(o).slice(0, 300)) : [],
+                    correctAnswer: String(c.a || c.correctAnswer || c.explanation).slice(0, 2000),
+                    desiTrick: String(c.t || c.desiTrick || "Received via Hostel Offline AirDrop.").slice(0, 1000),
+                    explanation: String(c.explanation || c.a || c.correctAnswer).slice(0, 2000),
+                    examProbability: "Shared Offline Deck",
+                    marks: "Peer Card",
+                    isCustomOffline: true,
+                  }));
+                if (!normalized.length) {
+                  setErrorMsg("No valid flashcards found in pasted deck.");
+                  return;
+                }
+                await saveFlashcardsOffline(normalized);
+                const fresh = await getAllOfflineFlashcards();
+                setOfflineFlashcards(Array.isArray(fresh) ? fresh : []);
+                setDeckImportText("");
+                setDeckStatusMsg(`✅ Imported ${normalized.length} flashcard(s) into your Offline Vault! Open Swipe Revise to practice.`);
+              } catch (err) {
+                setErrorMsg("Could not decode deck: " + (err?.message || "Invalid data"));
+              }
+            };
+
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                <div style={{ padding: "12px 14px", borderRadius: "12px", background: "#ecfdf5", border: "1.5px solid #a7f3d0", fontSize: "0.78rem", color: "#065f46", fontWeight: 600 }}>
+                  100% Offline Hostel Deck Share — Apne Custom ya Saved Flashcards bina internet QR / Deck Code se doston ko bhejein.
+                </div>
+
+                {deckStatusMsg && (
+                  <div style={{ padding: "8px 12px", borderRadius: "8px", background: "#eef2ff", border: "1px solid #c7d2fe", color: "#3730a3", fontSize: "0.76rem", fontWeight: 700 }}>
+                    {deckStatusMsg}
+                  </div>
+                )}
+
+                <div style={{ padding: "12px 14px", borderRadius: "12px", background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "#0f172a", marginBottom: "8px" }}>
+                    📤 Share My Offline Flashcards ({activePool.length} ready)
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", marginBottom: "10px" }}>
+                    <select
+                      value={deckShareFilter}
+                      onChange={(e) => {
+                        setDeckShareFilter(e.target.value);
+                        setDeckQrUrl("");
+                        setDeckShareToken("");
+                      }}
+                      style={{ padding: "7px 10px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "0.76rem", fontWeight: 700, color: "#0f172a", background: "#ffffff" }}
+                    >
+                      <option value="custom">Custom Cards Only ({customOnly.length})</option>
+                      <option value="all">All Offline Flashcards ({offlineFlashcards.length})</option>
+                    </select>
+                    <button
+                      type="button"
+                      onClick={generateDeckShare}
+                      style={{ padding: "7px 14px", borderRadius: "8px", border: "none", background: "#059669", color: "#ffffff", fontSize: "0.76rem", fontWeight: 700, cursor: "pointer" }}
+                    >
+                      Generate Deck QR / Code
+                    </button>
+                    {deckShareToken && (
+                      <button
+                        type="button"
+                        onClick={() => copyToClipboard(deckShareToken)}
+                        style={{ padding: "7px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", background: "#ffffff", color: "#0f172a", fontSize: "0.74rem", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                      >
+                        <Copy size={12} /> Copy Code
+                      </button>
+                    )}
+                  </div>
+                  {deckQrUrl && (
+                    <div style={{ textAlign: "center", padding: "10px", background: "#ffffff", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
+                      <img src={deckQrUrl} alt="Flashcard Deck QR" style={{ width: "180px", height: "180px", margin: "0 auto" }} />
+                      <div style={{ fontSize: "0.7rem", color: "#64748b", marginTop: "4px" }}>Scan QR or Copy Code to import offline</div>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ padding: "12px 14px", borderRadius: "12px", background: "#f8fafc", border: "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "#0f172a", marginBottom: "6px" }}>
+                    📥 Import Friend&apos;s Deck Code / JSON
+                  </div>
+                  <textarea
+                    rows={3}
+                    placeholder="Paste FSM_DECK_V1:... code or exported flashcards JSON here..."
+                    value={deckImportText}
+                    onChange={(e) => setDeckImportText(e.target.value)}
+                    style={{ width: "100%", padding: "8px", borderRadius: "8px", border: "1px solid #cbd5e1", fontSize: "0.74rem", fontFamily: "var(--font-mono, monospace)", color: "#0f172a", boxSizing: "border-box" }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleImportDeck}
+                    style={{ marginTop: "8px", padding: "8px 14px", borderRadius: "8px", border: "none", background: "#2563eb", color: "#ffffff", fontSize: "0.76rem", fontWeight: 700, cursor: "pointer" }}
+                  >
+                    Save Deck to Offline Vault
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Footer Guarantee */}

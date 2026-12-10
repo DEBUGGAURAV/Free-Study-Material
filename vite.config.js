@@ -59,6 +59,8 @@ export default defineConfig({
             item.isEntry ||
             lower.includes('previewmodal') ||
             lower.includes('virtualpdfreader') ||
+            lower.includes('swipetorevise') ||
+            lower.includes('studytinderswipedeck') ||
             lower.includes('vendor-react') ||
             lower.includes('vendor-icons') ||
             lower.includes('vendor-pdf') ||

@@ -490,6 +490,10 @@ async function loadRecoveryBundleFromFirebase({ source = "snapshot", snapshotId 
     }
   }
 
+  if (!/^[a-zA-Z0-9_-]{1,128}$/.test(resolvedId)) {
+    throw new Error("Invalid snapshotId format.");
+  }
+
   const manifestRaw = await firestoreGetDocument(accessToken, `${BACKUP_COLLECTION}/${resolvedId}`);
   if (!manifestRaw) {
     throw new Error(`Snapshot "${resolvedId}" not found in Google Cloud Firestore.`);
@@ -553,16 +557,27 @@ async function loadRecoveryBundleFromFirebase({ source = "snapshot", snapshotId 
 /**
  * Dry-Run Preview: Inspect exact counts & sample docs in Firebase BEFORE restoring to MongoDB Cluster
  */
+function sanitizePreviewRecord(doc = {}) {
+  return {
+    id: String(doc.id || ""),
+    title: String(doc.title || doc.name || doc.topicName || doc.email || doc.id || "Record").slice(0, 120),
+    meta: String(doc.subject || doc.college || doc.branch || doc.role || doc.type || "").slice(0, 80),
+    updatedAt: doc.updatedAt || doc.createdAt || null,
+  };
+}
+
 async function previewFirebaseRecovery({ source = "snapshot", snapshotId = "latest", collections = null } = {}) {
   const bundle = await loadRecoveryBundleFromFirebase({ source, snapshotId, collections });
   const counts = {};
   const samples = {};
+  const sampleRecords = {};
   let totalDocs = 0;
 
   for (const [colName, docs] of Object.entries(bundle.collections)) {
     counts[colName] = docs.length;
     totalDocs += docs.length;
     samples[colName] = docs.slice(0, 3).map((d) => d.title || d.name || d.email || d.topicName || d.id);
+    sampleRecords[colName] = docs.slice(0, 25).map(sanitizePreviewRecord);
   }
 
   return {
@@ -576,7 +591,34 @@ async function previewFirebaseRecovery({ source = "snapshot", snapshotId = "late
     warning: bundle.warning || null,
     counts,
     samples,
+    sampleRecords,
     totalDocs,
+  };
+}
+
+async function exportFirebaseSnapshotBundle({ source = "snapshot", snapshotId = "latest", collections = null } = {}) {
+  const bundle = await loadRecoveryBundleFromFirebase({ source, snapshotId, collections });
+  const sanitizedCollections = {};
+  for (const [colName, docs] of Object.entries(bundle.collections || {})) {
+    if (colName === "users") {
+      sanitizedCollections[colName] = docs.map((u) => {
+        const clone = { ...u };
+        delete clone.password;
+        delete clone.passwordHash;
+        return clone;
+      });
+    } else {
+      sanitizedCollections[colName] = docs;
+    }
+  }
+  return {
+    success: true,
+    exportedAt: new Date().toISOString(),
+    source: bundle.source,
+    formatVersion: bundle.formatVersion,
+    snapshotId: bundle.snapshotId,
+    createdAt: bundle.createdAt,
+    collections: sanitizedCollections,
   };
 }
 
@@ -669,6 +711,7 @@ async function executeFirebaseClusterRecovery({
   snapshotId = "latest",
   mode = "merge", // "merge" (safe upsert) | "replace" (full document replace)
   collections = null,
+  autoPreSnapshot = true,
   triggeredBy = "Admin",
   authHeader = "",
 } = {}) {
@@ -691,6 +734,21 @@ async function executeFirebaseClusterRecovery({
   );
 
   try {
+    let safetySnapshotId = null;
+    if (autoPreSnapshot !== false) {
+      try {
+        const preSnap = await executeDisasterBackup({
+          triggeredBy: `Auto Pre-Restore Safety (${triggeredBy})`,
+          isScheduled: false,
+        });
+        if (preSnap?.success && preSnap?.snapshotId) {
+          safetySnapshotId = preSnap.snapshotId;
+        }
+      } catch (preErr) {
+        console.warn("[DISASTER-RECOVERY] Pre-restore safety snapshot skipped:", preErr.message);
+      }
+    }
+
     const bundle = await loadRecoveryBundleFromFirebase({ source, snapshotId, collections });
     const restoredCounts = {};
     let totalRestored = 0;
@@ -750,6 +808,7 @@ async function executeFirebaseClusterRecovery({
       formatVersion: bundle.formatVersion,
       snapshotId: bundle.snapshotId,
       mode: isMerge ? "merge" : "replace",
+      safetySnapshotId,
       restoredCounts,
       totalRestored,
       durationMs,
@@ -917,6 +976,7 @@ module.exports = {
   getDisasterRecoveryTelemetry,
   listDisasterSnapshots,
   previewFirebaseRecovery,
+  exportFirebaseSnapshotBundle,
   executeFirebaseClusterRecovery,
   refreshLocalAndTursoCaches,
 };

@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { LayoutGrid, List, GraduationCap, Calendar, Layers, Search, Mic, MicOff, Sparkles } from "lucide-react";
 import GeminiIcon from "./GeminiIcon";
 
@@ -30,8 +30,12 @@ export default function CategoryFilter({
   setSelectedCourse,
   selectedYear = "All Years",
   setSelectedYear,
+  isYearLockedForStudent = false,
   selectedBranch = "All",
   setSelectedBranch,
+  availableSubjects = [],
+  selectedSubject = "All Subjects",
+  setSelectedSubject,
   branches = [],
   totalCount,
   viewMode = "grid",
@@ -59,6 +63,15 @@ export default function CategoryFilter({
   const recognitionRef = useRef(null);
   const searchInputRef = useRef(null);
   const searchContainerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (recognitionRef.current) {
+        try { recognitionRef.current.stop(); } catch (_) {}
+        recognitionRef.current = null;
+      }
+    };
+  }, []);
 
   const handleVoiceSearch = () => {
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -429,27 +442,87 @@ export default function CategoryFilter({
           <Calendar size={13} />
           <span>Year / Level:</span>
         </div>
-        {YEARS.map((yr) => (
-          <button
-            key={yr}
-            onClick={() => setSelectedYear(yr)}
+        {isYearLockedForStudent ? (
+          <span
             style={{
               padding: "4px 10px",
               borderRadius: "var(--radius-sm)",
               fontSize: "0.75rem",
-              fontWeight: 600,
-              background: selectedYear === yr ? "rgba(99, 102, 241, 0.2)" : "transparent",
-              color: selectedYear === yr ? "var(--accent-indigo)" : "var(--text-dim)",
-              border: selectedYear === yr ? "1px solid rgba(99, 102, 241, 0.4)" : "1px solid transparent",
-              cursor: "pointer",
-              transition: "all 0.15s ease",
+              fontWeight: 700,
+              background: "rgba(99, 102, 241, 0.18)",
+              color: "var(--accent-indigo)",
+              border: "1px solid rgba(99, 102, 241, 0.4)",
               whiteSpace: "nowrap",
             }}
+            title="Notes are locked to your Profile Year. Only Admins can browse all years."
           >
-            {yr}
-          </button>
-        ))}
+            🔒 {selectedYear} (Profile Year)
+          </span>
+        ) : (
+          YEARS.map((yr) => (
+            <button
+              key={yr}
+              onClick={() => setSelectedYear(yr)}
+              style={{
+                padding: "4px 10px",
+                borderRadius: "var(--radius-sm)",
+                fontSize: "0.75rem",
+                fontWeight: 600,
+                background: selectedYear === yr ? "rgba(99, 102, 241, 0.2)" : "transparent",
+                color: selectedYear === yr ? "var(--accent-indigo)" : "var(--text-dim)",
+                border: selectedYear === yr ? "1px solid rgba(99, 102, 241, 0.4)" : "1px solid transparent",
+                cursor: "pointer",
+                transition: "all 0.15s ease",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {yr}
+            </button>
+          ))
+        )}
       </div>
+
+      {/* Year-Wise Subject Name Pills (shown automatically when a specific Year is active) */}
+      {selectedYear !== "All Years" && availableSubjects.length > 0 && setSelectedSubject && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+            marginBottom: "10px",
+            flexWrap: "wrap",
+          }}
+        >
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", color: "var(--text-muted)", fontSize: "0.75rem", fontWeight: 600, marginRight: "4px" }}>
+            <GraduationCap size={13} />
+            <span>Subjects ({selectedYear}):</span>
+          </div>
+          {["All Subjects", ...availableSubjects].map((subj) => {
+            const active = selectedSubject === subj;
+            return (
+              <button
+                key={subj}
+                type="button"
+                onClick={() => setSelectedSubject(subj)}
+                style={{
+                  padding: "4px 10px",
+                  borderRadius: "999px",
+                  fontSize: "0.73rem",
+                  fontWeight: 700,
+                  background: active ? "rgba(16, 185, 129, 0.16)" : "var(--bg-surface-elevated)",
+                  color: active ? "#059669" : "var(--text-dim)",
+                  border: active ? "1px solid rgba(16, 185, 129, 0.45)" : "1px solid var(--border-subtle)",
+                  cursor: "pointer",
+                  transition: "all 0.15s ease",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {subj}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Dynamic Branch / Department Chips & View Mode Switcher */}
       <div className="branch-chips-bar">

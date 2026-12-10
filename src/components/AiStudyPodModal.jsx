@@ -1,5 +1,7 @@
-import { useState, useEffect, useMemo, useRef } from "react";
-import { Sparkles, Layers, Search, RotateCw, Clock, X, ChevronLeft, ChevronRight, CheckCircle2, Copy, Check, FileText, Shuffle, Filter, ShieldCheck, Eye, MessageSquare, Send, Trash2, Pencil, Image as ImageIcon, Share2 } from "lucide-react";
+import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
+import { Sparkles, Layers, Search, RotateCw, Clock, X, ChevronLeft, ChevronRight, CheckCircle2, Copy, Check, FileText, Shuffle, Filter, ShieldCheck, Eye, MessageSquare, Send, Trash2, Pencil, Image as ImageIcon, Share2, Bookmark, Printer } from "lucide-react";
+import { exportCheatSheetA4 } from "../utils/cheatSheetExporter";
+const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
 import { api } from "../api";
 import {
   getStudySessionHistory,
@@ -27,7 +29,7 @@ export default function AiStudyPodModal({
   initialTab = null,
   onOpenCircleSearch,
 }) {
-  const VALID_TABS = ["chat", "flashcards", "mindmaps", "summary", "search_notes", "session_history"];
+  const VALID_TABS = ["chat", "flashcards", "mindmaps", "diagrams", "summary", "search_notes", "session_history"];
   const resolveDefaultTab = (tabProp) =>
     typeof tabProp === "string" && VALID_TABS.includes(tabProp) ? tabProp : "chat";
 
@@ -39,6 +41,22 @@ export default function AiStudyPodModal({
   const [currentSubject, setCurrentSubject] = useState(subject);
   const { enableShareRevisionCard } = useTechFlags();
   const [sharingCardId, setSharingCardId] = useState(null);
+  const [savedDiagrams, setSavedDiagrams] = useState(() => {
+    try {
+      const raw = localStorage.getItem("fsm_ai_diagrams_gallery_v1");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return [];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("fsm_ai_diagrams_gallery_v1", JSON.stringify(savedDiagrams.slice(0, 40)));
+    } catch (_) {}
+  }, [savedDiagrams]);
 
   const handleExportRevisionCard = async (keyId, textContent, subtitleLabel) => {
     if (!textContent || sharingCardId) return;
@@ -902,6 +920,30 @@ export default function AiStudyPodModal({
           >
             <Clock size={13} />
             <span>🕒 History ({sessionHistory.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("diagrams")}
+            style={{
+              background: activeTab === "diagrams" ? "#f5f3ff" : "transparent",
+              color: activeTab === "diagrams" ? "#6d28d9" : "#64748b",
+              border: activeTab === "diagrams" ? "1px solid #ddd6fe" : "1px solid transparent",
+              borderRadius: "10px",
+              padding: "6px 12px",
+              fontSize: "0.76rem",
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              whiteSpace: "nowrap",
+              transition: "all 0.15s ease",
+              flexShrink: 0,
+            }}
+          >
+            <Layers size={13} />
+            <span>🧠 Diagrams</span>
           </button>
 
           {/* ⭕ Circle to Search & Visual AI Quick Launch */}
@@ -2096,6 +2138,36 @@ export default function AiStudyPodModal({
                 </div>
 
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  {summary && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportCheatSheetA4({
+                          title: `${currentTitle || "Study Notes"} — Cheat Sheet`,
+                          subject: currentSubject || "Exam Revision",
+                          flashcards,
+                          summaries: [{ title: currentTitle, answer: summary }],
+                        })
+                      }
+                      title="Print / Save 1-Page Summary + Flashcards as 2-column A4 PDF"
+                      style={{
+                        background: "#ecfdf5",
+                        border: "1px solid #86efac",
+                        color: "#047857",
+                        borderRadius: "8px",
+                        padding: "6px 12px",
+                        fontSize: "0.76rem",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                      }}
+                    >
+                      <Printer size={13} />
+                      <span>A4 Cheat Sheet</span>
+                    </button>
+                  )}
                   {onOpenNote && currentNoteId && (
                     <button
                       type="button"
@@ -2607,6 +2679,117 @@ export default function AiStudyPodModal({
               </div>
             </div>
           )}
+
+          {/* ===================== TAB 7: VISUAL DIAGRAM GALLERY ===================== */}
+          {activeTab === "diagrams" && (() => {
+            const extracted = [];
+            const seenCode = new Set();
+            const pushBlock = (code, title, sourceType) => {
+              const clean = String(code || "").trim();
+              if (!clean || seenCode.has(clean)) return;
+              seenCode.add(clean);
+              extracted.push({
+                id: `mmd-${seenCode.size}-${clean.length}`,
+                title,
+                code: clean,
+                sourceType,
+                isSavedOffline: savedDiagrams.some((d) => String(d.code || "").trim() === clean),
+              });
+            };
+            const mmdRegex = /```mermaid\s*\n([\s\S]*?)```/gi;
+            if (mindmapCode) {
+              let m;
+              while ((m = mmdRegex.exec(mindmapCode)) !== null) {
+                pushBlock(m[1], `${currentTitle} • Mindmap`, "mindmap");
+              }
+            }
+            if (Array.isArray(chatMessages)) {
+              chatMessages.forEach((msg, i) => {
+                if (msg?.role !== "assistant" || !msg?.content) return;
+                const rx = /```mermaid\s*\n([\s\S]*?)```/gi;
+                let m;
+                while ((m = rx.exec(msg.content)) !== null) {
+                  pushBlock(m[1], `${currentTitle} • Chat #${i + 1}`, "chat");
+                }
+              });
+            }
+            savedDiagrams.forEach((d) => {
+              if (d?.code) pushBlock(d.code, d.title || "Saved AI Diagram", "saved");
+            });
+
+            return (
+              <div style={{ maxWidth: "900px", margin: "0 auto" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px", flexWrap: "wrap", gap: "8px" }}>
+                  <div>
+                    <div style={{ fontSize: "0.95rem", fontWeight: 800, color: "#0f172a" }}>
+                      🧠 Visual Diagram Gallery ({extracted.length})
+                    </div>
+                    <div style={{ fontSize: "0.74rem", color: "#64748b", fontWeight: 600 }}>
+                      Chat aur Mindmap se saare Mermaid flowcharts yahan save rahte hain — Zoom, PNG/SVG Download ya Offline Save karein.
+                    </div>
+                  </div>
+                </div>
+
+                {extracted.length === 0 ? (
+                  <div style={{ padding: "40px 20px", textAlign: "center", background: "#ffffff", borderRadius: "16px", border: "1.5px dashed #cbd5e1", color: "#64748b", fontSize: "0.84rem" }}>
+                    Abhi koi Mermaid diagram nahi mila. AI Chat ya Mindmaps tab mein koi flowchart/concept map generate karein — woh yahan automatically aa jayega!
+                  </div>
+                ) : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "14px" }}>
+                    {extracted.map((item) => (
+                      <div
+                        key={item.id}
+                        style={{
+                          padding: "12px",
+                          borderRadius: "14px",
+                          background: "#ffffff",
+                          border: "1px solid #e2e8f0",
+                          boxShadow: "0 2px 10px rgba(15, 23, 42, 0.05)",
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+                          <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#1e293b", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {item.title}
+                          </span>
+                          <div style={{ display: "flex", gap: "5px", flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (item.isSavedOffline) {
+                                  setSavedDiagrams((prev) => prev.filter((d) => String(d.code || "").trim() !== item.code));
+                                } else {
+                                  setSavedDiagrams((prev) => [{ id: item.id, title: item.title, code: item.code, savedAt: Date.now() }, ...prev]);
+                                }
+                              }}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                padding: "3px 8px",
+                                borderRadius: "7px",
+                                border: item.isSavedOffline ? "1px solid #86efac" : "1px solid #c7d2fe",
+                                background: item.isSavedOffline ? "#ecfdf5" : "#eef2ff",
+                                color: item.isSavedOffline ? "#059669" : "#4338ca",
+                                fontSize: "0.68rem",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <Bookmark size={11} />
+                              <span>{item.isSavedOffline ? "Saved Offline ✓" : "Save Offline"}</span>
+                            </button>
+                          </div>
+                        </div>
+                        <Suspense fallback={<div style={{ padding: "16px", textAlign: "center", fontSize: "0.76rem", color: "#64748b" }}>Loading diagram...</div>}>
+                          <MermaidDiagram code={item.code} />
+                        </Suspense>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

@@ -19,7 +19,7 @@ import { runOfflineVaultAutoMaintenance, wipeAllDeviceOfflineStorage, getAllStor
 import { triggerIdleCatalogPrecache } from "./utils/intelligentNoteCacher";
 import { clearStudySessionHistory } from "./utils/studentSessionHistory";
 import { broadcastTechFlagsUpdate } from "./utils/techFlagsStore";
-import { getBookmarkedNoteIds, getRevisedNoteIds } from "./utils/readerStudyStore";
+import { getBookmarkedNoteIds, getRevisedNoteIds, importStudyDataSnapshot } from "./utils/readerStudyStore";
 import {
   hydrateNotesCatalogFromIdb,
   saveNotesCatalogToIdb,
@@ -251,6 +251,8 @@ const CircleSearchModal = lazyWithRetry(() => import("./components/CircleSearchM
 const StickyScratchpadDrawer = lazyWithRetry(() => import("./components/StickyScratchpadDrawer"));
 const FreehandCircleOverlay = lazyWithRetry(() => import("./components/FreehandCircleOverlay"));
 import Movable3DFloatingWidget from "./components/Movable3DFloatingWidget";
+import MobileBottomNav from "./components/MobileBottomNav";
+import KeyboardShortcutsHud from "./components/KeyboardShortcutsHud";
 
 const MASTER_ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || "").toLowerCase();
 export const isMasterAdminUser = (user) => {
@@ -304,6 +306,34 @@ function getCachedArray(key) {
   }
 }
 
+const VALID_STUDY_YEARS = ["1st Year", "2nd Year", "3rd Year", "4th Year"];
+
+function hasAnyAdminAccess(user) {
+  if (!user) return false;
+  return Boolean(
+    user.role === "admin" ||
+    user.role === "half_admin" ||
+    user.role === "sub_admin" ||
+    isMasterAdminUser(user) ||
+    (Array.isArray(user.permissions) && user.permissions.includes("all"))
+  );
+}
+
+function getInitialYearFilter() {
+  const savedUser = getCurrentUser();
+  if (!hasAnyAdminAccess(savedUser) && savedUser?.year && VALID_STUDY_YEARS.includes(String(savedUser.year).trim())) {
+    return String(savedUser.year).trim();
+  }
+  if (typeof window !== "undefined") {
+    const urlYear = new URLSearchParams(window.location.search).get("year");
+    if (urlYear && urlYear.trim()) return urlYear.trim();
+  }
+  if (savedUser?.year && VALID_STUDY_YEARS.includes(String(savedUser.year).trim())) {
+    return String(savedUser.year).trim();
+  }
+  return "All Years";
+}
+
 export default function App() {
   const [notes, setNotes] = useState(() => getCachedArray("fsm_cached_notes"));
   const [branches, setBranches] = useState(() => getCachedArray("fsm_cached_branches"));
@@ -311,8 +341,9 @@ export default function App() {
   const [searchTerm, setSearchTerm] = useState("");
   const deferredSearchTerm = useDeferredValue(searchTerm);
   const [selectedCourse, setSelectedCourse] = useState("All Courses");
-  const [selectedYear, setSelectedYear] = useState("All Years");
+  const [selectedYear, setSelectedYear] = useState(getInitialYearFilter);
   const [selectedBranch, setSelectedBranch] = useState("All");
+  const [selectedSubject, setSelectedSubject] = useState("All Subjects");
   const NOTES_PAGE_SIZE = 18;
   const [visibleNotesCount, setVisibleNotesCount] = useState(NOTES_PAGE_SIZE);
   const [autoPaginatePaused, setAutoPaginatePaused] = useState(false);
@@ -425,6 +456,115 @@ export default function App() {
   const [bookmarkedNoteIds, setBookmarkedNoteIds] = useState(() => getBookmarkedNoteIds());
   const [revisedNoteIds, setRevisedNoteIds] = useState(() => getRevisedNoteIds());
 
+  // 📱 Mobile Viewport + Collapsible Floating Glass Dock + Modal Tab Helpers
+  const [isMobileViewport, setIsMobileViewport] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < 768
+  );
+  const [floatingDockExpanded, setFloatingDockExpanded] = useState(false);
+  const [profileInitialTab, setProfileInitialTab] = useState("profile");
+  const [zenMode, setZenMode] = useState(false);
+  const [isShortcutsHudOpen, setIsShortcutsHudOpen] = useState(false);
+
+  const toggleGlobalTheme = useCallback(() => {
+    try {
+      const current = document.documentElement.getAttribute("data-theme") || "dark";
+      const next = current === "dark" ? "light" : "dark";
+      localStorage.setItem("fsm_theme", next);
+      document.documentElement.setAttribute("data-theme", next);
+      document.body.setAttribute("data-theme", next);
+      window.dispatchEvent(new CustomEvent("fsm_theme_change", { detail: { theme: next } }));
+    } catch (_) {}
+  }, []);
+
+  const toggleFullscreenMode = useCallback(() => {
+    try {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      }
+    } catch (_) {}
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onGlobalShortcut = (e) => {
+      const tag = (e.target?.tagName || "").toLowerCase();
+      if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) {
+        return;
+      }
+      if (e.key === "?") {
+        e.preventDefault();
+        setIsShortcutsHudOpen((v) => !v);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (isShortcutsHudOpen) {
+          setIsShortcutsHudOpen(false);
+        } else if (zenMode) {
+          setZenMode(false);
+        }
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const k = e.key.toLowerCase();
+      if (k === "z") {
+        e.preventDefault();
+        setZenMode((v) => !v);
+      } else if (k === "d") {
+        e.preventDefault();
+        toggleGlobalTheme();
+      } else if (k === "f") {
+        e.preventDefault();
+        toggleFullscreenMode();
+      }
+    };
+    window.addEventListener("keydown", onGlobalShortcut);
+    return () => window.removeEventListener("keydown", onGlobalShortcut);
+  }, [isShortcutsHudOpen, zenMode, toggleGlobalTheme, toggleFullscreenMode]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOpenAiPodEvent = (e) => {
+      if (!currentUserRef.current) {
+        openAuth("signin");
+        return;
+      }
+      const detail = e?.detail || {};
+      setHomeAiPodNote(detail.note || null);
+      setHomeAiPodInitialTab(detail.initialTab || detail.tab || "summary");
+      setIsHomeAiPodOpen(true);
+    };
+    const handleOpenVaultEvent = () => {
+      setProfileInitialTab("storage");
+      setIsProfileOpen(true);
+    };
+    const handleFilterSubjectEvent = (e) => {
+      const subj = e?.detail?.subject;
+      if (subj) {
+        setShowOnlyOffline(false);
+        setShowOnlyBookmarked(false);
+        setSearchTerm(String(subj));
+        document.getElementById("study-materials")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+    window.addEventListener("open_ai_study_pod", handleOpenAiPodEvent);
+    window.addEventListener("open_storage_vault", handleOpenVaultEvent);
+    window.addEventListener("fsm:filter-subject", handleFilterSubjectEvent);
+    return () => {
+      window.removeEventListener("open_ai_study_pod", handleOpenAiPodEvent);
+      window.removeEventListener("open_storage_vault", handleOpenVaultEvent);
+      window.removeEventListener("fsm:filter-subject", handleFilterSubjectEvent);
+    };
+  }, []);
+
   // 🛠️ Platform Maintenance Mode State (Live Host Pause)
   const [maintenanceState, setMaintenanceState] = useState({
     active: false,
@@ -494,9 +634,7 @@ export default function App() {
         openAuth("signin");
         return;
       }
-      if (initialPage && initialPage > 1) {
-        setPreviewInitialPage(initialPage);
-      }
+      setPreviewInitialPage(initialPage && initialPage > 1 ? initialPage : 1);
       setPreviewNote(initialPage && initialPage > 1 ? { ...targetNote, _initialPage: initialPage } : targetNote);
     },
     [openAuth]
@@ -2130,13 +2268,55 @@ export default function App() {
   };
 
   // ⚡ Progressive Pagination + Full-Catalog Sort (Never renders 1000+ DOM nodes at once on mobile!)
+  const cloudRestoredUserIdRef = useRef(null);
+  useEffect(() => {
+    const uid = currentUser?.id ? String(currentUser.id) : "";
+    if (!uid || uid === "admin-root" || cloudRestoredUserIdRef.current === uid) return;
+    cloudRestoredUserIdRef.current = uid;
+    api.getStudySync()
+      .then((res) => {
+        if (res?.studySync) {
+          return importStudyDataSnapshot(res.studySync);
+        }
+      })
+      .catch(() => {});
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    const isAdminNow = hasAnyAdminAccess(currentUser);
+    const userYr = String(currentUser?.year || "").trim();
+    if (!isAdminNow && VALID_STUDY_YEARS.includes(userYr) && selectedYear !== userYr) {
+      setSelectedYear(userYr);
+    }
+  }, [currentUser, selectedYear]);
+
+  useEffect(() => {
+    setSelectedSubject("All Subjects");
+  }, [selectedYear]);
+
   useEffect(() => {
     setVisibleNotesCount(NOTES_PAGE_SIZE);
     setAutoPaginatePaused(false);
-  }, [selectedCourse, selectedYear, selectedBranch, deferredSearchTerm, sortBy, showOnlyOffline, showOnlyBookmarked, hideRevisedNotes]);
+  }, [selectedCourse, selectedYear, selectedBranch, selectedSubject, deferredSearchTerm, sortBy, showOnlyOffline, showOnlyBookmarked, hideRevisedNotes]);
+
+  const availableSubjects = useMemo(() => {
+    if (!selectedYear || selectedYear === "All Years") return [];
+    const seen = new Map();
+    for (const n of notes || []) {
+      const raw = String(n?.subject || "").trim();
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      if (!seen.has(key)) seen.set(key, raw);
+    }
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }, [notes, selectedYear]);
 
   const sortedNotes = useMemo(() => {
     let list = (notes || []).filter(Boolean);
+    if (selectedSubject && selectedSubject !== "All Subjects") {
+      const targetSubj = selectedSubject.toLowerCase();
+      list = list.filter((n) => String(n.subject || "").trim().toLowerCase() === targetSubj);
+    }
     if (showOnlyBookmarked) {
       list = list.filter((n) => bookmarkedNoteIds.has(String(n.id)));
     }
@@ -2153,7 +2333,7 @@ export default function App() {
       return [...list].sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
     }
     return list;
-  }, [notes, sortBy, showOnlyBookmarked, hideRevisedNotes, bookmarkedNoteIds, revisedNoteIds]);
+  }, [notes, selectedSubject, sortBy, showOnlyBookmarked, hideRevisedNotes, bookmarkedNoteIds, revisedNoteIds]);
 
   const displayedNotes = useMemo(
     () => sortedNotes.slice(0, visibleNotesCount),
@@ -2177,7 +2357,8 @@ export default function App() {
     return () => observer.disconnect();
   }, [loading, autoPaginatePaused, sortedNotes.length, visibleNotesCount]);
 
-  const isAdminUser = currentUser?.role === "admin" || currentUser?.role === "half_admin" || isMasterAdminUser(currentUser);
+  const isAdminUser = hasAnyAdminAccess(currentUser);
+  const isYearLockedForStudent = !isAdminUser && VALID_STUDY_YEARS.includes(String(currentUser?.year || "").trim());
 
   // 🛠️ Full-Screen Maintenance Curtain: Site remains 100% hosted, public access paused, only authenticated admins bypass
   if (maintenanceState.active && !isAdminUser) {
@@ -2386,8 +2567,9 @@ export default function App() {
       <div className="highlighter-scroll-track" aria-hidden="true">
         <div ref={scrollProgressRef} className="highlighter-scroll-fill" style={{ width: "0%" }} />
       </div>
-      {/* Top Navbar */}
-      <Navbar
+      {/* Top Navbar (Hidden in 100% distraction-free Zen Focus Mode) */}
+      {!zenMode && (
+        <Navbar
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
         notes={notes}
@@ -2449,6 +2631,59 @@ export default function App() {
         onLogout={handleLogout}
         noticeCount={notices.length}
       />
+      )}
+
+      {/* 🧘 Zen Focus Mode Exit Pill */}
+      {zenMode && (
+        <div
+          style={{
+            position: "fixed",
+            top: "14px",
+            right: "16px",
+            zIndex: 1080,
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setZenMode(false)}
+            style={{
+              padding: "7px 14px",
+              borderRadius: "999px",
+              border: "1px solid rgba(56, 189, 248, 0.45)",
+              background: "rgba(15, 23, 42, 0.9)",
+              backdropFilter: "blur(10px)",
+              color: "#38bdf8",
+              fontSize: "0.75rem",
+              fontWeight: 800,
+              cursor: "pointer",
+              boxShadow: "0 8px 24px rgba(2, 6, 23, 0.35)",
+            }}
+          >
+            🧘 Zen Mode • Exit (Z)
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsShortcutsHudOpen(true)}
+            title="Keyboard Shortcuts (?)"
+            style={{
+              width: "32px",
+              height: "32px",
+              borderRadius: "999px",
+              border: "1px solid rgba(148, 163, 184, 0.35)",
+              background: "rgba(15, 23, 42, 0.9)",
+              color: "#e2e8f0",
+              fontSize: "0.8rem",
+              fontWeight: 800,
+              cursor: "pointer",
+            }}
+          >
+            ?
+          </button>
+        </div>
+      )}
 
       <main className="app-container" style={{ flex: 1 }}>
         {/* 30-Minute Inactivity Auto-Logout Alert Banner */}
@@ -3176,9 +3411,16 @@ export default function App() {
               selectedCourse={selectedCourse}
               setSelectedCourse={setSelectedCourse}
               selectedYear={selectedYear}
-              setSelectedYear={setSelectedYear}
+              setSelectedYear={(nextYr) => {
+                if (isYearLockedForStudent) return;
+                setSelectedYear(nextYr);
+              }}
+              isYearLockedForStudent={isYearLockedForStudent}
               selectedBranch={selectedBranch}
               setSelectedBranch={setSelectedBranch}
+              availableSubjects={availableSubjects}
+              selectedSubject={selectedSubject}
+              setSelectedSubject={setSelectedSubject}
               branches={branches}
               totalCount={sortedNotes.length}
               viewMode={viewMode}
@@ -3668,6 +3910,11 @@ export default function App() {
               setCurrentUser(user);
               currentUserRef.current = user;
               setIsAuthOpen(false);
+              const userYr = String(user?.year || "").trim();
+              if (VALID_STUDY_YEARS.includes(userYr)) {
+                setSelectedYear(userYr);
+                setSelectedSubject("All Subjects");
+              }
               safeStorage.setItem("vault_last_active", String(Date.now()));
               try {
                 const cleanUrl = new URL(window.location.href);
@@ -3698,10 +3945,20 @@ export default function App() {
         {isProfileOpen && (
           <ProfileModal
             isOpen={isProfileOpen}
-            onClose={() => setIsProfileOpen(false)}
+            initialTab={profileInitialTab}
+            onClose={() => {
+              setIsProfileOpen(false);
+              setProfileInitialTab("profile");
+            }}
             currentUser={currentUser}
             onProfileUpdated={(updated) => {
+              const prevYr = String(currentUser?.year || "").trim();
+              const nextYr = String(updated?.year || "").trim();
               setCurrentUser(updated);
+              if (VALID_STUDY_YEARS.includes(nextYr) && nextYr !== prevYr) {
+                setSelectedYear(nextYr);
+                setSelectedSubject("All Subjects");
+              }
             }}
           />
         )}
@@ -3852,8 +4109,40 @@ export default function App() {
 
       </React.Suspense>
 
-      {/* 🛸 4 Movable 3D Floating Action Widgets (AI Study, Circle Search, Chat, Need Help) - Hidden when full-screen PDF Reader is open */}
-      {!previewNote && (
+      {/* 🛸 4 Movable 3D Floating Action Widgets — Desktop: always expanded; Mobile: collapsible Glass FAB above Bottom Nav */}
+      {!previewNote && !zenMode && isMobileViewport && (
+        <button
+          type="button"
+          onClick={() => setFloatingDockExpanded((v) => !v)}
+          title={floatingDockExpanded ? "Collapse Study Tools" : "Expand Study Tools (AI, Circle Search, Chat, Help)"}
+          style={{
+            position: "fixed",
+            bottom: "74px",
+            right: "14px",
+            zIndex: 1060,
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "6px",
+            padding: "9px 14px",
+            borderRadius: "999px",
+            border: "1px solid rgba(196, 181, 253, 0.55)",
+            background: floatingDockExpanded
+              ? "rgba(15, 23, 42, 0.92)"
+              : "linear-gradient(135deg, #7c3aed 0%, #2563eb 100%)",
+            backdropFilter: "blur(10px)",
+            color: "#ffffff",
+            fontSize: "0.75rem",
+            fontWeight: 800,
+            boxShadow: "0 8px 24px rgba(124, 58, 237, 0.45)",
+            cursor: "pointer",
+          }}
+        >
+          <Sparkles size={14} />
+          <span>{floatingDockExpanded ? "Close Tools" : "Study Tools"}</span>
+        </button>
+      )}
+
+      {!previewNote && !zenMode && (!isMobileViewport || floatingDockExpanded) && (
         <>
           {/* 1. ✨ AI Study (Movable 3D Cyberpunk Violet-Magenta) */}
           <Movable3DFloatingWidget
@@ -3949,6 +4238,38 @@ export default function App() {
           />
         </>
       )}
+
+      {/* 📱 Sticky Mobile Bottom Navigation Bar (PWA App Feel) */}
+      {!previewNote && !zenMode && isMobileViewport && (
+        <MobileBottomNav
+          onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          onRevise={() => setIsSwipeToReviseOpen(true)}
+          onAirDrop={() => window.dispatchEvent(new CustomEvent("open_campus_airdrop", { detail: { initialMode: "qr" } }))}
+          onAiPod={() => {
+            if (!currentUser) {
+              openAuth("signin");
+              return;
+            }
+            setHomeAiPodNote(null);
+            setHomeAiPodInitialTab("chat");
+            setIsHomeAiPodOpen(true);
+          }}
+          onVault={() => {
+            setProfileInitialTab("storage");
+            setIsProfileOpen(true);
+          }}
+        />
+      )}
+
+      {/* ⌨️ Keyboard Shortcuts HUD (? Key) */}
+      <KeyboardShortcutsHud
+        isOpen={isShortcutsHudOpen}
+        onClose={() => setIsShortcutsHudOpen(false)}
+        zenMode={zenMode}
+        onToggleZen={() => setZenMode((v) => !v)}
+        onToggleTheme={toggleGlobalTheme}
+        onToggleFullscreen={toggleFullscreenMode}
+      />
 
       {/* Placement #5A: Respectful 7s Smart Post-Download Telegram Toast (Signed-in Users Only) */}
       {Boolean(currentUser) && <TelegramPostDownloadToast />}

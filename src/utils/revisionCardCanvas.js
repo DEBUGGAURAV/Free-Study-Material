@@ -96,10 +96,10 @@ export async function generateRevisionCardPngBlob({
   const titleLines = wrapCanvasText(ctx, String(title).slice(0, 110), WIDTH - PAD * 2).slice(0, 2);
 
   const lineHeight = 48;
-  const headerH = 205 + titleLines.length * 60;
+  const boxYComputed = 180 + titleLines.length * 62 + 46;
   const contentBoxH = Math.max(250, bodyLines.length * lineHeight + 76);
   const footerH = 195;
-  const HEIGHT = Math.min(2200, headerH + contentBoxH + footerH + 40);
+  const HEIGHT = Math.min(2200, boxYComputed + contentBoxH + footerH + 28);
 
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
@@ -337,8 +337,8 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
 
   // 3. Top Platform Badge (Vibrant Gradient Capsule)
   const badgeText = "⚡ FREE STUDY MATERIAL";
-  ctx.font = `800 28px ${FONT_SANS}`;
-  const badgeW = Math.round(ctx.measureText(badgeText).width + 56);
+  ctx.font = `800 26px ${FONT_SANS}`;
+  const badgeW = Math.min(440, Math.round(ctx.measureText(badgeText).width + 52));
   const badgeGrad = ctx.createLinearGradient(PAD, 78, PAD + badgeW, 142);
   badgeGrad.addColorStop(0, "#4f46e5");
   badgeGrad.addColorStop(0.65, "#4338ca");
@@ -353,12 +353,12 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   ctx.stroke();
 
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(badgeText, PAD + 28, 120);
+  ctx.fillText(badgeText, PAD + 26, 119, badgeW - 52);
 
   // Verified Status Pill (Emerald Accent Card)
   const verifiedText = "✓ 100% VERIFIED VAULT";
-  ctx.font = `800 24px ${FONT_SANS}`;
-  const verW = Math.round(ctx.measureText(verifiedText).width + 44);
+  ctx.font = `800 22px ${FONT_SANS}`;
+  const verW = Math.min(400, Math.round(ctx.measureText(verifiedText).width + 44));
   const verX = WIDTH - PAD - verW;
   ctx.fillStyle = "#ecfdf5";
   ctx.strokeStyle = "#10b981";
@@ -368,7 +368,7 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   ctx.stroke();
 
   ctx.fillStyle = "#047857";
-  ctx.fillText(verifiedText, verX + 22, 119);
+  ctx.fillText(verifiedText, verX + 22, 118, verW - 44);
 
   // 4. Branch / Course Category Tag Pill (Elevated Modern Luxury Pill)
   let curY = 176;
@@ -410,7 +410,7 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   curY = pillBottom + 36 + Math.round(titleFontSize * 0.86);
   ctx.fillStyle = "#090d16"; // Deep Obsidian Black for razor-sharp legibility
   for (const tLine of titleLines) {
-    ctx.fillText(tLine, PAD, curY);
+    ctx.fillText(tLine, PAD, curY, WIDTH - PAD * 2);
     curY += titleLineHeight;
   }
 
@@ -445,7 +445,7 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   curY = badgeRowY + 48 + 32;
 
   // 6. Highlighted Feature Cards Container (Pure White Elevated Studio Card)
-  const featureBoxH = 460;
+  const featureBoxH = 480;
   // Ambient drop shadow
   ctx.fillStyle = "rgba(15, 23, 42, 0.05)";
   drawRoundedRect(ctx, PAD + 3, curY + 3, WIDTH - PAD * 2, featureBoxH, 28);
@@ -459,9 +459,9 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   ctx.stroke();
 
   // Section Header
-  ctx.font = `900 30px ${FONT_SANS}`;
+  ctx.font = `900 28px ${FONT_SANS}`;
   ctx.fillStyle = "#090d16";
-  ctx.fillText("✨ What's Inside This Vault Study Pack:", PAD + 32, curY + 50);
+  ctx.fillText("✨ What's Inside This Vault Study Pack:", PAD + 32, curY + 48, WIDTH - PAD * 2 - 64);
 
   // Features List
   const features = [
@@ -471,35 +471,36 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
     { icon: "⚡", title: "Interactive AI Study Assistant", desc: "Instant 3D flashcards, mind-maps & instant doubt solver", color: "#7c3aed", bg: "#f5f3ff" },
   ];
 
-  let fY = curY + 112;
+  const featTextMaxW = WIDTH - PAD * 2 - 134;
+  let fY = curY + 110;
   for (const feat of features) {
     // Icon Badge (54x54)
     ctx.fillStyle = feat.bg;
     ctx.strokeStyle = feat.color;
     ctx.lineWidth = 1.8;
-    drawRoundedRect(ctx, PAD + 30, fY - 32, 54, 54, 16);
+    drawRoundedRect(ctx, PAD + 30, fY - 30, 54, 54, 16);
     ctx.fill();
     ctx.stroke();
 
-    ctx.font = `30px ${FONT_SANS}`;
-    ctx.fillText(feat.icon, PAD + 42, fY + 6);
+    ctx.font = `28px ${FONT_SANS}`;
+    ctx.fillText(feat.icon, PAD + 42, fY + 7);
 
     // Feature Title - High contrast obsidian black!
-    ctx.font = `800 30px ${FONT_SANS}`;
+    ctx.font = `800 27px ${FONT_SANS}`;
     ctx.fillStyle = "#090d16";
-    ctx.fillText(feat.title, PAD + 104, fY - 4);
+    ctx.fillText(feat.title, PAD + 104, fY - 6, featTextMaxW);
 
-    // Feature Description - Dark Slate-800 for crystal-clear readability!
-    ctx.font = `600 24px ${FONT_SANS}`;
+    // Feature Description - Dark Slate-800 with clean 36px vertical separation!
+    ctx.font = `600 21px ${FONT_SANS}`;
     ctx.fillStyle = "#1e293b";
-    ctx.fillText(feat.desc, PAD + 104, fY + 30);
+    ctx.fillText(feat.desc, PAD + 104, fY + 30, featTextMaxW);
 
-    fY += 88;
+    fY += 94;
   }
 
   // 7. Centerpiece Scannable QR Code Hub (Pure White + Indigo Accent Card)
-  const qrBoxY = curY + featureBoxH + 34;
-  const qrBoxH = 550;
+  const qrBoxY = curY + featureBoxH + 28;
+  const qrBoxH = Math.max(480, Math.min(550, HEIGHT - qrBoxY - 124));
 
   // Shadow
   ctx.fillStyle = "rgba(15, 23, 42, 0.05)";
@@ -531,7 +532,7 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   try {
     const qr = QRCode.create(qrTargetUrl, { errorCorrectionLevel: "M" });
     const numModules = qr.modules.size;
-    const qrSize = 280;
+    const qrSize = qrBoxH < 520 ? 236 : 280;
     const qrX = Math.round((WIDTH - qrSize) / 2);
     const qrY = Math.round(qrBoxY + 134);
     const cell = qrSize / numModules;
@@ -567,7 +568,7 @@ export function generateWhatsAppStoryCardCanvas(note = {}, shareUrl = "") {
   ctx.font = `800 28px ${FONT_MONO}`;
   const urlPillW = Math.round(ctx.measureText(urlPillText).width + 54);
   const urlPillX = Math.round((WIDTH - urlPillW) / 2);
-  const urlPillY = Math.round(qrBoxY + 470);
+  const urlPillY = Math.round(qrBoxY + qrBoxH - 76);
   ctx.fillStyle = "#eef2ff";
   ctx.strokeStyle = "#818cf8";
   ctx.lineWidth = 2;
