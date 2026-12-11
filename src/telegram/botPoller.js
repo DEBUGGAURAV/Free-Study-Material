@@ -575,7 +575,10 @@ async function processIncomingMessage(message) {
       const threadId = message.message_thread_id || message.message_id;
       const activeBotUser = (process.env.TELEGRAM_BOT_USERNAME || "TechTitanNotesBot").replace(/^@/, "").trim();
       if (topicName && threadId) {
-        const cleanSubject = topicName.replace(/^[^\w\s]+/, "").trim();
+        const { parseTopicMetadata } = require("../utils/academicMetadata");
+        const parsedTopic = typeof parseTopicMetadata === "function" ? parseTopicMetadata(topicName) : { year: "", subject: "" };
+        const cleanSubject = parsedTopic.subject || topicName.replace(/^[^\w\s]+/, "").trim();
+        const resolvedYear = parsedTopic.year || "";
         const normalizedKey = cleanSubject.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 60);
 
         // If a brand new topic was created for this subject, purge any stale notes from the old deleted topic
@@ -601,7 +604,7 @@ async function processIncomingMessage(message) {
 
         if (db && cleanSubject) {
           const numThreadId = Number(threadId);
-          // Remove stale old-name docs for the same threadId when renamed
+          // Remove stale old-name docs for the same threadId when renamed & update notes subject + year
           if (message.forum_topic_edited) {
             try {
               const oldDocs = await db.collection("subject_forum_topics").where("threadId", "==", numThreadId).get();
@@ -610,9 +613,24 @@ async function processIncomingMessage(message) {
                   await d.ref.delete().catch(() => {});
                 }
               }
-              const threadNotes = await db.collection("notes").where("telegramThreadId", "==", numThreadId).get();
-              for (const nDoc of threadNotes.docs) {
-                await nDoc.ref.set({ subject: cleanSubject }, { merge: true }).catch(() => {});
+              const [byTopic, byThread] = await Promise.all([
+                db.collection("notes").where("telegramTopicId", "==", numThreadId).get(),
+                db.collection("notes").where("telegramThreadId", "==", numThreadId).get(),
+              ]);
+              const seenIds = new Set();
+              const allDocs = [...byTopic.docs, ...byThread.docs].filter((d) => {
+                if (seenIds.has(d.id)) return false;
+                seenIds.add(d.id);
+                return true;
+              });
+              const notePatch = { subject: cleanSubject };
+              if (resolvedYear) notePatch.year = resolvedYear;
+              for (const nDoc of allDocs) {
+                await nDoc.ref.set(notePatch, { merge: true }).catch(() => {});
+              }
+              const { invalidateTursoNotesCache } = require("../services/tursoNotesCacheService");
+              if (typeof invalidateTursoNotesCache === "function") {
+                invalidateTursoNotesCache().catch(() => {});
               }
             } catch (_) {}
           }
@@ -623,20 +641,24 @@ async function processIncomingMessage(message) {
               normalizedKey,
               threadId: numThreadId,
               name: topicName,
+              ...(resolvedYear ? { year: resolvedYear } : {}),
               chatId: message.chat.id.toString(),
               botUsername: activeBotUser,
               updatedAt: new Date().toISOString(),
             },
             { merge: true }
           );
-          const { ramCache } = require("../utils/ramCache");
+          const { ramCache, invalidateAllCache } = require("../utils/ramCache");
+          if (message.forum_topic_edited && typeof invalidateAllCache === "function") {
+            invalidateAllCache();
+          }
           if (ramCache) {
             ramCache.set("tg_sub_topic_" + normalizedKey, numThreadId, 86400);
             ramCache.set("tg_topic_sub_" + numThreadId, cleanSubject, 86400);
             ramCache.delete("subjects_list");
-            if (message.forum_topic_edited) ramCache.delete("all_notes_cached");
+            if (message.forum_topic_edited) ramCache.delete("all_raw_notes");
           }
-          console.log(`[BOT POLLER] 🔄 Telegram Forum Topic synced to Subjects: "${cleanSubject}" (Thread ID: ${threadId})`);
+          console.log(`[BOT POLLER] 🔄 Telegram Forum Topic synced to Subjects: "${cleanSubject}"${resolvedYear ? ` (${resolvedYear})` : ""} (Thread ID: ${threadId})`);
         }
       }
     } catch (topicErr) {

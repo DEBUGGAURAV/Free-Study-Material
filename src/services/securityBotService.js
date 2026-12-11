@@ -1206,19 +1206,25 @@ async function startSecurityBotPoller() {
           }
         } else if (msg.forum_topic_edited && msg.forum_topic_edited.name) {
           const rawName = msg.forum_topic_edited.name || "";
-          const cleanName = rawName.replace(/^[📚📖📁📌\s]+/, "").trim();
+          const { parseTopicMetadata } = require("../utils/academicMetadata");
+          const parsedTopic = typeof parseTopicMetadata === "function" ? parseTopicMetadata(rawName) : { year: "", subject: "" };
+          const cleanName = parsedTopic.subject || rawName.replace(/^[📚📖📁📌\s]+/, "").trim();
+          const resolvedYear = parsedTopic.year || "";
           const threadId = msg.message_thread_id;
           if (cleanName && threadId) {
             const normalizedKey = cleanName.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 60);
             const numThreadId = Number(threadId);
             try {
-              const { saveSubjectTopicToTurso } = require("./tursoNotesCacheService");
+              const { saveSubjectTopicToTurso, invalidateTursoNotesCache } = require("./tursoNotesCacheService");
               saveSubjectTopicToTurso({
                 key: normalizedKey,
                 subject: cleanName,
                 threadId: numThreadId,
                 topicName: rawName,
               }).catch(() => {});
+              if (typeof invalidateTursoNotesCache === "function") {
+                invalidateTursoNotesCache().catch(() => {});
+              }
             } catch (_) {}
 
             if (db) {
@@ -1237,25 +1243,40 @@ async function startSecurityBotPoller() {
                 normalizedKey,
                 threadId: numThreadId,
                 name: rawName,
+                ...(resolvedYear ? { year: resolvedYear } : {}),
                 chatId: String(msg.chat.id),
                 updatedAt: new Date().toISOString(),
               }, { merge: true }).catch(() => {});
 
-              // Update existing notes in this thread to use the renamed subject
+              // Update existing notes in this thread (matching telegramTopicId OR telegramThreadId) with renamed subject & year
               try {
-                const threadNotes = await db.collection("notes").where("telegramThreadId", "==", numThreadId).get();
-                for (const nDoc of threadNotes.docs) {
-                  await nDoc.ref.set({ subject: cleanName }, { merge: true }).catch(() => {});
+                const [byTopic, byThread] = await Promise.all([
+                  db.collection("notes").where("telegramTopicId", "==", numThreadId).get(),
+                  db.collection("notes").where("telegramThreadId", "==", numThreadId).get(),
+                ]);
+                const seenIds = new Set();
+                const allDocs = [...byTopic.docs, ...byThread.docs].filter((d) => {
+                  if (seenIds.has(d.id)) return false;
+                  seenIds.add(d.id);
+                  return true;
+                });
+                const notePatch = { subject: cleanName };
+                if (resolvedYear) notePatch.year = resolvedYear;
+                for (const nDoc of allDocs) {
+                  await nDoc.ref.set(notePatch, { merge: true }).catch(() => {});
                 }
               } catch (_) {}
             }
             try {
-              const { ramCache } = require("../utils/ramCache");
+              const { ramCache, invalidateAllCache } = require("../utils/ramCache");
+              if (typeof invalidateAllCache === "function") {
+                invalidateAllCache();
+              }
               if (ramCache) {
                 ramCache.set("tg_sub_topic_" + normalizedKey, numThreadId, 86400);
                 ramCache.set("tg_topic_sub_" + numThreadId, cleanName, 86400);
                 ramCache.delete("subjects_list");
-                ramCache.delete("all_notes_cached");
+                ramCache.delete("all_raw_notes");
               }
             } catch (_) {}
           }

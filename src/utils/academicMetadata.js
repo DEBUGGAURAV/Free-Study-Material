@@ -203,28 +203,32 @@ function parseTopicMetadata(threadTitle = "") {
   let year = "";
   // 1. Detect Year / Semester in topic title
   if (
-    /\b(4TH|FOURTH|FINAL)\s*(YEAR|YR|YER)?\b/i.test(raw) ||
+    /\b(4TH|FOURTH|FINAL)\s*(YEAR|YEARS|YR|YRS|YER)?\b/i.test(raw) ||
+    /\b4\s*(YEAR|YEARS|YR|YRS|YER)\b/i.test(raw) ||
     /\bYEAR\s*4\b/i.test(raw) ||
     /\b(SEM|SEMESTER)\s*[78]\b/i.test(raw) ||
     /\b[78](TH)?\s*(SEM|SEMESTER)\b/i.test(raw)
   ) {
     year = "4th Year";
   } else if (
-    /\b(3RD|THIRD)\s*(YEAR|YR|YER)?\b/i.test(raw) ||
+    /\b(3RD|THIRD)\s*(YEAR|YEARS|YR|YRS|YER)?\b/i.test(raw) ||
+    /\b3\s*(YEAR|YEARS|YR|YRS|YER)\b/i.test(raw) ||
     /\bYEAR\s*3\b/i.test(raw) ||
     /\b(SEM|SEMESTER)\s*[56]\b/i.test(raw) ||
     /\b[56](TH)?\s*(SEM|SEMESTER)\b/i.test(raw)
   ) {
     year = "3rd Year";
   } else if (
-    /\b(2ND|SECOND)\s*(YEAR|YR|YER)?\b/i.test(raw) ||
+    /\b(2ND|SECOND)\s*(YEAR|YEARS|YR|YRS|YER)?\b/i.test(raw) ||
+    /\b2\s*(YEAR|YEARS|YR|YRS|YER)\b/i.test(raw) ||
     /\bYEAR\s*2\b/i.test(raw) ||
     /\b(SEM|SEMESTER)\s*[34]\b/i.test(raw) ||
     /\b[34](RD|TH)?\s*(SEM|SEMESTER)\b/i.test(raw)
   ) {
     year = "2nd Year";
   } else if (
-    /\b(1ST|FIRST)\s*(YEAR|YR|YER)?\b/i.test(raw) ||
+    /\b(1ST|FIRST)\s*(YEAR|YEARS|YR|YRS|YER)?\b/i.test(raw) ||
+    /\b1\s*(YEAR|YEARS|YR|YRS|YER)\b/i.test(raw) ||
     /\bYEAR\s*1\b/i.test(raw) ||
     /\b(SEM|SEMESTER)\s*[12]\b/i.test(raw) ||
     /\b[12](ST|ND)?\s*(SEM|SEMESTER)\b/i.test(raw)
@@ -239,7 +243,8 @@ function parseTopicMetadata(threadTitle = "") {
   const clean = raw
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/gu, " ")
     .replace(/[-_]+/g, " ")
-    .replace(/\b(1ST|FIRST|2ND|SECOND|3RD|THIRD|4TH|FOURTH|FINAL)\s*(YEAR|YR|YER)?\b/gi, "")
+    .replace(/\b(1ST|FIRST|2ND|SECOND|3RD|THIRD|4TH|FOURTH|FINAL)\s*(YEAR|YEARS|YR|YRS|YER)?\b/gi, "")
+    .replace(/\b[1-4]\s*(YEAR|YEARS|YR|YRS|YER)\b/gi, "")
     .replace(/\bYEAR\s*[1-4]\b/gi, "")
     .replace(/\b(SEM|SEMESTER)\s*[1-8]\b/gi, "")
     .replace(/\b[1-8](ST|ND|RD|TH)?\s*(SEM|SEMESTER)\b/gi, "")
