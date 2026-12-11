@@ -441,21 +441,6 @@ export default function Navbar({
                 )}
               </button>
 
-              {Boolean(currentUser) && telegramEnabled && (
-                <a
-                  href={telegramUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-telegram-mobile-orb"
-                  onClick={() => playSuccess()}
-                  title={`Join Us (${telegramHandle})`}
-                  aria-label={`Join Us (${telegramHandle})`}
-                >
-                  <TelegramPaperPlane3D size={14} />
-                  <span className="telegram-live-dot" aria-hidden="true" />
-                </a>
-              )}
-
               {currentUser && !isAdminOrManager && (
                 <button
                   type="button"
@@ -520,23 +505,6 @@ export default function Navbar({
                 <Sun size={16} className="theme-icon sun-icon" strokeWidth={2.4} />
               )}
             </button>
-
-            {Boolean(currentUser) && telegramEnabled && (
-              <a
-                href={telegramUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-telegram-nav-3d"
-                onClick={() => playSuccess()}
-                title={`Join Us (${telegramHandle}) — Live Notes & PYQ Alerts`}
-              >
-                <span className="btn-telegram-nav-plane">
-                  <TelegramPaperPlane3D size={15} />
-                </span>
-                <span>Join Us</span>
-                <span className="telegram-live-dot" aria-hidden="true" />
-              </a>
-            )}
 
             {currentUser && (
               <button

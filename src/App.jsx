@@ -251,7 +251,6 @@ const CircleSearchModal = lazyWithRetry(() => import("./components/CircleSearchM
 const StickyScratchpadDrawer = lazyWithRetry(() => import("./components/StickyScratchpadDrawer"));
 const FreehandCircleOverlay = lazyWithRetry(() => import("./components/FreehandCircleOverlay"));
 import Movable3DFloatingWidget from "./components/Movable3DFloatingWidget";
-import MobileBottomNav from "./components/MobileBottomNav";
 import KeyboardShortcutsHud from "./components/KeyboardShortcutsHud";
 
 const MASTER_ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || "").toLowerCase();
@@ -4249,42 +4248,6 @@ export default function App() {
             badge={<span style={{ position: "absolute", top: "-2px", right: "-2px", width: "7px", height: "7px", borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 8px #ffffff" }} />}
           />
         </>
-      )}
-
-      {/* 📱 Sticky Mobile Bottom Navigation Bar (PWA App Feel) */}
-      {!previewNote && !zenMode && isMobileViewport && (
-        <MobileBottomNav
-          onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          onRevise={() => setIsSwipeToReviseOpen(true)}
-          onAirDrop={() => window.dispatchEvent(new CustomEvent("open_campus_airdrop", { detail: { initialMode: "qr" } }))}
-          onChat={() => {
-            if (!currentUser) {
-              openAuth("signin");
-              return;
-            }
-            setIsChatOpen(true);
-          }}
-          onUpload={() => {
-            if (!currentUser) {
-              openAuth("signup");
-              return;
-            }
-            setIsUploadOpen(true);
-          }}
-          onAiPod={() => {
-            if (!currentUser) {
-              openAuth("signin");
-              return;
-            }
-            setHomeAiPodNote(null);
-            setHomeAiPodInitialTab("chat");
-            setIsHomeAiPodOpen(true);
-          }}
-          onVault={() => {
-            setProfileInitialTab("storage");
-            setIsProfileOpen(true);
-          }}
-        />
       )}
 
       {/* ⌨️ Keyboard Shortcuts HUD (? Key) */}
