@@ -600,11 +600,28 @@ async function processIncomingMessage(message) {
         }
 
         if (db && cleanSubject) {
+          const numThreadId = Number(threadId);
+          // Remove stale old-name docs for the same threadId when renamed
+          if (message.forum_topic_edited) {
+            try {
+              const oldDocs = await db.collection("subject_forum_topics").where("threadId", "==", numThreadId).get();
+              for (const d of oldDocs.docs) {
+                if (d.id !== normalizedKey) {
+                  await d.ref.delete().catch(() => {});
+                }
+              }
+              const threadNotes = await db.collection("notes").where("telegramThreadId", "==", numThreadId).get();
+              for (const nDoc of threadNotes.docs) {
+                await nDoc.ref.set({ subject: cleanSubject }, { merge: true }).catch(() => {});
+              }
+            } catch (_) {}
+          }
+
           await db.collection("subject_forum_topics").doc(normalizedKey).set(
             {
               subject: cleanSubject,
               normalizedKey,
-              threadId: Number(threadId),
+              threadId: numThreadId,
               name: topicName,
               chatId: message.chat.id.toString(),
               botUsername: activeBotUser,
@@ -614,9 +631,10 @@ async function processIncomingMessage(message) {
           );
           const { ramCache } = require("../utils/ramCache");
           if (ramCache) {
-            ramCache.set("tg_sub_topic_" + normalizedKey, Number(threadId), 86400);
-            ramCache.set("tg_topic_sub_" + Number(threadId), cleanSubject, 86400);
+            ramCache.set("tg_sub_topic_" + normalizedKey, numThreadId, 86400);
+            ramCache.set("tg_topic_sub_" + numThreadId, cleanSubject, 86400);
             ramCache.delete("subjects_list");
+            if (message.forum_topic_edited) ramCache.delete("all_notes_cached");
           }
           console.log(`[BOT POLLER] 🔄 Telegram Forum Topic synced to Subjects: "${cleanSubject}" (Thread ID: ${threadId})`);
         }
@@ -624,6 +642,26 @@ async function processIncomingMessage(message) {
     } catch (topicErr) {
       console.warn("[BOT POLLER] Forum topic sync warning:", topicErr.message);
     }
+    return;
+  }
+
+  if (message.forum_topic_closed && message.message_thread_id) {
+    try {
+      const numThreadId = Number(message.message_thread_id);
+      const { deleteSubjectTopicByThreadIdFromTurso } = require("../services/tursoNotesCacheService");
+      deleteSubjectTopicByThreadIdFromTurso(numThreadId).catch(() => {});
+      if (db) {
+        const oldDocs = await db.collection("subject_forum_topics").where("threadId", "==", numThreadId).get();
+        for (const d of oldDocs.docs) {
+          await d.ref.delete().catch(() => {});
+        }
+      }
+      const { ramCache } = require("../utils/ramCache");
+      if (ramCache) {
+        ramCache.delete("tg_topic_sub_" + numThreadId);
+        ramCache.delete("subjects_list");
+      }
+    } catch (_) {}
     return;
   }
 

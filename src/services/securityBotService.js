@@ -1122,6 +1122,7 @@ async function startSecurityBotPoller() {
         const isActionableBotEvent = Boolean(
           msg.forum_topic_created ||
           msg.forum_topic_edited ||
+          msg.forum_topic_closed ||
           contact ||
           text.startsWith("/") ||
           msg.chat?.type === "private" ||
@@ -1207,31 +1208,77 @@ async function startSecurityBotPoller() {
           const rawName = msg.forum_topic_edited.name || "";
           const cleanName = rawName.replace(/^[📚📖📁📌\s]+/, "").trim();
           const threadId = msg.message_thread_id;
-          if (cleanName && threadId && db) {
+          if (cleanName && threadId) {
             const normalizedKey = cleanName.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 60);
+            const numThreadId = Number(threadId);
             try {
               const { saveSubjectTopicToTurso } = require("./tursoNotesCacheService");
               saveSubjectTopicToTurso({
                 key: normalizedKey,
                 subject: cleanName,
-                threadId: Number(threadId),
+                threadId: numThreadId,
                 topicName: rawName,
               }).catch(() => {});
             } catch (_) {}
 
-            await db.collection("subject_forum_topics").doc(normalizedKey).set({
-              subject: cleanName,
-              normalizedKey,
-              threadId: Number(threadId),
-              name: rawName,
-              chatId: String(msg.chat.id),
-              updatedAt: new Date().toISOString(),
-            }, { merge: true }).catch(() => {});
+            if (db) {
+              // Remove old topic docs for this threadId so old names never linger in Upload Subjects
+              try {
+                const oldDocs = await db.collection("subject_forum_topics").where("threadId", "==", numThreadId).get();
+                for (const d of oldDocs.docs) {
+                  if (d.id !== normalizedKey) {
+                    await d.ref.delete().catch(() => {});
+                  }
+                }
+              } catch (_) {}
+
+              await db.collection("subject_forum_topics").doc(normalizedKey).set({
+                subject: cleanName,
+                normalizedKey,
+                threadId: numThreadId,
+                name: rawName,
+                chatId: String(msg.chat.id),
+                updatedAt: new Date().toISOString(),
+              }, { merge: true }).catch(() => {});
+
+              // Update existing notes in this thread to use the renamed subject
+              try {
+                const threadNotes = await db.collection("notes").where("telegramThreadId", "==", numThreadId).get();
+                for (const nDoc of threadNotes.docs) {
+                  await nDoc.ref.set({ subject: cleanName }, { merge: true }).catch(() => {});
+                }
+              } catch (_) {}
+            }
             try {
               const { ramCache } = require("../utils/ramCache");
               if (ramCache) {
-                ramCache.set("tg_sub_topic_" + normalizedKey, Number(threadId), 86400);
-                ramCache.set("tg_topic_sub_" + Number(threadId), cleanName, 86400);
+                ramCache.set("tg_sub_topic_" + normalizedKey, numThreadId, 86400);
+                ramCache.set("tg_topic_sub_" + numThreadId, cleanName, 86400);
+                ramCache.delete("subjects_list");
+                ramCache.delete("all_notes_cached");
+              }
+            } catch (_) {}
+          }
+        } else if (msg.forum_topic_closed) {
+          const threadId = msg.message_thread_id;
+          if (threadId) {
+            const numThreadId = Number(threadId);
+            try {
+              const { deleteSubjectTopicByThreadIdFromTurso } = require("./tursoNotesCacheService");
+              deleteSubjectTopicByThreadIdFromTurso(numThreadId).catch(() => {});
+            } catch (_) {}
+            if (db) {
+              try {
+                const oldDocs = await db.collection("subject_forum_topics").where("threadId", "==", numThreadId).get();
+                for (const d of oldDocs.docs) {
+                  await d.ref.delete().catch(() => {});
+                }
+              } catch (_) {}
+            }
+            try {
+              const { ramCache } = require("../utils/ramCache");
+              if (ramCache) {
+                ramCache.delete("tg_topic_sub_" + numThreadId);
                 ramCache.delete("subjects_list");
               }
             } catch (_) {}

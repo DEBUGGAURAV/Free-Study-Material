@@ -479,6 +479,11 @@ async function saveSubjectTopicToTurso({ key, subject, threadId, topicName }) {
     const cleanKey = String(key).trim().toLowerCase();
     const cleanSubject = String(subject || topicName || key).trim();
     const threadNum = Number(threadId);
+    // Remove any stale old-name row that previously owned this same Telegram thread_id
+    await client.execute({
+      sql: `DELETE FROM subject_forum_topics WHERE thread_id = ? AND normalized_key != ?`,
+      args: [threadNum, cleanKey],
+    }).catch(() => {});
     await client.execute({
       sql: `INSERT OR REPLACE INTO subject_forum_topics (normalized_key, subject, thread_id, topic_name, created_at)
             VALUES (?, ?, ?, ?, ?)`,
@@ -487,6 +492,20 @@ async function saveSubjectTopicToTurso({ key, subject, threadId, topicName }) {
     return true;
   } catch (err) {
     console.warn("[TURSO-CACHE] saveSubjectTopic error:", err.message);
+    return false;
+  }
+}
+
+async function deleteSubjectTopicByThreadIdFromTurso(threadId) {
+  if (!client || !threadId) return false;
+  try {
+    await client.execute({
+      sql: `DELETE FROM subject_forum_topics WHERE thread_id = ?`,
+      args: [Number(threadId)],
+    });
+    return true;
+  } catch (err) {
+    console.warn("[TURSO-CACHE] deleteSubjectTopic error:", err.message);
     return false;
   }
 }
@@ -753,6 +772,7 @@ module.exports = {
   pruneNotesCacheOlderThan,
   // 🏷️ Subject-to-Telegram Forum Topic Mappings
   saveSubjectTopicToTurso,
+  deleteSubjectTopicByThreadIdFromTurso,
   getSubjectTopicFromTurso,
   getSubjectTopicByThreadIdFromTurso,
   getAllSubjectTopicsFromTurso,

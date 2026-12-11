@@ -972,34 +972,16 @@ router.get("/branches", async (req, res) => {
  */
 router.get("/subjects", async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store");
     const cachedSubjects = ramCache.get("subjects_list");
     if (cachedSubjects) {
-      res.setHeader("Cache-Control", "public, max-age=60, s-maxage=120, stale-while-revalidate=300");
       return res.json({ success: true, subjects: cachedSubjects });
     }
 
     const subjectSet = new Set();
 
-    // 1. Fetch from Turso 2 Edge Cache (fsm-cache-freestudymaterial: 0ms Edge Speed)
-    try {
-      const { getAllSubjectTopicsFromTurso } = require("../services/tursoNotesCacheService");
-      const tursoTopics = await getAllSubjectTopicsFromTurso();
-      tursoTopics.forEach((t) => {
-        if (t.subject && t.subject.trim()) subjectSet.add(t.subject.trim());
-      });
-    } catch (_) {}
-
-    // 2. Extract subjects from L1 RAM cached notes (0 DB Reads!)
-    try {
-      const rawNotes = (await getAllCachedNotes()) || [];
-      for (const n of rawNotes) {
-        const s = n?.subject;
-        if (s && s.trim()) subjectSet.add(s.trim());
-      }
-    } catch (_) {}
-
-    // 3. Only query subject_forum_topics in DB if Turso returned nothing
-    if (subjectSet.size === 0 && db) {
+    // 1. Authoritative source: active Telegram forum topics in DB (reflects renames & deletions immediately)
+    if (db) {
       try {
         const topicsSnap = await db.collection("subject_forum_topics").get();
         topicsSnap.forEach((doc) => {
@@ -1009,10 +991,31 @@ router.get("/subjects", async (req, res) => {
       } catch (_) {}
     }
 
-    const subjectList = Array.from(subjectSet).sort((a, b) => a.localeCompare(b));
-    ramCache.set("subjects_list", subjectList, 1800); // 30m cache (auto-invalidated on any topic/note event)
+    // 2. Fallback to Turso Edge Cache only if DB returned nothing
+    if (subjectSet.size === 0) {
+      try {
+        const { getAllSubjectTopicsFromTurso } = require("../services/tursoNotesCacheService");
+        const tursoTopics = await getAllSubjectTopicsFromTurso();
+        tursoTopics.forEach((t) => {
+          if (t.subject && t.subject.trim()) subjectSet.add(t.subject.trim());
+        });
+      } catch (_) {}
+    }
 
-    res.setHeader("Cache-Control", "public, max-age=60, s-maxage=120, stale-while-revalidate=300");
+    // 3. Last-resort fallback to L1 RAM cached notes only if no topic mappings exist
+    if (subjectSet.size === 0) {
+      try {
+        const rawNotes = (await getAllCachedNotes()) || [];
+        for (const n of rawNotes) {
+          const s = n?.subject;
+          if (s && s.trim()) subjectSet.add(s.trim());
+        }
+      } catch (_) {}
+    }
+
+    const subjectList = Array.from(subjectSet).sort((a, b) => a.localeCompare(b));
+    ramCache.set("subjects_list", subjectList, 300); // 5m cache (auto-invalidated on any topic event)
+
     return res.json({ success: true, subjects: subjectList });
   } catch (err) {
     return res.json({ success: true, subjects: [] });
