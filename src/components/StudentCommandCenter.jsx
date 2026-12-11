@@ -1645,10 +1645,10 @@ export default function StudentCommandCenter({
             marginTop: "14px",
             padding: "16px 18px",
             borderRadius: "20px",
-            background: "linear-gradient(135deg, rgba(15, 23, 42, 0.94), rgba(30, 41, 59, 0.92))",
-            border: "1px solid rgba(56, 189, 248, 0.3)",
-            color: "#f8fafc",
-            boxShadow: "0 12px 32px rgba(2, 6, 23, 0.25)",
+            background: "#ffffff",
+            border: "1px solid #e2e8f0",
+            color: "#0f172a",
+            boxShadow: "0 10px 28px rgba(15, 23, 42, 0.08)",
             display: "grid",
             gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
             gap: "16px",
@@ -1665,13 +1665,13 @@ export default function StudentCommandCenter({
               return (
                 <div style={{ position: "relative", width: "70px", height: "70px", flexShrink: 0 }}>
                   <svg width="70" height="70" viewBox="0 0 70 70" style={{ transform: "rotate(-90deg)" }}>
-                    <circle cx="35" cy="35" r={r} fill="none" stroke="rgba(148, 163, 184, 0.22)" strokeWidth="7" />
+                    <circle cx="35" cy="35" r={r} fill="none" stroke="#e2e8f0" strokeWidth="7" />
                     <circle
                       cx="35"
                       cy="35"
                       r={r}
                       fill="none"
-                      stroke="#38bdf8"
+                      stroke="#0284c7"
                       strokeWidth="7"
                       strokeLinecap="round"
                       strokeDasharray={circ}
@@ -1679,7 +1679,7 @@ export default function StudentCommandCenter({
                       style={{ transition: "stroke-dashoffset 0.4s ease" }}
                     />
                   </svg>
-                  <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.78rem", fontWeight: 900, color: "#38bdf8" }}>
+                  <div style={{ position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "0.78rem", fontWeight: 900, color: "#0284c7" }}>
                     {pct}%
                   </div>
                 </div>
@@ -1687,7 +1687,7 @@ export default function StudentCommandCenter({
             })()}
             <div style={{ flex: 1 }}>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                <span style={{ fontSize: "0.9rem", fontWeight: 800, color: "#ffffff" }}>
+                <span style={{ fontSize: "0.9rem", fontWeight: 800, color: "#0f172a" }}>
                   🎓 Exam in {examDaysRemaining} {examDaysRemaining === 1 ? "Day" : "Days"}
                 </span>
                 <button
@@ -1696,9 +1696,9 @@ export default function StudentCommandCenter({
                   style={{
                     padding: "2px 8px",
                     borderRadius: "6px",
-                    border: "1px solid rgba(56, 189, 248, 0.4)",
-                    background: "rgba(56, 189, 248, 0.14)",
-                    color: "#7dd3fc",
+                    border: "1px solid #c7d2fe",
+                    background: "#eef2ff",
+                    color: "#4338ca",
                     fontSize: "0.68rem",
                     fontWeight: 700,
                     cursor: "pointer",
@@ -1713,9 +1713,9 @@ export default function StudentCommandCenter({
                     type="date"
                     value={examTargetDate}
                     onChange={(e) => setExamTargetDate(e.target.value)}
-                    style={{ padding: "3px 6px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#f8fafc", fontSize: "0.72rem" }}
+                    style={{ padding: "3px 6px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a", fontSize: "0.72rem" }}
                   />
-                  <label style={{ fontSize: "0.68rem", color: "#cbd5e1", display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                  <label style={{ fontSize: "0.68rem", color: "#475569", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: "4px" }}>
                     Target:
                     <input
                       type="number"
@@ -1723,12 +1723,12 @@ export default function StudentCommandCenter({
                       max="20"
                       value={dailyGoalTarget}
                       onChange={(e) => setDailyGoalTarget(Math.max(1, parseInt(e.target.value || "1", 10)))}
-                      style={{ width: "42px", padding: "2px 5px", borderRadius: "6px", border: "1px solid #475569", background: "#0f172a", color: "#f8fafc", fontSize: "0.72rem" }}
+                      style={{ width: "42px", padding: "2px 5px", borderRadius: "6px", border: "1px solid #cbd5e1", background: "#f8fafc", color: "#0f172a", fontSize: "0.72rem" }}
                     />
                   </label>
                 </div>
               )}
-              <div style={{ fontSize: "0.74rem", color: "#cbd5e1", fontWeight: 600, marginTop: "4px" }}>
+              <div style={{ fontSize: "0.74rem", color: "#475569", fontWeight: 600, marginTop: "4px" }}>
                 {dailyNotesDone}/{dailyGoalTarget} Notes Goal Today • Streak: {streakCount}d 🔥
               </div>
               <div style={{ display: "flex", gap: "6px", marginTop: "8px", flexWrap: "wrap" }}>
@@ -1742,7 +1742,7 @@ export default function StudentCommandCenter({
                 <button
                   type="button"
                   onClick={onOpenSwipeToRevise}
-                  style={{ padding: "4px 10px", borderRadius: "8px", border: "1px solid rgba(251, 191, 36, 0.45)", background: "rgba(251, 191, 36, 0.14)", color: "#fcd34d", fontSize: "0.7rem", fontWeight: 800, cursor: "pointer" }}
+                  style={{ padding: "4px 10px", borderRadius: "8px", border: "1px solid #fcd34d", background: "#fffbeb", color: "#b45309", fontSize: "0.7rem", fontWeight: 800, cursor: "pointer" }}
                 >
                   ▶ Practice Flashcards
                 </button>
@@ -1753,31 +1753,49 @@ export default function StudentCommandCenter({
           {/* Right: Paste / Type / Upload Exam Timetable -> Auto-Detect Subjects & Open Notes */}
           <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
-              <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#e2e8f0" }}>
+              <span style={{ fontSize: "0.76rem", fontWeight: 800, color: "#1e293b" }}>
                 📅 Paste / Upload Timetable → Auto-Match Notes
               </span>
               <label
                 style={{
                   padding: "3px 8px",
                   borderRadius: "6px",
-                  border: "1px solid rgba(168, 85, 247, 0.45)",
-                  background: "rgba(168, 85, 247, 0.16)",
-                  color: "#e9d5ff",
+                  border: "1px solid #ddd6fe",
+                  background: "#f5f3ff",
+                  color: "#6d28d9",
                   fontSize: "0.68rem",
                   fontWeight: 700,
                   cursor: "pointer",
+                  whiteSpace: "nowrap",
                 }}
               >
-                Upload .txt
+                Upload File
                 <input
                   type="file"
-                  accept=".txt,.csv,text/plain"
+                  accept="*/*"
                   style={{ display: "none" }}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (!file || file.size > 256 * 1024) return;
+                    e.target.value = "";
+                    if (!file || file.size > 5 * 1024 * 1024) return;
+                    const isTextLike =
+                      /^text\//i.test(file.type) ||
+                      /\.(txt|csv|md|json|log|tsv|xml|html?)$/i.test(file.name);
                     const reader = new FileReader();
-                    reader.onload = () => setTimetableText(String(reader.result || ""));
+                    reader.onload = () => {
+                      const raw = String(reader.result || "");
+                      if (isTextLike) {
+                        setTimetableText(raw);
+                      } else {
+                        // Extract readable tokens + filename for PDFs/Docs/Images
+                        const readable = raw
+                          .replace(/[^\x20-\x7E\r\n]+/g, " ")
+                          .replace(/\s+/g, " ")
+                          .trim()
+                          .slice(0, 2000);
+                        setTimetableText(`${file.name}${readable ? `\n${readable}` : ""}`);
+                      }
+                    };
                     reader.readAsText(file);
                   }}
                 />
@@ -1792,9 +1810,9 @@ export default function StudentCommandCenter({
                 width: "100%",
                 padding: "7px 10px",
                 borderRadius: "10px",
-                border: "1px solid rgba(148, 163, 184, 0.3)",
-                background: "rgba(15, 23, 42, 0.7)",
-                color: "#f8fafc",
+                border: "1px solid #cbd5e1",
+                background: "#f8fafc",
+                color: "#0f172a",
                 fontSize: "0.74rem",
                 boxSizing: "border-box",
               }}
@@ -1812,9 +1830,9 @@ export default function StudentCommandCenter({
                     style={{
                       padding: "3px 9px",
                       borderRadius: "999px",
-                      border: "1px solid rgba(56, 189, 248, 0.45)",
-                      background: "rgba(56, 189, 248, 0.16)",
-                      color: "#bae6fd",
+                      border: "1px solid #bae6fd",
+                      background: "#f0f9ff",
+                      color: "#0369a1",
                       fontSize: "0.7rem",
                       fontWeight: 700,
                       cursor: "pointer",

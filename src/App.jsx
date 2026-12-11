@@ -4148,7 +4148,10 @@ export default function App() {
           <Movable3DFloatingWidget
             id="ai"
             animIndex={2}
-            defaultPos={{ bottom: activeJob ? 248 : 192, right: 16 }}
+            defaultPos={{
+              bottom: isMobileViewport ? (activeJob ? 344 : 292) : (activeJob ? 248 : 192),
+              right: 16,
+            }}
             onClick={() => {
               if (!currentUser) {
                 openAuth("signin");
@@ -4170,7 +4173,10 @@ export default function App() {
           <Movable3DFloatingWidget
             id="circle"
             animIndex={3}
-            defaultPos={{ bottom: activeJob ? 192 : 136, right: 16 }}
+            defaultPos={{
+              bottom: isMobileViewport ? (activeJob ? 290 : 238) : (activeJob ? 192 : 136),
+              right: 16,
+            }}
             onClick={() => {
               if (!currentUser) {
                 openAuth("signin");
@@ -4191,7 +4197,10 @@ export default function App() {
             <Movable3DFloatingWidget
               id="chat"
               animIndex={4}
-              defaultPos={{ bottom: activeJob ? 136 : 80, right: 16 }}
+              defaultPos={{
+                bottom: isMobileViewport ? (activeJob ? 236 : 184) : (activeJob ? 136 : 80),
+                right: 16,
+              }}
               onClick={() => {
                 if (!currentUser) {
                   openAuth("signin");
@@ -4226,7 +4235,10 @@ export default function App() {
           <Movable3DFloatingWidget
             id="help"
             animIndex={1}
-            defaultPos={{ bottom: activeJob ? 80 : 24, right: 16 }}
+            defaultPos={{
+              bottom: isMobileViewport ? (activeJob ? 182 : 130) : (activeJob ? 80 : 24),
+              right: 16,
+            }}
             onClick={() => setIsHelpOpen(true)}
             title="Need Help? Instant FAQs, Request Missing Notes & 2-Way Admin Support"
             icon={<HelpCircle size={18} color="#ffffff" style={{ filter: "drop-shadow(0 1px 3px rgba(0,0,0,0.4))" }} />}
@@ -4245,6 +4257,20 @@ export default function App() {
           onHome={() => window.scrollTo({ top: 0, behavior: "smooth" })}
           onRevise={() => setIsSwipeToReviseOpen(true)}
           onAirDrop={() => window.dispatchEvent(new CustomEvent("open_campus_airdrop", { detail: { initialMode: "qr" } }))}
+          onChat={() => {
+            if (!currentUser) {
+              openAuth("signin");
+              return;
+            }
+            setIsChatOpen(true);
+          }}
+          onUpload={() => {
+            if (!currentUser) {
+              openAuth("signup");
+              return;
+            }
+            setIsUploadOpen(true);
+          }}
           onAiPod={() => {
             if (!currentUser) {
               openAuth("signin");

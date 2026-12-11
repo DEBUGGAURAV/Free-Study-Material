@@ -1,23 +1,28 @@
 import React from "react";
-import { Home, Flame, Zap, Sparkles, HardDrive } from "lucide-react";
+import { Home, Flame, Zap, Sparkles, HardDrive, MessageSquare, PlusCircle } from "lucide-react";
 
 /**
  * Sticky translucent bottom navigation bar for mobile (< 768px) PWA UX.
- * Provides thumb-friendly access to Home, Swipe Revise, AirDrop, AI Pod, and Offline Vault.
+ * Compact centered width with all essential quick actions:
+ * Home, AI Pod, Chat, Upload, Revise, AirDrop, and Vault.
  */
 export default function MobileBottomNav({
   onHome,
   onRevise,
   onAirDrop,
+  onChat,
+  onUpload,
   onAiPod,
   onVault,
 }) {
   const items = [
-    { id: "home", label: "Home", icon: Home, onClick: onHome, color: "#0284c7" },
-    { id: "revise", label: "Revise", icon: Flame, onClick: onRevise, color: "#ea580c" },
-    { id: "airdrop", label: "AirDrop", icon: Zap, onClick: onAirDrop, color: "#2563eb" },
-    { id: "ai", label: "AI Pod", icon: Sparkles, onClick: onAiPod, color: "#7c3aed" },
-    { id: "vault", label: "Vault", icon: HardDrive, onClick: onVault, color: "#059669" },
+    { id: "home", label: "Home", icon: Home, onClick: onHome, color: "#38bdf8" },
+    { id: "ai", label: "AI Pod", icon: Sparkles, onClick: onAiPod, color: "#a855f7" },
+    { id: "chat", label: "Chat", icon: MessageSquare, onClick: onChat, color: "#60a5fa" },
+    { id: "upload", label: "Upload", icon: PlusCircle, onClick: onUpload, color: "#fbbf24" },
+    { id: "revise", label: "Revise", icon: Flame, onClick: onRevise, color: "#fb923c" },
+    { id: "airdrop", label: "AirDrop", icon: Zap, onClick: onAirDrop, color: "#22d3ee" },
+    { id: "vault", label: "Vault", icon: HardDrive, onClick: onVault, color: "#34d399" },
   ];
 
   return (
@@ -25,18 +30,21 @@ export default function MobileBottomNav({
       aria-label="Mobile Study Navigation"
       style={{
         position: "fixed",
-        left: 0,
-        right: 0,
-        bottom: 0,
+        left: "8px",
+        right: "8px",
+        bottom: "6px",
+        maxWidth: "460px",
+        margin: "0 auto",
         zIndex: 1050,
         display: "grid",
-        gridTemplateColumns: "repeat(5, 1fr)",
-        padding: "6px 6px calc(6px + env(safe-area-inset-bottom, 0px))",
+        gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+        padding: "5px 4px calc(5px + env(safe-area-inset-bottom, 0px))",
+        borderRadius: "16px",
         background: "rgba(15, 23, 42, 0.92)",
         backdropFilter: "blur(14px)",
         WebkitBackdropFilter: "blur(14px)",
-        borderTop: "1px solid rgba(148, 163, 184, 0.22)",
-        boxShadow: "0 -8px 28px rgba(2, 6, 23, 0.35)",
+        border: "1px solid rgba(148, 163, 184, 0.25)",
+        boxShadow: "0 8px 28px rgba(2, 6, 23, 0.38)",
       }}
     >
       {items.map((item) => {
@@ -51,17 +59,19 @@ export default function MobileBottomNav({
               flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              gap: "3px",
-              padding: "5px 2px",
+              gap: "2px",
+              padding: "4px 1px",
+              minWidth: 0,
               background: "transparent",
               border: "none",
               color: "#e2e8f0",
-              fontSize: "0.66rem",
+              fontSize: "0.58rem",
               fontWeight: 700,
               cursor: "pointer",
+              whiteSpace: "nowrap",
             }}
           >
-            <Icon size={18} color={item.color} strokeWidth={2.2} />
+            <Icon size={16} color={item.color} strokeWidth={2.2} />
             <span>{item.label}</span>
           </button>
         );

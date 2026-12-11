@@ -6083,12 +6083,11 @@ svg.lucide {
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
-/* Mobile Responsiveness: Floating widgets are hidden on mobile (< 768px) to prevent blocking screen cards, since mobile already has the 6-tab dock (Chat, AirDrop, Upload, Install, More) */
+/* Mobile Responsiveness: Visibility of floating widgets on mobile is controlled by App.jsx floatingDockExpanded toggle */
 @media (max-width: 768px) {
-  .movable-3d-widget {
-    display: none !important;
-    pointer-events: none !important;
-    visibility: hidden !important;
+  .movable-3d-inner {
+    padding: 8px 12px;
+    font-size: 0.76rem;
   }
 }
 
