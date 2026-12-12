@@ -13,6 +13,7 @@ import {
   Plus,
   HardDrive,
   Printer,
+  Clock,
 } from "lucide-react";
 import { playPop } from "../utils/soundEffects";
 import { saveFlashcardsOffline, getAllOfflineFlashcards } from "../utils/offlineQueue";
@@ -128,6 +129,32 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
   const [starredIds, setStarredIds] = useState([]);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [customCards, setCustomCards] = useState([]);
+  const [quizMode, setQuizMode] = useState(false);
+  const [quizSecondsLeft, setQuizSecondsLeft] = useState(300);
+  const [quizIdx, setQuizIdx] = useState(0);
+  const [quizSelectedOpt, setQuizSelectedOpt] = useState(null);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizFinished, setQuizFinished] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !quizMode || quizFinished) return;
+    const tid = setInterval(() => {
+      setQuizSecondsLeft((prev) => {
+        if (prev <= 1) {
+          setQuizFinished(true);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(tid);
+  }, [isOpen, quizMode, quizFinished]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("fsm_swipe_revision", JSON.stringify(revisionIds));
+    } catch (_) {}
+  }, [revisionIds]);
 
   useEffect(() => {
     if (isOpen) {
@@ -160,9 +187,11 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
       const savedStreak = localStorage.getItem("fsm_swipe_streak");
       const savedXp = localStorage.getItem("fsm_swipe_xp");
       const savedMastered = localStorage.getItem("fsm_swipe_mastered");
+      const savedRevision = localStorage.getItem("fsm_swipe_revision");
       if (savedStreak) setStreakCount(parseInt(savedStreak, 10));
       if (savedXp) setXpPoints(parseInt(savedXp, 10));
       if (savedMastered) setMasteredIds(JSON.parse(savedMastered));
+      if (savedRevision) setRevisionIds(JSON.parse(savedRevision));
     } catch (_) {}
 
     let cancelled = false;
@@ -194,11 +223,15 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
     return merged;
   }, [customCards]);
 
-  // Filtered Cards Deck
+  // Filtered Cards Deck (Spaced Repetition: weak/revisionIds prioritized first)
   const deck = useMemo(() => {
-    if (selectedSubject === "All") return allCards;
-    return allCards.filter((c) => c.subject === selectedSubject);
-  }, [selectedSubject, allCards]);
+    const base = selectedSubject === "All" ? allCards : allCards.filter((c) => c.subject === selectedSubject);
+    if (!revisionIds.length) return base;
+    const revSet = new Set(revisionIds.map(String));
+    const weak = base.filter((c) => revSet.has(String(c.id)));
+    const rest = base.filter((c) => !revSet.has(String(c.id)));
+    return [...weak, ...rest];
+  }, [selectedSubject, allCards, revisionIds]);
 
   const currentCard = deck[currentIndex] || deck[0];
 
@@ -606,6 +639,34 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
               )}
               <button
                 type="button"
+                onClick={() => {
+                  setQuizMode((v) => !v);
+                  setQuizSecondsLeft(300);
+                  setQuizIdx(0);
+                  setQuizSelectedOpt(null);
+                  setQuizScore(0);
+                  setQuizFinished(false);
+                }}
+                title="Switch between Swipe Flashcards and 5-Min Timed Exam Quiz Mode"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  padding: "3px 9px",
+                  borderRadius: "8px",
+                  border: "1px solid #fcd34d",
+                  background: quizMode ? "#d97706" : "#fffbeb",
+                  color: quizMode ? "#ffffff" : "#b45309",
+                  fontSize: "0.72rem",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                <Clock size={12} />
+                <span>{quizMode ? "Swipe Mode" : "5-Min Quiz"}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   exportCheatSheetA4({
                     title: `Swipe Revise Cheat Sheet (${selectedSubject})`,
@@ -736,7 +797,133 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
           </div>
         </div>
 
-        {/* CARD SWIPE ARENA */}
+        {/* TIMED QUIZ MODE OR CARD SWIPE ARENA */}
+        {quizMode ? (
+          <div style={{ padding: "20px", minHeight: "380px", display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 12px", borderRadius: "10px", background: "#fffbeb", border: "1px solid #fde68a" }}>
+              <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#92400e" }}>
+                ⏱️ {String(Math.floor(quizSecondsLeft / 60)).padStart(2, "0")}:{String(quizSecondsLeft % 60).padStart(2, "0")} left
+              </span>
+              <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#059669" }}>
+                Score: {quizScore}/{deck.length}
+              </span>
+            </div>
+            {quizFinished || !deck.length ? (
+              <div style={{ textAlign: "center", padding: "30px 16px", background: "#f8fafc", borderRadius: "14px", border: "1px solid #e2e8f0" }}>
+                <div style={{ fontSize: "1.2rem", fontWeight: 900, color: "#0f172a" }}>
+                  Quiz Complete! Score: {quizScore} / {deck.length}
+                </div>
+                <div style={{ fontSize: "0.8rem", color: "#475569", marginTop: "6px" }}>
+                  Accuracy: {deck.length ? Math.round((quizScore / deck.length) * 100) : 0}%
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuizSecondsLeft(300);
+                    setQuizIdx(0);
+                    setQuizSelectedOpt(null);
+                    setQuizScore(0);
+                    setQuizFinished(false);
+                  }}
+                  style={{ marginTop: "14px", padding: "8px 18px", borderRadius: "10px", border: "none", background: "#4f46e5", color: "#ffffff", fontWeight: 800, cursor: "pointer" }}
+                >
+                  Restart 5-Min Quiz
+                </button>
+              </div>
+            ) : (() => {
+              const qCard = deck[quizIdx] || deck[0];
+              const rawOpts = Array.isArray(qCard.options) && qCard.options.length >= 2
+                ? qCard.options
+                : [
+                    qCard.correctAnswer,
+                    ...deck
+                      .filter((c) => c.id !== qCard.id && c.correctAnswer)
+                      .slice(0, 3)
+                      .map((c) => c.correctAnswer),
+                  ];
+              const isCorrectOpt = (opt) =>
+                String(opt || "").toLowerCase().includes(String(qCard.correctAnswer || "").toLowerCase().slice(0, 20));
+              return (
+                <div style={{ padding: "16px", borderRadius: "14px", background: "#ffffff", border: "1px solid #cbd5e1", display: "flex", flexDirection: "column", gap: "10px" }}>
+                  <div style={{ fontSize: "0.72rem", fontWeight: 800, color: "#4338ca" }}>
+                    Q{quizIdx + 1} of {deck.length} • {qCard.subject}
+                  </div>
+                  <div style={{ fontSize: "0.95rem", fontWeight: 800, color: "#0f172a", lineHeight: 1.4 }}>
+                    {qCard.question}
+                  </div>
+                  <div style={{ display: "grid", gap: "8px" }}>
+                    {rawOpts.map((opt, oIdx) => {
+                      const chosen = quizSelectedOpt === oIdx;
+                      const correct = isCorrectOpt(opt);
+                      const bg = quizSelectedOpt === null
+                        ? "#f8fafc"
+                        : correct
+                          ? "#dcfce7"
+                          : chosen
+                            ? "#fee2e2"
+                            : "#f8fafc";
+                      const border = quizSelectedOpt === null
+                        ? "#cbd5e1"
+                        : correct
+                          ? "#16a34a"
+                          : chosen
+                            ? "#dc2626"
+                            : "#e2e8f0";
+                      return (
+                        <button
+                          key={`${qCard.id}-opt-${oIdx}`}
+                          type="button"
+                          disabled={quizSelectedOpt !== null}
+                          onClick={() => {
+                            setQuizSelectedOpt(oIdx);
+                            if (correct) {
+                              setQuizScore((s) => s + 1);
+                              playPop();
+                            }
+                          }}
+                          style={{
+                            textAlign: "left",
+                            padding: "10px 12px",
+                            borderRadius: "10px",
+                            border: `1.5px solid ${border}`,
+                            background: bg,
+                            color: "#0f172a",
+                            fontSize: "0.82rem",
+                            fontWeight: 700,
+                            cursor: quizSelectedOpt === null ? "pointer" : "default",
+                          }}
+                        >
+                          {opt}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {quizSelectedOpt !== null && (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginTop: "4px" }}>
+                      <span style={{ fontSize: "0.75rem", color: "#065f46", fontWeight: 700 }}>
+                        💡 {qCard.desiTrick || qCard.correctAnswer}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (quizIdx + 1 >= deck.length) {
+                            setQuizFinished(true);
+                          } else {
+                            setQuizIdx((i) => i + 1);
+                            setQuizSelectedOpt(null);
+                          }
+                        }}
+                        style={{ padding: "7px 14px", borderRadius: "8px", border: "none", background: "#4f46e5", color: "#ffffff", fontSize: "0.78rem", fontWeight: 800, cursor: "pointer", flexShrink: 0 }}
+                      >
+                        {quizIdx + 1 >= deck.length ? "Finish Quiz" : "Next →"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+          </div>
+        ) : (
         <div
           className="swipe-arena"
           style={{
@@ -1178,6 +1365,7 @@ export default function SwipeToReviseModal({ isOpen, onClose, initialSubject = "
           </div>
           )}
         </div>
+        )}
 
         {/* BOTTOM TACTILE 3D ACTION BAR */}
         <div

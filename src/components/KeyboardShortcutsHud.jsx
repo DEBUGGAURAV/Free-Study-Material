@@ -1,27 +1,32 @@
 import React from "react";
-import { X, Keyboard, Moon, Maximize2, EyeOff } from "lucide-react";
+import { X, Keyboard, Moon, Maximize2, EyeOff, Sun, BookOpen } from "lucide-react";
 
 const SHORTCUTS = [
   { keys: ["Ctrl", "K"], label: "Quick Spotlight Search (Notes, Cards & Actions)" },
   { keys: ["Space"], label: "Flip Active Flashcard (Swipe Revise)" },
   { keys: ["F"], label: "Toggle Fullscreen Mode" },
   { keys: ["D"], label: "Toggle Dark / Light Theme" },
+  { keys: ["E"], label: "Toggle Global Eye-Comfort Blue-Light Filter" },
   { keys: ["Z"], label: "Toggle Zen Focus Mode (Hide Navbar & Widgets)" },
+  { keys: ["G"], label: "Open Complete Student Guide (About App)" },
   { keys: ["?"], label: "Show / Hide Keyboard Shortcuts HUD" },
   { keys: ["Esc"], label: "Close Overlay or Exit Zen Mode" },
 ];
 
 /**
  * Sleek translucent Keyboard Shortcuts HUD (`?` key) with quick-action toggles
- * for Zen Focus Mode, Dark Mode, and Fullscreen.
+ * for Zen Focus Mode, Eye Comfort, Dark Mode, Student Guide, and Fullscreen.
  */
 export default function KeyboardShortcutsHud({
   isOpen,
   onClose,
   zenMode = false,
+  eyeComfort = false,
   onToggleZen,
+  onToggleEyeComfort,
   onToggleTheme,
   onToggleFullscreen,
+  onOpenGuide,
 }) {
   if (!isOpen) return null;
 
@@ -141,6 +146,51 @@ export default function KeyboardShortcutsHud({
             background: "rgba(2, 6, 23, 0.45)",
           }}
         >
+          <button
+            type="button"
+            onClick={() => {
+              if (onToggleEyeComfort) onToggleEyeComfort();
+            }}
+            style={{
+              padding: "6px 12px",
+              borderRadius: "8px",
+              border: "1px solid rgba(251, 191, 36, 0.45)",
+              background: eyeComfort ? "#d97706" : "rgba(251, 191, 36, 0.16)",
+              color: "#fef3c7",
+              fontSize: "0.74rem",
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+            }}
+          >
+            <Sun size={13} />
+            <span>{eyeComfort ? "Eye Comfort ON" : "Eye Comfort"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (onOpenGuide) onOpenGuide();
+              onClose();
+            }}
+            style={{
+              padding: "6px 12px",
+              borderRadius: "8px",
+              border: "1px solid rgba(56, 189, 248, 0.45)",
+              background: "rgba(56, 189, 248, 0.16)",
+              color: "#bae6fd",
+              fontSize: "0.74rem",
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+            }}
+          >
+            <BookOpen size={13} />
+            <span>About Guide</span>
+          </button>
           <button
             type="button"
             onClick={() => {

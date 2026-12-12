@@ -1688,6 +1688,22 @@ export default function VirtualPdfReader({
   const [circleModalOpen, setCircleModalOpen] = useState(false);
   const [circleSearchData, setCircleSearchData] = useState(null);
   const [aiStudyPodOpen, setAiStudyPodOpen] = useState(false);
+  const [readingRulerEnabled, setReadingRulerEnabled] = useState(false);
+  const [rulerY, setRulerY] = useState(260);
+
+  useEffect(() => {
+    if (!readingRulerEnabled) return;
+    const onMove = (e) => {
+      const clientY = e.touches?.[0]?.clientY ?? e.clientY;
+      if (typeof clientY === "number") setRulerY(clientY);
+    };
+    window.addEventListener("mousemove", onMove, { passive: true });
+    window.addEventListener("touchmove", onMove, { passive: true });
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("touchmove", onMove);
+    };
+  }, [readingRulerEnabled]);
   const isCircleDragRef = useRef(false);
   const [singlePageStrokes, setSinglePageStrokes] = useState([]);
   const [singlePageCurrentStroke, setSinglePageCurrentStroke] = useState(null);
@@ -8923,12 +8939,29 @@ export default function VirtualPdfReader({
         </div>
       )}
 
-      {/* ✨ Floating Quick AI Page Study Pill inside Reader */}
+      {/* 📏 Reading Ruler Focus Line Highlighter */}
+      {readingRulerEnabled && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            left: 0,
+            right: 0,
+            top: `${Math.max(48, rulerY - 34)}px`,
+            height: "68px",
+            zIndex: 1035,
+            pointerEvents: "none",
+            borderTop: "2px solid rgba(56, 189, 248, 0.55)",
+            borderBottom: "2px solid rgba(56, 189, 248, 0.55)",
+            boxShadow: "0 0 0 9999px rgba(2, 6, 23, 0.34)",
+            background: "rgba(56, 189, 248, 0.04)",
+          }}
+        />
+      )}
+
+      {/* ✨ Floating Quick AI Page Study & Reading Ruler Pills inside Reader */}
       {!aiStudyPodOpen && !isCircleSearchMode && !circleModalOpen && Boolean(getActiveReaderUser()) && (
-        <button
-          type="button"
-          onClick={() => setAiStudyPodOpen(true)}
-          title="Explain current PDF page or generate flashcards with AI"
+        <div
           style={{
             position: "fixed",
             bottom: "22px",
@@ -8936,21 +8969,53 @@ export default function VirtualPdfReader({
             zIndex: 1040,
             display: "inline-flex",
             alignItems: "center",
-            gap: "7px",
-            padding: "10px 16px",
-            borderRadius: "999px",
-            border: "1px solid rgba(244, 114, 182, 0.55)",
-            background: "linear-gradient(135deg, #7c3aed 0%, #a855f7 55%, #ec4899 100%)",
-            color: "#ffffff",
-            fontSize: "0.78rem",
-            fontWeight: 800,
-            boxShadow: "0 10px 28px rgba(124, 58, 237, 0.42)",
-            cursor: "pointer",
+            gap: "8px",
           }}
         >
-          <Sparkles size={15} />
-          <span>Explain Page</span>
-        </button>
+          <button
+            type="button"
+            onClick={() => setReadingRulerEnabled((v) => !v)}
+            title={readingRulerEnabled ? "Turn OFF Reading Ruler" : "Turn ON Reading Ruler (Line Focus Highlighter)"}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "5px",
+              padding: "10px 13px",
+              borderRadius: "999px",
+              border: "1px solid rgba(56, 189, 248, 0.5)",
+              background: readingRulerEnabled ? "#0284c7" : "rgba(15, 23, 42, 0.88)",
+              color: "#ffffff",
+              fontSize: "0.75rem",
+              fontWeight: 800,
+              boxShadow: "0 8px 20px rgba(2, 6, 23, 0.35)",
+              cursor: "pointer",
+            }}
+          >
+            <span>📏 {readingRulerEnabled ? "Ruler ON" : "Ruler"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setAiStudyPodOpen(true)}
+            title="Explain current PDF page or generate flashcards with AI"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "7px",
+              padding: "10px 16px",
+              borderRadius: "999px",
+              border: "1px solid rgba(244, 114, 182, 0.55)",
+              background: "linear-gradient(135deg, #7c3aed 0%, #a855f7 55%, #ec4899 100%)",
+              color: "#ffffff",
+              fontSize: "0.78rem",
+              fontWeight: 800,
+              boxShadow: "0 10px 28px rgba(124, 58, 237, 0.42)",
+              cursor: "pointer",
+            }}
+          >
+            <Sparkles size={15} />
+            <span>Explain Page</span>
+          </button>
+        </div>
       )}
 
       {/* ✏️ Pencil / Circle to Search & Solve Modal */}

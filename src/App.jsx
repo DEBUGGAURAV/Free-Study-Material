@@ -252,6 +252,7 @@ const StickyScratchpadDrawer = lazyWithRetry(() => import("./components/StickySc
 const FreehandCircleOverlay = lazyWithRetry(() => import("./components/FreehandCircleOverlay"));
 import Movable3DFloatingWidget from "./components/Movable3DFloatingWidget";
 import KeyboardShortcutsHud from "./components/KeyboardShortcutsHud";
+import AboutGuideModal from "./components/AboutGuideModal";
 
 const MASTER_ADMIN_EMAIL = (import.meta.env.VITE_ADMIN_EMAIL || "").toLowerCase();
 export const isMasterAdminUser = (user) => {
@@ -463,6 +464,24 @@ export default function App() {
   const [profileInitialTab, setProfileInitialTab] = useState("profile");
   const [zenMode, setZenMode] = useState(false);
   const [isShortcutsHudOpen, setIsShortcutsHudOpen] = useState(false);
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [eyeComfort, setEyeComfort] = useState(() => {
+    try {
+      return localStorage.getItem("fsm_eye_comfort_v1") === "true";
+    } catch (_) {
+      return false;
+    }
+  });
+
+  const toggleEyeComfort = useCallback(() => {
+    setEyeComfort((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("fsm_eye_comfort_v1", String(next));
+      } catch (_) {}
+      return next;
+    });
+  }, []);
 
   const toggleGlobalTheme = useCallback(() => {
     try {
@@ -498,7 +517,9 @@ export default function App() {
         return;
       }
       if (e.key === "Escape") {
-        if (isShortcutsHudOpen) {
+        if (isGuideOpen) {
+          setIsGuideOpen(false);
+        } else if (isShortcutsHudOpen) {
           setIsShortcutsHudOpen(false);
         } else if (zenMode) {
           setZenMode(false);
@@ -510,6 +531,12 @@ export default function App() {
       if (k === "z") {
         e.preventDefault();
         setZenMode((v) => !v);
+      } else if (k === "e") {
+        e.preventDefault();
+        toggleEyeComfort();
+      } else if (k === "g") {
+        e.preventDefault();
+        setIsGuideOpen((v) => !v);
       } else if (k === "d") {
         e.preventDefault();
         toggleGlobalTheme();
@@ -520,7 +547,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onGlobalShortcut);
     return () => window.removeEventListener("keydown", onGlobalShortcut);
-  }, [isShortcutsHudOpen, zenMode, toggleGlobalTheme, toggleFullscreenMode]);
+  }, [isGuideOpen, isShortcutsHudOpen, zenMode, toggleEyeComfort, toggleGlobalTheme, toggleFullscreenMode]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -4255,10 +4282,31 @@ export default function App() {
         isOpen={isShortcutsHudOpen}
         onClose={() => setIsShortcutsHudOpen(false)}
         zenMode={zenMode}
+        eyeComfort={eyeComfort}
         onToggleZen={() => setZenMode((v) => !v)}
+        onToggleEyeComfort={toggleEyeComfort}
         onToggleTheme={toggleGlobalTheme}
         onToggleFullscreen={toggleFullscreenMode}
+        onOpenGuide={() => setIsGuideOpen(true)}
       />
+
+      {/* 🎓 Complete Student Guide / About Modal (G Key) */}
+      <AboutGuideModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
+
+      {/* 👁️ Global Website Eye-Comfort Blue-Light Warm Filter */}
+      {eyeComfort && (
+        <div
+          aria-hidden="true"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 9999,
+            pointerEvents: "none",
+            background: "rgba(255, 178, 72, 0.14)",
+            mixBlendMode: "multiply",
+          }}
+        />
+      )}
 
       {/* Placement #5A: Respectful 7s Smart Post-Download Telegram Toast (Signed-in Users Only) */}
       {Boolean(currentUser) && <TelegramPostDownloadToast />}

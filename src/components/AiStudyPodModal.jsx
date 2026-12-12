@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, lazy, Suspense } from "react";
-import { Sparkles, Layers, Search, RotateCw, Clock, X, ChevronLeft, ChevronRight, CheckCircle2, Copy, Check, FileText, Shuffle, Filter, ShieldCheck, Eye, MessageSquare, Send, Trash2, Pencil, Image as ImageIcon, Share2, Bookmark, Printer } from "lucide-react";
+import { Sparkles, Layers, Search, RotateCw, Clock, X, ChevronLeft, ChevronRight, CheckCircle2, Copy, Check, FileText, Shuffle, Filter, ShieldCheck, Eye, MessageSquare, Send, Trash2, Pencil, Image as ImageIcon, Share2, Bookmark, Printer, Volume2, VolumeX } from "lucide-react";
 import { exportCheatSheetA4 } from "../utils/cheatSheetExporter";
 const MermaidDiagram = lazy(() => import("./MermaidDiagram"));
 import { api } from "../api";
@@ -41,6 +41,50 @@ export default function AiStudyPodModal({
   const [currentSubject, setCurrentSubject] = useState(subject);
   const { enableShareRevisionCard } = useTechFlags();
   const [sharingCardId, setSharingCardId] = useState(null);
+  const [ttsPlaying, setTtsPlaying] = useState(false);
+  const [ttsRate, setTtsRate] = useState(1);
+
+  const stopSummaryTts = () => {
+    try {
+      if (typeof window !== "undefined" && window.speechSynthesis) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {}
+    setTtsPlaying(false);
+  };
+
+  useEffect(() => {
+    if (!isOpen || activeTab !== "summary") {
+      stopSummaryTts();
+    }
+    return () => stopSummaryTts();
+  }, [isOpen, activeTab]);
+
+  const toggleSummaryTts = (rawText, rateOverride = ttsRate) => {
+    if (typeof window === "undefined" || !window.speechSynthesis || !rawText) return;
+    if (ttsPlaying && rateOverride === ttsRate) {
+      stopSummaryTts();
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const clean = String(rawText)
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/[#*_`>$\\]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 4500);
+      if (!clean) return;
+      const utter = new SpeechSynthesisUtterance(clean);
+      utter.rate = rateOverride;
+      utter.onend = () => setTtsPlaying(false);
+      utter.onerror = () => setTtsPlaying(false);
+      setTtsPlaying(true);
+      window.speechSynthesis.speak(utter);
+    } catch (_) {
+      setTtsPlaying(false);
+    }
+  };
   const [savedDiagrams, setSavedDiagrams] = useState(() => {
     try {
       const raw = localStorage.getItem("fsm_ai_diagrams_gallery_v1");
@@ -2138,6 +2182,53 @@ export default function AiStudyPodModal({
                 </div>
 
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  {summary && typeof window !== "undefined" && "speechSynthesis" in window && (
+                    <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", background: "#f5f3ff", border: "1px solid #ddd6fe", borderRadius: "8px", padding: "3px 6px" }}>
+                      <button
+                        type="button"
+                        onClick={() => toggleSummaryTts(summary, ttsRate)}
+                        title={ttsPlaying ? "Stop Audio Read-Aloud" : "Listen to 1-Page Summary (0-cost TTS)"}
+                        style={{
+                          background: ttsPlaying ? "#7c3aed" : "transparent",
+                          color: ttsPlaying ? "#ffffff" : "#6d28d9",
+                          border: "none",
+                          borderRadius: "6px",
+                          padding: "3px 8px",
+                          fontSize: "0.74rem",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                        }}
+                      >
+                        {ttsPlaying ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                        <span>{ttsPlaying ? "Stop" : "Listen"}</span>
+                      </button>
+                      {[1, 1.5, 2].map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => {
+                            setTtsRate(r);
+                            if (ttsPlaying) toggleSummaryTts(summary, r);
+                          }}
+                          style={{
+                            padding: "2px 5px",
+                            borderRadius: "5px",
+                            border: "none",
+                            background: ttsRate === r ? "#7c3aed" : "transparent",
+                            color: ttsRate === r ? "#ffffff" : "#6d28d9",
+                            fontSize: "0.68rem",
+                            fontWeight: 800,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {r}x
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {summary && (
                     <button
                       type="button"
