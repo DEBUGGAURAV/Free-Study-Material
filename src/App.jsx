@@ -1103,11 +1103,13 @@ export default function App() {
   }, [currentUser?.id]);
 
   useEffect(() => {
+    let cookieDetained = null;
     try {
       const match = document.cookie.match(/fsm_security_detained=([^;]+)/);
       if (match && match[1]) {
         const decoded = JSON.parse(decodeURIComponent(match[1]));
         if (decoded && (decoded.isDetained || decoded.incidentId)) {
+          cookieDetained = decoded;
           setSecurityDetention(decoded);
           triggerClientLockdown(decoded.reasonStr || "Security quarantine active.", {
             policyName: decoded.policyName || "Client Script / DevTools Tamper (Strike 3)",
@@ -1116,12 +1118,11 @@ export default function App() {
             targetTimestamp: decoded.unjailTime || (Date.now() + (decoded.remainingSec || 86400) * 1000),
             incidentId: decoded.incidentId,
           });
-          return;
         }
       }
     } catch (_) {}
 
-    // Failsafe server check
+    // Always verify live server status (so Admin unblocking a device releases stale cookie/localStorage immediately!)
     if (api && api.getSecurityStatus) {
       api.getSecurityStatus()
         .then((res) => {
@@ -1134,6 +1135,20 @@ export default function App() {
               targetTimestamp: res.unjailTime || (Date.now() + (res.remainingSec || 86400) * 1000),
               incidentId: res.incidentId,
             });
+          } else if (res && !res.isJailed && cookieDetained && !String(cookieDetained.incidentId || "").startsWith("FSM-BAN-")) {
+            // Admin already unblocked this device/IP on the server — clear stale client detention immediately
+            setSecurityDetention(null);
+            try {
+              document.cookie = "fsm_security_detained=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+              localStorage.removeItem("fsm_lockdown_until");
+              localStorage.removeItem("fsm_lockdown_policy");
+              localStorage.removeItem("fsm_lockdown_reason");
+              localStorage.removeItem("fsm_lockdown_label");
+              localStorage.removeItem("fsm_lockdown_release");
+              localStorage.removeItem("fsm_lockdown_incident");
+              sessionStorage.removeItem("fsm_strike_count");
+              document.getElementById("fsm-security-quarantine-overlay")?.remove();
+            } catch (_) {}
           }
         })
         .catch(() => {});
@@ -2630,6 +2645,7 @@ export default function App() {
         }}
         onOpenSwipeToRevise={() => setIsSwipeToReviseOpen(true)}
         onOpenHelp={() => setIsHelpOpen(true)}
+        onOpenGuide={() => setIsGuideOpen(true)}
         onOpenAuth={(mode) => openAuth(mode || "signin")}
         onOpenProfile={() => setIsProfileOpen(true)}
         onOpenAiStudyPod={(targetTab = "chat", note = null) => {

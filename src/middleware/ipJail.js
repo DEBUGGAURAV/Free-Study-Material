@@ -1246,6 +1246,17 @@ function unjailDevice(deviceId) {
   const hadLocal = jailedDevices.has(cleanDev) || jailedDevicesDetails.has(cleanDev);
   if (details && details.incidentId) {
     pardonedIncidents.add(details.incidentId);
+    // Also release any matching IP lock created by this exact same incidentId
+    for (const [ip, ipDet] of jailedIpsDetails.entries()) {
+      if (ipDet && ipDet.incidentId === details.incidentId) {
+        unjailIp(ip);
+      }
+    }
+  }
+  for (const [incId, inc] of incidentsRegistry.entries()) {
+    if (inc && inc.deviceId === cleanDev) {
+      pardonedIncidents.add(incId);
+    }
   }
   jailedDevices.delete(cleanDev);
   jailedDevicesDetails.delete(cleanDev);

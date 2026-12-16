@@ -20,6 +20,7 @@ import {
   Sun,
   BookOpen,
   Moon,
+  Info,
 } from "lucide-react";
 import { SITE_NAME, SITE_TAGLINE } from "../config/clientConfig";
 import GeminiIcon from "./GeminiIcon";
@@ -55,6 +56,7 @@ export default function Navbar({
   onOpenProfile,
   onOpenChat,
   onOpenHelp,
+  onOpenGuide,
   onOpenStudyPod,
   onOpenAirDrop,
   onOpenSwipeToRevise,
@@ -418,6 +420,31 @@ export default function Navbar({
                 <span>Revise</span>
               </button>
 
+              {onOpenGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenGuide}
+                  style={{
+                    background: "linear-gradient(135deg, #eef2ff, #e0e7ff)",
+                    border: "1.5px solid #c7d2fe",
+                    color: "#3730a3",
+                    borderRadius: "999px",
+                    padding: "4.5px 9px",
+                    fontSize: "0.72rem",
+                    fontWeight: 800,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                  title="About & Student Guide"
+                >
+                  <Info size={13} color="#4f46e5" />
+                  <span>About</span>
+                </button>
+              )}
+
               {/* ☀️ / 📖 / 🌙 Day, Eye-Comfort Sepia & Night Theme Toggle (Beside Revise button) */}
               <button
                 type="button"
@@ -726,6 +753,28 @@ export default function Navbar({
             <span>Help Desk</span>
             <span style={{ width: "7px", height: "7px", borderRadius: "50%", background: "linear-gradient(135deg, #10b981, #06b6d4)", boxShadow: "0 0 10px #10b981", display: "inline-block" }} />
           </button>
+
+          {onOpenGuide && (
+            <button
+              type="button"
+              className="launchpad-pill pill-about"
+              onClick={onOpenGuide}
+              style={{
+                background: "linear-gradient(#ffffff, #ffffff) padding-box, linear-gradient(135deg, #4f46e5, #6366f1, #06b6d4) border-box",
+                border: "1.5px solid transparent",
+                color: "#0f172a",
+                boxShadow: "0 4px 16px -2px rgba(79, 70, 229, 0.22), 0 2px 6px -1px rgba(0, 0, 0, 0.05)",
+                fontWeight: 800,
+                borderRadius: "999px",
+              }}
+              title="Complete Student Guide & About App (Shortcut: G)"
+            >
+              <div style={{ width: "22px", height: "22px", borderRadius: "8px", background: "#eef2ff", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                <Info size={14} color="#4f46e5" />
+              </div>
+              <span>About</span>
+            </button>
+          )}
 
           {enableWebPush && (
             <button
@@ -1075,6 +1124,27 @@ export default function Navbar({
                       <small>24/7 technical &amp; syllabus assistance</small>
                     </div>
                   </button>
+
+                  {/* About & Student Guide */}
+                  {onOpenGuide && (
+                    <button
+                      type="button"
+                      className="mobile-more-card"
+                      onClick={() => {
+                        setShowMobileMoreSheet(false);
+                        onOpenGuide();
+                      }}
+                      style={{ background: "#ffffff", border: "1.5px solid #c7d2fe", boxShadow: "0 4px 14px rgba(79, 70, 229, 0.08)" }}
+                    >
+                      <div className="more-card-icon" style={{ background: "rgba(79, 70, 229, 0.12)", color: "#4f46e5" }}>
+                        <Info size={20} />
+                      </div>
+                      <div className="more-card-info">
+                        <strong style={{ color: "#1e293b" }}>About &amp; Guide</strong>
+                        <small>How Free Study Material works &amp; features</small>
+                      </div>
+                    </button>
+                  )}
 
                   {/* My Profile & Settings */}
                   {currentUser && (

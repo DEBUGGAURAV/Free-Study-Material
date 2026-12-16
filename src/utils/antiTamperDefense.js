@@ -37,6 +37,7 @@ function escHtml(str) {
 
 function clearLockdownStorage() {
   try {
+    document.cookie = "fsm_security_detained=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
     localStorage.removeItem("fsm_lockdown_until");
     localStorage.removeItem("fsm_lockdown_policy");
     localStorage.removeItem("fsm_lockdown_reason");
@@ -174,11 +175,14 @@ export function triggerClientLockdown(reason = "Security quarantine active.", op
     countdownTimerId = setInterval(tick, 1000);
   }
 
-  pardonPollTimerId = setInterval(async () => {
+  const checkPardonNow = async () => {
     try {
+      const devHash = await getHardwareFingerprintHash().catch(() => "");
+      const headers = devHash ? { "x-device-id": devHash } : undefined;
       const res = await fetch(`/api/security/check-pardon?incidentId=${encodeURIComponent(incidentId)}`, {
         cache: "no-store",
         credentials: "include",
+        headers,
       });
       if (res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -187,7 +191,9 @@ export function triggerClientLockdown(reason = "Security quarantine active.", op
         }
       }
     } catch (_) {}
-  }, 15000);
+  };
+  checkPardonNow();
+  pardonPollTimerId = setInterval(checkPardonNow, 15000);
 
   const form = document.getElementById("fsm-overlay-appeal-form");
   if (form) {

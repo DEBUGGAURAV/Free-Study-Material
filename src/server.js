@@ -137,6 +137,7 @@ const securityRoutes = safeRequireRoute("security", "./routes/security");
 const examRoutes = safeRequireRoute("exam", "./routes/exam");
 const pushRoutes = safeRequireRoute("push", "./routes/push");
 const aiRoutes = safeRequireRoute("ai", "./routes/ai");
+const whatsappRoutes = safeRequireRoute("whatsapp", "./routes/whatsapp");
 const { getSiteUrl, getVaultName, DEFAULT_DOMAIN } = require("./config/siteConfig");
 const { startAntiSleepService, getAntiSleepTelemetry } = require("./services/antiSleepService");
 const { requestTelemetryMiddleware } = require("./services/clusterTelemetryService");
@@ -387,6 +388,18 @@ app.use(checkMaintenanceMode);
 
 // Rate limiter for standard API routes
 app.use("/api", globalLimiter);
+
+// 📱 Meta WhatsApp Business Cloud API Webhook (uses X-Hub-Signature-256 HMAC verification instead of browser Origin)
+app.use(
+  "/api/whatsapp",
+  express.json({
+    limit: "2mb",
+    verify: (req, _res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+  whatsappRoutes
+);
 
 // 🛡️ Category 2 Feature 4: Same-Origin & CSRF Guard for Mutating Requests
 const { sameOriginGuard } = require("./middleware/csrfGuard");

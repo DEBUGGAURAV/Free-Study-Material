@@ -677,6 +677,10 @@ router.get("/check-pardon", async (req, res) => {
     }
   }
 
+  if (pardoned) {
+    try { res.clearCookie("fsm_security_detained"); } catch (_) {}
+  }
+
   return res.json({
     success: true,
     incidentId,
@@ -692,6 +696,9 @@ router.get("/status", (req, res) => {
   const clientIp = getClientIp(req);
   const deviceId = (req.headers["x-device-id"] || req.cookies?.fsm_device_id || req.query?.deviceId || "").trim();
   const status = getJailStatus(clientIp, deviceId);
+  if (!status.isJailed) {
+    try { res.clearCookie("fsm_security_detained"); } catch (_) {}
+  }
   return res.json({
     success: true,
     ip: clientIp,
