@@ -1646,16 +1646,21 @@ router.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
     if (allowDownload !== undefined) updateData.allowDownload = Boolean(allowDownload);
     if (downloadDisabledReason !== undefined) updateData.downloadDisabledReason = String(downloadDisabledReason || "").trim();
 
-    await db.collection("notes").doc(id).update(updateData);
+    await db.collection("notes").doc(id).set(updateData, { merge: true });
+    const updatedSnap = await db.collection("notes").doc(id).get().catch(() => null);
+    const updatedNote = { id, ...(updatedSnap && updatedSnap.exists ? updatedSnap.data() : updateData) };
 
     try {
       const { upsertNoteInCache } = require("../services/tursoNotesCacheService");
       if (typeof upsertNoteInCache === "function") {
-        await upsertNoteInCache({ id, ...updateData }).catch(() => {});
+        await upsertNoteInCache(updatedNote).catch(() => {});
       }
     } catch (_) {}
     ramCache.delete(`note_${id}`);
-    invalidateAllCache({ keepNotesRam: true });
+    ramCache.delete("all_raw_notes");
+    ramCache.delete("subjects_list");
+    ramCache.delete("branches_list");
+    invalidateAllCache();
     try {
       const { broadcastCatalogEvent } = require("../services/realtimeEventService");
       broadcastCatalogEvent({ event: "note_updated", noteId: id, updateData });
@@ -1667,7 +1672,7 @@ router.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
       }
     } catch (_) {}
 
-    return res.json({ success: true, message: "Note updated successfully in vault!" });
+    return res.json({ success: true, message: "Note updated successfully in vault!", note: updatedNote });
   } catch (err) {
     console.error("[NOTES] Update error:", err);
     return res.status(500).json({ success: false, message: err.message });

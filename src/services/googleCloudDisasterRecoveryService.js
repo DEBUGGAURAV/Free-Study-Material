@@ -184,6 +184,14 @@ async function firestorePatchDocument(accessToken, docPath, fields) {
   return res.json();
 }
 
+async function firestoreDeleteDocument(accessToken, docPath) {
+  const url = `https://firestore.googleapis.com/v1/projects/${PROJECT_ID}/databases/(default)/documents/${docPath}`;
+  await fetch(url, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  }).catch(() => {});
+}
+
 /**
  * Helper to GET a Firestore document via REST API
  */
@@ -282,6 +290,10 @@ async function releaseClusterLock(lockDocId) {
 async function executeDisasterBackup(options = {}) {
   const triggeredBy = options.triggeredBy || "Automated Daily Sweeper";
   const isScheduled = Boolean(options.isScheduled);
+  const label = String(options.label || "").trim().slice(0, 120);
+  const maxRetention = Number(options.maxRetention) > 0
+    ? Math.max(3, Math.min(50, Math.round(Number(options.maxRetention))))
+    : 10;
 
   // Cluster-wide dedup for scheduled 03:30 AM cron so 3 Render nodes don't write 3 duplicate snapshots
   if (isScheduled) {
@@ -376,6 +388,7 @@ async function executeDisasterBackup(options = {}) {
       formatVersion: { stringValue: "v2_gzip_lossless" },
       createdAt: { stringValue: timestamp },
       triggeredBy: { stringValue: triggeredBy },
+      label: { stringValue: label },
       nodeId: { stringValue: NODE_ID },
       notesCount: { integerValue: String(counts.notes) },
       usersCount: { integerValue: String(counts.users) },
@@ -399,9 +412,28 @@ async function executeDisasterBackup(options = {}) {
     delete summaryFields.payloadGzipB64;
     await firestorePatchDocument(accessToken, `${BACKUP_COLLECTION}/latest_summary`, summaryFields).catch(() => {});
 
+    // Auto-retention: prune oldest snapshots beyond maxRetention
+    let prunedCount = 0;
+    try {
+      const allSnaps = await listDisasterSnapshots(60);
+      if (allSnaps.length > maxRetention) {
+        const toPrune = allSnaps.slice(maxRetention);
+        for (const oldSnap of toPrune) {
+          await firestoreDeleteDocument(accessToken, `${BACKUP_COLLECTION}/${oldSnap.id}`);
+          const cCount = Math.max(1, Number(oldSnap.chunkCount || 1));
+          for (let ci = 1; ci < cCount; ci++) {
+            await firestoreDeleteDocument(accessToken, `${BACKUP_COLLECTION}/${oldSnap.id}_chunk_${ci}`);
+          }
+          prunedCount++;
+        }
+      }
+    } catch (_) {}
+
     lastBackupResult = {
       status: "success",
       timestamp,
+      label,
+      prunedCount,
       notesCount: counts.notes,
       usersCount: counts.users,
       noticesCount: counts.notices,
@@ -1007,6 +1039,7 @@ async function listDisasterSnapshots(limit = 20) {
           chunkCount: Number(fields.chunkCount?.integerValue || 1),
           compressedKb: Number(fields.compressedKb?.doubleValue || fields.compressedKb?.integerValue || 0),
           triggeredBy: fields.triggeredBy?.stringValue || "System",
+          label: fields.label?.stringValue || "",
           nodeId: fields.nodeId?.stringValue || "Primary",
           status: fields.status?.stringValue || "OK",
         };

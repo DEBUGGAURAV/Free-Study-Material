@@ -38,6 +38,8 @@ export default function CategoryFilter({
   setSelectedSubject,
   onSaveSubjectOfflinePack,
   savingOfflinePack = null,
+  selectionMode = false,
+  onToggleSelectionMode,
   branches = [],
   totalCount,
   viewMode = "grid",
@@ -664,6 +666,28 @@ export default function CategoryFilter({
               title="Toggle hiding notes you already marked Revised ✓"
             >
               {hideRevisedNotes ? `✓ Hiding Revised (${revisedCount})` : `Hide Revised (${revisedCount})`}
+            </button>
+          )}
+
+          {onToggleSelectionMode && (
+            <button
+              type="button"
+              onClick={onToggleSelectionMode}
+              style={{
+                height: "30px",
+                padding: "0 10px",
+                fontSize: "0.74rem",
+                fontWeight: 700,
+                borderRadius: "var(--radius-sm)",
+                border: selectionMode ? "1.5px solid #4f46e5" : "1.5px solid var(--border-subtle)",
+                background: selectionMode ? "#eef2ff" : "var(--bg-primary)",
+                color: selectionMode ? "#3730a3" : "var(--text-muted)",
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+              }}
+              title="Select multiple notes to save offline or share as a list"
+            >
+              {selectionMode ? "✓ Selecting" : "☑️ Select Notes"}
             </button>
           )}
 

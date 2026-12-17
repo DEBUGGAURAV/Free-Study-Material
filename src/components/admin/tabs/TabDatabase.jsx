@@ -44,6 +44,8 @@ export default function TabDatabase(props) {
   const [mongoFlushMsg, setMongoFlushMsg] = useState(null);
   const [chatTelemetry, setChatTelemetry] = useState(null);
   const [googleBackupLoading, setGoogleBackupLoading] = useState(false);
+  const [snapshotLabel, setSnapshotLabel] = useState("");
+  const [retentionLimit, setRetentionLimit] = useState(10);
   const [googleBackupStatus, setGoogleBackupStatus] = useState(null);
   const [googleBackupMsg, setGoogleBackupMsg] = useState(null);
   const [googleSnapshots, setGoogleSnapshots] = useState([]);
@@ -106,11 +108,15 @@ export default function TabDatabase(props) {
     setGoogleBackupLoading(true);
     setGoogleBackupMsg(null);
     try {
-      const res = await api.triggerGoogleDisasterBackup();
+      const res = await api.triggerGoogleDisasterBackup({
+        label: snapshotLabel.trim(),
+        maxRetention: Number(retentionLimit) || 10,
+      });
       if (res?.success) {
+        setSnapshotLabel("");
         setGoogleBackupMsg({
           type: "success",
-          text: `✅ Lossless Google Cloud Snapshot Saved! ID: ${res.snapshotId} (${res.notesCount} notes, ${res.usersCount} users, ${res.noticesCount || 0} notices, ${res.settingsCount || 0} settings • ${res.compressedKb || 0} KB gzip).`,
+          text: `✅ Lossless Google Cloud Snapshot Saved! ID: ${res.snapshotId}${res.label ? ` [${res.label}]` : ""} (${res.notesCount} notes, ${res.usersCount} users, ${res.noticesCount || 0} notices, ${res.settingsCount || 0} settings • ${res.compressedKb || 0} KB gzip${res.prunedCount ? ` • Pruned ${res.prunedCount} old` : ""}).`,
         });
         loadGoogleBackupStatus();
       } else {
@@ -444,6 +450,26 @@ export default function TabDatabase(props) {
                   </div>
 
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                    <input
+                      type="text"
+                      className="form-input"
+                      placeholder="Snapshot label (e.g. Before Sem-5 Upload)"
+                      value={snapshotLabel}
+                      onChange={(e) => setSnapshotLabel(e.target.value)}
+                      style={{ fontSize: "0.75rem", padding: "6px 10px", minWidth: "200px" }}
+                    />
+                    <select
+                      className="form-input"
+                      value={retentionLimit}
+                      onChange={(e) => setRetentionLimit(Number(e.target.value))}
+                      title="Max snapshots to keep in Firestore (older ones auto-prune)"
+                      style={{ fontSize: "0.75rem", padding: "6px 8px" }}
+                    >
+                      <option value={5}>Keep Last 5</option>
+                      <option value={10}>Keep Last 10</option>
+                      <option value={15}>Keep Last 15</option>
+                      <option value={25}>Keep Last 25</option>
+                    </select>
                     <button
                       type="button"
                       onClick={() => setShowRecoveryPanel((prev) => !prev)}
@@ -590,7 +616,7 @@ export default function TabDatabase(props) {
                             <option value="latest">Latest Snapshot (Auto-Select)</option>
                             {googleSnapshots.map((snap) => (
                               <option key={snap.id} value={snap.id}>
-                                {snap.createdAt ? new Date(snap.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : snap.id} • {snap.notesCount}N/{snap.usersCount}U ({snap.formatVersion === "v2_gzip_lossless" ? `V2 ${snap.compressedKb || 0}KB` : "V1"})
+                                {snap.label ? `[${snap.label}] ` : ""}{snap.createdAt ? new Date(snap.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : snap.id} • {snap.notesCount}N/{snap.usersCount}U ({snap.formatVersion === "v2_gzip_lossless" ? `V2 ${snap.compressedKb || 0}KB` : "V1"})
                               </option>
                             ))}
                           </select>

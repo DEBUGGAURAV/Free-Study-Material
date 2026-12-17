@@ -3885,9 +3885,12 @@ router.get("/database/google-backup/status", authenticateToken, checkAdminOrPerm
 
 router.post("/database/google-backup", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
   try {
+    const { label = "", maxRetention = 10 } = req.body || {};
     const { executeDisasterBackup } = require("../services/googleCloudDisasterRecoveryService");
     const result = await executeDisasterBackup({
       triggeredBy: `Admin Manual Snapshot (${req.user?.email || "Admin"})`,
+      label,
+      maxRetention,
     });
     return res.json(result);
   } catch (err) {

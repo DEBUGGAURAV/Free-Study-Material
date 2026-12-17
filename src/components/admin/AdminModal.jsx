@@ -1593,7 +1593,10 @@ export default function AdminModal({
     e.preventDefault();
     if (!editingNote) return;
     try {
-      await api.updateNote(editingNote.id, noteForm);
+      const res = await api.updateNote(editingNote.id, noteForm);
+      if (res && res.success === false) {
+        throw new Error(res.message || "Update rejected");
+      }
       // Instant optimistic UI update for download status
       const cleanTitle = (editingNote.title || "").toLowerCase().trim();
       setNoteOverrides((prev) => {
@@ -1611,9 +1614,10 @@ export default function AdminModal({
       if (typeof onToggleNoteDownload === "function") {
         onToggleNoteDownload(editingNote, Boolean(noteForm.allowDownload), noteForm.downloadDisabledReason || "");
       }
-      alert("✅ Note successfully updated in vault!");
       setEditingNote(null);
-      if (onRefreshNotes) onRefreshNotes();
+      if (onRefreshNotes) await onRefreshNotes();
+      window.dispatchEvent(new CustomEvent("fsm:notes-updated", { detail: { noteId: editingNote.id, note: res?.note } }));
+      alert("✅ Note successfully updated in vault!");
     } catch (err) {
       alert("Failed to update note: " + err.message);
     }

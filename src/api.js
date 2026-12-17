@@ -2274,7 +2274,11 @@ export const api = {
   },
 
   // 🛡️ Google Cloud Firestore Disaster Recovery Mirror & Cluster Restore
-  triggerGoogleDisasterBackup: () => request("/admin/database/google-backup", { method: "POST" }),
+  triggerGoogleDisasterBackup: (payload) =>
+    request("/admin/database/google-backup", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
   getGoogleDisasterStatus: () => request("/admin/database/google-backup/status"),
   getGoogleDisasterSnapshots: () => request("/admin/database/google-backup/snapshots"),
   previewGoogleDisasterRecovery: (payload) =>
@@ -2712,6 +2716,8 @@ export const api = {
   // 🛡️ Zero-Trust Security & IP Jail Appeal
   getSecurityStatus: () => request("/security/status"),
   submitJailAppeal: (payload) => request("/security/jail-appeal", { method: "POST", body: JSON.stringify(payload) }),
+  telegramWebAppLogin: (initData) =>
+    request("/telegram-app/auth", { method: "POST", body: JSON.stringify({ initData }) }),
 
   // 🤖 Dual Groq LPU + Gemini AI Engine & Edge Proxy Controls
   getAiTelemetry: async () => {

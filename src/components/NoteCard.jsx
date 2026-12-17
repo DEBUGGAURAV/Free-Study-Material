@@ -209,6 +209,9 @@ function NoteCard({
   onFilterBranch,
   onFilterCourse,
   onFilterSubject,
+  selectionMode = false,
+  isSelected = false,
+  onToggleSelect,
 }) {
   const isAdmin =
     currentUser?.role === "admin" ||
@@ -652,9 +655,14 @@ function NoteCard({
       className={`note-card arcade-note-card ${revised ? "note-card-revised" : ""}`}
       onMouseMove={handleCardMouseMove}
       onMouseLeave={handleCardMouseLeave}
+      onClick={selectionMode && onToggleSelect ? (e) => { e.preventDefault(); onToggleSelect(note.id); } : undefined}
       style={{
         "--card-theme-border": subjectTheme.hoverBorder,
         "--card-theme-shadow": subjectTheme.hoverShadow,
+        ...(selectionMode && isSelected
+          ? { outline: "2.5px solid #4f46e5", boxShadow: "0 10px 28px rgba(79, 70, 229, 0.22)" }
+          : {}),
+        ...(selectionMode ? { cursor: "pointer" } : {}),
       }}
     >
       {/* Subject Signature Top Accent Bar */}
@@ -720,6 +728,28 @@ function NoteCard({
           </div>
 
           <div className="card-header-status">
+            {selectionMode && onToggleSelect && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onToggleSelect(note.id);
+                }}
+                style={{
+                  padding: "3px 9px",
+                  borderRadius: "999px",
+                  fontSize: "0.68rem",
+                  fontWeight: 800,
+                  border: isSelected ? "1.5px solid #4f46e5" : "1.5px solid #cbd5e1",
+                  background: isSelected ? "#4f46e5" : "#ffffff",
+                  color: isSelected ? "#ffffff" : "#475569",
+                  cursor: "pointer",
+                }}
+              >
+                {isSelected ? "✓ Selected" : "☐ Select"}
+              </button>
+            )}
             {isAdmin && onToggleNoteDownload && (
               <button
                 type="button"

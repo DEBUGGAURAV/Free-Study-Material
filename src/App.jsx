@@ -346,6 +346,9 @@ export default function App() {
   const [selectedBranch, setSelectedBranch] = useState("All");
   const [selectedSubject, setSelectedSubject] = useState("All Subjects");
   const [savingOfflinePack, setSavingOfflinePack] = useState(null);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedNoteIds, setSelectedNoteIds] = useState(() => new Set());
+  const [selectedListCopied, setSelectedListCopied] = useState(false);
   const NOTES_PAGE_SIZE = 18;
   const [visibleNotesCount, setVisibleNotesCount] = useState(NOTES_PAGE_SIZE);
   const [autoPaginatePaused, setAutoPaginatePaused] = useState(false);
@@ -1103,6 +1106,30 @@ export default function App() {
       return () => clearTimeout(timerId);
     }
   }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const tg = window.Telegram?.WebApp;
+    if (!tg) return;
+    try {
+      tg.ready();
+      tg.expand();
+    } catch (_) {}
+
+    if (tg.initData && !getAuthToken() && api?.telegramWebAppLogin) {
+      api.telegramWebAppLogin(tg.initData)
+        .then((res) => {
+          if (res?.success && res?.linked && res?.user) {
+            try {
+              if (res.token) localStorage.setItem("vault_token", res.token);
+              localStorage.setItem("vault_user", JSON.stringify(res.user));
+            } catch (_) {}
+            setCurrentUser(res.user);
+          }
+        })
+        .catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     let cookieDetained = null;
@@ -2409,6 +2436,61 @@ export default function App() {
     setTimeout(() => setSavingOfflinePack(null), 4000);
   }, [currentUser, openAuth, sortedNotes]);
 
+  const handleToggleSelectNote = useCallback((noteId) => {
+    const key = String(noteId || "");
+    if (!key) return;
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const handleSaveSelectedOfflinePack = useCallback(async () => {
+    if (!currentUser) {
+      openAuth("signin");
+      return;
+    }
+    const chosen = (sortedNotes || []).filter((n) => selectedNoteIds.has(String(n.id))).slice(0, 20);
+    if (chosen.length === 0) return;
+    setSavingOfflinePack({ active: true, current: 0, total: chosen.length, saved: 0, done: false });
+    const activeToken = getAuthToken() || "";
+    let savedCount = 0;
+    for (let i = 0; i < chosen.length; i++) {
+      const n = chosen[i];
+      setSavingOfflinePack({ active: true, current: i + 1, total: chosen.length, saved: savedCount, done: false });
+      try {
+        const fileName = getNotePdfFileName(n);
+        await acquireNoteDocument(n.id, { mode: "preview", fileName, note: n, token: activeToken });
+        togglePinOfflineNote(n.id, true);
+        savedCount++;
+      } catch (_) {}
+    }
+    window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
+    window.dispatchEvent(new CustomEvent("fsm:pinned-notes-changed"));
+    setSavingOfflinePack({ active: false, current: chosen.length, total: chosen.length, saved: savedCount, done: true });
+    setTimeout(() => setSavingOfflinePack(null), 4000);
+  }, [currentUser, openAuth, sortedNotes, selectedNoteIds]);
+
+  const handleShareSelectedNotes = useCallback(async () => {
+    const chosen = (sortedNotes || []).filter((n) => selectedNoteIds.has(String(n.id)));
+    if (chosen.length === 0) return;
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    const text = chosen
+      .map((n, idx) => `${idx + 1}. ${n.title} (${n.subject || "Notes"})\n${origin}/note/${encodeURIComponent(n.id)}`)
+      .join("\n\n");
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: `${chosen.length} Study Notes Pack`, text });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+      }
+      setSelectedListCopied(true);
+      setTimeout(() => setSelectedListCopied(false), 2500);
+    } catch (_) {}
+  }, [sortedNotes, selectedNoteIds]);
+
   useEffect(() => {
     if (loading || autoPaginatePaused || sortedNotes.length <= visibleNotesCount) return;
     const target = loadMoreSentinelRef.current;
@@ -3493,6 +3575,13 @@ export default function App() {
               setSelectedSubject={setSelectedSubject}
               onSaveSubjectOfflinePack={handleSaveSubjectOfflinePack}
               savingOfflinePack={savingOfflinePack}
+              selectionMode={selectionMode}
+              onToggleSelectionMode={() => {
+                setSelectionMode((prev) => {
+                  if (prev) setSelectedNoteIds(new Set());
+                  return !prev;
+                });
+              }}
               branches={branches}
               totalCount={sortedNotes.length}
               viewMode={viewMode}
@@ -3581,6 +3670,9 @@ export default function App() {
                         onFilterBranch={handleCardFilterBranch}
                         onFilterCourse={handleCardFilterCourse}
                         onFilterSubject={handleCardFilterSubject}
+                        selectionMode={selectionMode}
+                        isSelected={selectedNoteIds.has(String(note.id))}
+                        onToggleSelect={handleToggleSelectNote}
                       />
                     ))}
                   </div>
@@ -4321,6 +4413,64 @@ export default function App() {
             badge={<span style={{ position: "absolute", top: "-2px", right: "-2px", width: "7px", height: "7px", borderRadius: "50%", background: "#ffffff", boxShadow: "0 0 8px #ffffff" }} />}
           />
         </>
+      )}
+
+      {/* ☑️ Sticky Multi-Note Selection Action Bar */}
+      {selectionMode && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: isMobileViewport ? "72px" : "18px",
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1120,
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            flexWrap: "wrap",
+            padding: "9px 14px",
+            borderRadius: "14px",
+            background: "#0f172a",
+            color: "#ffffff",
+            border: "1px solid rgba(129, 140, 248, 0.5)",
+            boxShadow: "0 12px 32px rgba(15, 23, 42, 0.4)",
+            maxWidth: "94vw",
+            fontSize: "0.75rem",
+            fontWeight: 700,
+          }}
+        >
+          <span>{selectedNoteIds.size} Selected</span>
+          <button
+            type="button"
+            onClick={() => setSelectedNoteIds(new Set((displayedNotes || []).map((n) => String(n.id))))}
+            style={{ padding: "4px 9px", borderRadius: "7px", border: "1px solid #475569", background: "#1e293b", color: "#e2e8f0", cursor: "pointer", fontSize: "0.72rem", fontWeight: 700 }}
+          >
+            Select Visible
+          </button>
+          <button
+            type="button"
+            disabled={selectedNoteIds.size === 0 || Boolean(savingOfflinePack?.active)}
+            onClick={handleSaveSelectedOfflinePack}
+            style={{ padding: "4px 10px", borderRadius: "7px", border: "none", background: "#4f46e5", color: "#ffffff", cursor: "pointer", fontSize: "0.72rem", fontWeight: 800, opacity: selectedNoteIds.size === 0 ? 0.5 : 1 }}
+          >
+            {savingOfflinePack?.active ? `Saving ${savingOfflinePack.current}/${savingOfflinePack.total}...` : "📥 Save Offline"}
+          </button>
+          <button
+            type="button"
+            disabled={selectedNoteIds.size === 0}
+            onClick={handleShareSelectedNotes}
+            style={{ padding: "4px 10px", borderRadius: "7px", border: "none", background: "#059669", color: "#ffffff", cursor: "pointer", fontSize: "0.72rem", fontWeight: 800, opacity: selectedNoteIds.size === 0 ? 0.5 : 1 }}
+          >
+            {selectedListCopied ? "✓ Copied List!" : "🔗 Share List"}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setSelectionMode(false); setSelectedNoteIds(new Set()); }}
+            style={{ padding: "4px 8px", borderRadius: "7px", border: "1px solid #475569", background: "transparent", color: "#cbd5e1", cursor: "pointer", fontSize: "0.72rem", fontWeight: 700 }}
+          >
+            ✕ Done
+          </button>
+        </div>
       )}
 
       {/* ⌨️ Keyboard Shortcuts HUD (? Key) */}
