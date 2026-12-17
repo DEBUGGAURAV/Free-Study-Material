@@ -15,7 +15,8 @@ import { initTabLeaderElection } from "./utils/tabLeaderLock";
 import { syncStudentProfileContext } from "./utils/studentStudyContext";
 import { triggerClientLockdown } from "./utils/antiTamperDefense";
 import { SITE_NAME, SITE_VAULT_NAME, SITE_TAGLINE, getClientDomain } from "./config/clientConfig";
-import { runOfflineVaultAutoMaintenance, wipeAllDeviceOfflineStorage, getAllStoredOfflineNotes, getAnyCachedNoteBuffer } from "./utils/offlineQueue";
+import { runOfflineVaultAutoMaintenance, wipeAllDeviceOfflineStorage, getAllStoredOfflineNotes, getAnyCachedNoteBuffer, togglePinOfflineNote } from "./utils/offlineQueue";
+import { acquireNoteDocument } from "./utils/cdnFailover";
 import { triggerIdleCatalogPrecache } from "./utils/intelligentNoteCacher";
 import { clearStudySessionHistory } from "./utils/studentSessionHistory";
 import { broadcastTechFlagsUpdate } from "./utils/techFlagsStore";
@@ -344,6 +345,7 @@ export default function App() {
   const [selectedYear, setSelectedYear] = useState(getInitialYearFilter);
   const [selectedBranch, setSelectedBranch] = useState("All");
   const [selectedSubject, setSelectedSubject] = useState("All Subjects");
+  const [savingOfflinePack, setSavingOfflinePack] = useState(null);
   const NOTES_PAGE_SIZE = 18;
   const [visibleNotesCount, setVisibleNotesCount] = useState(NOTES_PAGE_SIZE);
   const [autoPaginatePaused, setAutoPaginatePaused] = useState(false);
@@ -2381,6 +2383,32 @@ export default function App() {
     [sortedNotes, visibleNotesCount]
   );
 
+  const handleSaveSubjectOfflinePack = useCallback(async () => {
+    if (!currentUser) {
+      openAuth("signin");
+      return;
+    }
+    const batch = (sortedNotes || []).slice(0, 15);
+    if (batch.length === 0) return;
+    setSavingOfflinePack({ active: true, current: 0, total: batch.length, saved: 0, done: false });
+    const activeToken = getAuthToken() || "";
+    let savedCount = 0;
+    for (let i = 0; i < batch.length; i++) {
+      const n = batch[i];
+      setSavingOfflinePack({ active: true, current: i + 1, total: batch.length, saved: savedCount, done: false });
+      try {
+        const fileName = getNotePdfFileName(n);
+        await acquireNoteDocument(n.id, { mode: "preview", fileName, note: n, token: activeToken });
+        togglePinOfflineNote(n.id, true);
+        savedCount++;
+      } catch (_) {}
+    }
+    window.dispatchEvent(new CustomEvent("fsm:offline-notes-changed"));
+    window.dispatchEvent(new CustomEvent("fsm:pinned-notes-changed"));
+    setSavingOfflinePack({ active: false, current: batch.length, total: batch.length, saved: savedCount, done: true });
+    setTimeout(() => setSavingOfflinePack(null), 4000);
+  }, [currentUser, openAuth, sortedNotes]);
+
   useEffect(() => {
     if (loading || autoPaginatePaused || sortedNotes.length <= visibleNotesCount) return;
     const target = loadMoreSentinelRef.current;
@@ -3463,6 +3491,8 @@ export default function App() {
               availableSubjects={availableSubjects}
               selectedSubject={selectedSubject}
               setSelectedSubject={setSelectedSubject}
+              onSaveSubjectOfflinePack={handleSaveSubjectOfflinePack}
+              savingOfflinePack={savingOfflinePack}
               branches={branches}
               totalCount={sortedNotes.length}
               viewMode={viewMode}

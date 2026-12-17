@@ -623,6 +623,75 @@ async function exportFirebaseSnapshotBundle({ source = "snapshot", snapshotId = 
 }
 
 /**
+ * Compares a Firebase recovery bundle against live MongoDB collections (read-only diff).
+ */
+async function compareFirebaseRecovery({ source = "snapshot", snapshotId = "latest", collections = null } = {}) {
+  if (!db) throw new Error("MongoDB database is not connected.");
+  const bundle = await loadRecoveryBundleFromFirebase({ source, snapshotId, collections });
+  const diff = {};
+  let totalToInsert = 0;
+  let totalToUpdate = 0;
+  let totalUnchanged = 0;
+  let totalLiveOnly = 0;
+
+  for (const [colName, snapDocs] of Object.entries(bundle.collections || {})) {
+    const liveSnap = await db.collection(colName).get();
+    const liveMap = new Map();
+    liveSnap.forEach((d) => liveMap.set(d.id, d.data()));
+
+    let toInsert = 0;
+    let toUpdate = 0;
+    let unchanged = 0;
+    const snapIds = new Set();
+
+    for (const sDoc of snapDocs) {
+      const id = String(sDoc?.id || sDoc?._id || "").trim();
+      if (!id) continue;
+      snapIds.add(id);
+      const liveDoc = liveMap.get(id);
+      if (!liveDoc) {
+        toInsert++;
+      } else {
+        const snapTs = sDoc.updatedAt || sDoc.createdAt || "";
+        const liveTs = liveDoc.updatedAt || liveDoc.createdAt || "";
+        if (snapTs && liveTs && String(snapTs) === String(liveTs)) {
+          unchanged++;
+        } else {
+          toUpdate++;
+        }
+      }
+    }
+
+    let onlyInLive = 0;
+    for (const liveId of liveMap.keys()) {
+      if (!snapIds.has(liveId)) onlyInLive++;
+    }
+
+    diff[colName] = {
+      snapshotCount: snapDocs.length,
+      liveCount: liveMap.size,
+      toInsert,
+      toUpdate,
+      unchanged,
+      onlyInLive,
+    };
+    totalToInsert += toInsert;
+    totalToUpdate += toUpdate;
+    totalUnchanged += unchanged;
+    totalLiveOnly += onlyInLive;
+  }
+
+  return {
+    success: true,
+    source: bundle.source,
+    snapshotId: bundle.snapshotId,
+    createdAt: bundle.createdAt,
+    summary: { totalToInsert, totalToUpdate, totalUnchanged, totalLiveOnly },
+    diff,
+  };
+}
+
+/**
  * Refresh Local RAM Caches + Shared Turso Edge Caches (called on master & broadcast to sibling Render nodes)
  */
 async function refreshLocalAndTursoCaches({ refreshTurso = true } = {}) {
@@ -977,6 +1046,7 @@ module.exports = {
   listDisasterSnapshots,
   previewFirebaseRecovery,
   exportFirebaseSnapshotBundle,
+  compareFirebaseRecovery,
   executeFirebaseClusterRecovery,
   refreshLocalAndTursoCaches,
 };

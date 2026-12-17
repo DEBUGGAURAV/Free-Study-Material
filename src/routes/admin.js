@@ -3927,6 +3927,17 @@ router.post("/database/google-backup/download", authenticateToken, checkAdminOrP
   }
 });
 
+router.post("/database/google-backup/compare", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
+  try {
+    const { source = "snapshot", snapshotId = "latest", collections = null } = req.body || {};
+    const { compareFirebaseRecovery } = require("../services/googleCloudDisasterRecoveryService");
+    const diffRes = await compareFirebaseRecovery({ source, snapshotId, collections });
+    return res.json(diffRes);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.post("/database/google-backup/restore", authenticateToken, checkAdminOrPermission("database"), async (req, res) => {
   try {
     const { source = "snapshot", snapshotId = "latest", mode = "merge", collections = null, autoPreSnapshot = true, password = "" } = req.body || {};

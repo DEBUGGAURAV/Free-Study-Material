@@ -258,6 +258,7 @@ export default function StudentCommandCenter({
       return "";
     }
   });
+  const [timetableOcrStatus, setTimetableOcrStatus] = useState("");
 
   useEffect(() => {
     try {
@@ -1774,10 +1775,47 @@ export default function StudentCommandCenter({
                   type="file"
                   accept="*/*"
                   style={{ display: "none" }}
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
-                    if (!file || file.size > 5 * 1024 * 1024) return;
+                    if (!file || file.size > 10 * 1024 * 1024) return;
+                    const isImage =
+                      /^image\//i.test(file.type) ||
+                      /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name);
+                    if (isImage) {
+                      try {
+                        setTimetableOcrStatus("🔍 Reading date-sheet photo...");
+                        const imgUrl = URL.createObjectURL(file);
+                        const img = await new Promise((resolve, reject) => {
+                          const im = new Image();
+                          im.onload = () => resolve(im);
+                          im.onerror = reject;
+                          im.src = imgUrl;
+                        });
+                        const maxDim = 1600;
+                        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+                        const canvas = document.createElement("canvas");
+                        canvas.width = Math.max(1, Math.round((img.width || 1) * scale));
+                        canvas.height = Math.max(1, Math.round((img.height || 1) * scale));
+                        const ctx = canvas.getContext("2d");
+                        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                        URL.revokeObjectURL(imgUrl);
+
+                        const { recognizeCanvasText } = await import("../utils/clientOcr");
+                        const recognized = await recognizeCanvasText(canvas, (pct) => {
+                          setTimetableOcrStatus(`🔍 Reading date-sheet photo (${Math.round((pct || 0) * 100)}%)...`);
+                        });
+                        const cleanText = String(recognized || "").trim();
+                        setTimetableText(cleanText || file.name);
+                        setTimetableOcrStatus(cleanText ? "✅ Date-sheet photo scanned!" : "⚠️ No readable text found in photo.");
+                        setTimeout(() => setTimetableOcrStatus(""), 3500);
+                      } catch (_) {
+                        setTimetableOcrStatus("⚠️ Photo OCR failed — try pasting text.");
+                        setTimeout(() => setTimetableOcrStatus(""), 3500);
+                      }
+                      return;
+                    }
+
                     const isTextLike =
                       /^text\//i.test(file.type) ||
                       /\.(txt|csv|md|json|log|tsv|xml|html?)$/i.test(file.name);
@@ -1787,7 +1825,6 @@ export default function StudentCommandCenter({
                       if (isTextLike) {
                         setTimetableText(raw);
                       } else {
-                        // Extract readable tokens + filename for PDFs/Docs/Images
                         const readable = raw
                           .replace(/[^\x20-\x7E\r\n]+/g, " ")
                           .replace(/\s+/g, " ")
@@ -1801,6 +1838,11 @@ export default function StudentCommandCenter({
                 />
               </label>
             </div>
+            {timetableOcrStatus && (
+              <div style={{ fontSize: "0.7rem", fontWeight: 700, color: "#4f46e5" }}>
+                {timetableOcrStatus}
+              </div>
+            )}
             <textarea
               rows={2}
               placeholder="Paste/Type timetable (e.g. 15 Dec: DBMS, 17 Dec: Operating Systems, 20 Dec: CN)..."

@@ -52,6 +52,8 @@ export default function TabDatabase(props) {
   const [recoveryMode, setRecoveryMode] = useState("merge");
   const [recoveryPreview, setRecoveryPreview] = useState(null);
   const [recoveryPreviewLoading, setRecoveryPreviewLoading] = useState(false);
+  const [compareResult, setCompareResult] = useState(null);
+  const [compareLoading, setCompareLoading] = useState(false);
   const [recoveryRunning, setRecoveryRunning] = useState(false);
   const [recoveryPassword, setRecoveryPassword] = useState("");
   const [selectedCollections, setSelectedCollections] = useState([
@@ -147,6 +149,28 @@ export default function TabDatabase(props) {
       setGoogleBackupMsg({ type: "error", text: err.message || "Preview failed" });
     } finally {
       setRecoveryPreviewLoading(false);
+    }
+  };
+
+  const handleCompareFirebaseRecovery = async () => {
+    setCompareLoading(true);
+    setGoogleBackupMsg(null);
+    setCompareResult(null);
+    try {
+      const res = await api.compareGoogleDisasterSnapshot({
+        source: recoverySource,
+        snapshotId: recoverySource === "snapshot" ? selectedSnapshotId : "legacy_firestore_root",
+        collections: selectedCollections.length > 0 ? selectedCollections : null,
+      });
+      if (res?.success) {
+        setCompareResult(res);
+      } else {
+        setGoogleBackupMsg({ type: "error", text: `❌ Compare failed: ${res?.message || "Unknown error"}` });
+      }
+    } catch (err) {
+      setGoogleBackupMsg({ type: "error", text: err.message || "Compare failed" });
+    } finally {
+      setCompareLoading(false);
     }
   };
 
@@ -715,6 +739,40 @@ export default function TabDatabase(props) {
                       </div>
                     )}
 
+                    {compareResult && compareResult.diff && (
+                      <div
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "8px",
+                          marginBottom: "10px",
+                          background: "#eff6ff",
+                          border: "1px solid #bfdbfe",
+                          fontSize: "0.74rem",
+                          color: "#1e3a8a",
+                        }}
+                      >
+                        <div style={{ fontWeight: 800, marginBottom: "6px" }}>
+                          🔍 Snapshot vs Live MongoDB Diff: +{compareResult.summary?.totalToInsert || 0} New • ~{compareResult.summary?.totalToUpdate || 0} Update • ={compareResult.summary?.totalUnchanged || 0} Unchanged • {compareResult.summary?.totalLiveOnly || 0} Live-Only
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                          {Object.entries(compareResult.diff).map(([col, d]) => (
+                            <span
+                              key={col}
+                              style={{
+                                background: "#ffffff",
+                                border: "1px solid #bfdbfe",
+                                padding: "3px 8px",
+                                borderRadius: "6px",
+                                fontWeight: 700,
+                              }}
+                            >
+                              {col}: +{d.toInsert} / ~{d.toUpdate} / ={d.unchanged} (Live {d.liveCount})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", fontSize: "0.73rem", color: "#334155", fontWeight: 600, marginBottom: "10px", cursor: "pointer" }}>
                       <input
                         type="checkbox"
@@ -745,6 +803,27 @@ export default function TabDatabase(props) {
                       >
                         <Eye size={14} style={{ color: "#2563eb" }} />
                         <span>{recoveryPreviewLoading ? "Scanning Firebase..." : "Dry-Run Preview"}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCompareFirebaseRecovery}
+                        disabled={compareLoading || recoveryRunning}
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "0.78rem",
+                          fontWeight: 700,
+                          padding: "7px 12px",
+                          borderRadius: "8px",
+                          background: "#eff6ff",
+                          border: "1.5px solid #bfdbfe",
+                          color: "#1d4ed8",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <span>{compareLoading ? "Comparing..." : "Compare with Live DB"}</span>
                       </button>
 
                       <div style={{ position: "relative", flex: 1, minWidth: "200px" }}>

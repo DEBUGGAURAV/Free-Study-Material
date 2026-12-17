@@ -2287,6 +2287,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload || {}),
     }),
+  compareGoogleDisasterSnapshot: (payload) =>
+    request("/admin/database/google-backup/compare", {
+      method: "POST",
+      body: JSON.stringify(payload || {}),
+    }),
   restoreFromGoogleDisasterBackup: (payload) =>
     request("/admin/database/google-backup/restore", {
       method: "POST",

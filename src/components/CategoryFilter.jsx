@@ -36,6 +36,8 @@ export default function CategoryFilter({
   availableSubjects = [],
   selectedSubject = "All Subjects",
   setSelectedSubject,
+  onSaveSubjectOfflinePack,
+  savingOfflinePack = null,
   branches = [],
   totalCount,
   viewMode = "grid",
@@ -521,6 +523,31 @@ export default function CategoryFilter({
               </button>
             );
           })}
+          {onSaveSubjectOfflinePack && totalCount > 0 && selectedSubject !== "All Subjects" && (
+            <button
+              type="button"
+              disabled={Boolean(savingOfflinePack?.active)}
+              onClick={onSaveSubjectOfflinePack}
+              title={`Download & pin all ${Math.min(15, totalCount)} ${selectedSubject} notes to device offline storage`}
+              style={{
+                padding: "4px 10px",
+                borderRadius: "999px",
+                fontSize: "0.72rem",
+                fontWeight: 800,
+                background: savingOfflinePack?.done ? "#dcfce7" : "#eef2ff",
+                color: savingOfflinePack?.done ? "#15803d" : "#3730a3",
+                border: savingOfflinePack?.done ? "1px solid #86efac" : "1px solid #c7d2fe",
+                cursor: savingOfflinePack?.active ? "wait" : "pointer",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {savingOfflinePack?.active
+                ? `📥 Saving ${savingOfflinePack.current}/${savingOfflinePack.total}...`
+                : savingOfflinePack?.done
+                ? `✓ Saved ${savingOfflinePack.saved} Offline`
+                : `📥 Save ${selectedSubject} Offline (${Math.min(15, totalCount)})`}
+            </button>
+          )}
         </div>
       )}
 
