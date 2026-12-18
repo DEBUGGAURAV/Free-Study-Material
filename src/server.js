@@ -138,6 +138,7 @@ const examRoutes = safeRequireRoute("exam", "./routes/exam");
 const pushRoutes = safeRequireRoute("push", "./routes/push");
 const aiRoutes = safeRequireRoute("ai", "./routes/ai");
 const whatsappRoutes = safeRequireRoute("whatsapp", "./routes/whatsapp");
+const telegramMiniAppRoutes = safeRequireRoute("telegramMiniApp", "./routes/telegramMiniApp");
 const { getSiteUrl, getVaultName, DEFAULT_DOMAIN } = require("./config/siteConfig");
 const { startAntiSleepService, getAntiSleepTelemetry } = require("./services/antiSleepService");
 const { requestTelemetryMiddleware } = require("./services/clusterTelemetryService");
@@ -418,6 +419,7 @@ app.use("/api/help", helpRoutes);
 app.use("/api/security", securityRoutes);
 app.use("/api/exam", examRoutes);
 app.use("/api/push", pushRoutes);
+app.use("/api/telegram-app", telegramMiniAppRoutes);
 app.use("/api/ai", express.json({ limit: "15mb" }), globalSanitizer, aiRoutes);
 
 // Serve Client Web Application (Vite Dist) & Public Assets with proper PWA Cache-Control
@@ -431,7 +433,7 @@ app.use(
     setHeaders: (res, filePath) => {
       if (filePath.includes("tesseract")) {
         res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-      } else if (filePath.endsWith("sw.js") || filePath.endsWith("manifest.json")) {
+      } else if (filePath.endsWith("sw.js") || filePath.endsWith("manifest.json") || filePath.endsWith("install.html")) {
         res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       } else {
         res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=86400");
@@ -560,6 +562,12 @@ function getCachedHtmlTemplate(filePath) {
 }
 
 // 🔗 Smart Google SEO + WhatsApp / Telegram Dynamic OG & JSON-LD Injector for Note (/note/ID, /?note=ID) & Branch (/branch/CSE) pages
+// Direct PWA Install Page (no login gate required)
+app.get(["/install", "/install/"], (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.sendFile(path.join(publicPath, "install.html"));
+});
+
 app.get("*", async (req, res, next) => {
   const pathMatch = req.path.match(/^\/note\/([^/]+)\/?$/i);
   const branchMatch = req.path.match(/^\/branch\/([^/]+)\/?$/i);
@@ -578,9 +586,16 @@ app.get("*", async (req, res, next) => {
     const fs = require("fs");
     const appHtmlPath = path.join(distPath, "app", "index.html");
     const indexPath = fs.existsSync(appHtmlPath) ? appHtmlPath : path.join(distPath, "index.html");
-    const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
-    const host = req.headers["x-forwarded-host"] || req.get("host");
-    const originUrl = `${proto}://${host}`;
+    const siteUrlObj = new URL(getSiteUrl());
+    const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    const isTrustedHost =
+      rawHost &&
+      (TRUSTED_CORS_ORIGINS.has(`https://${rawHost}`) ||
+        TRUSTED_DOMAIN_REGEX.test(`https://${rawHost}`) ||
+        rawHost.startsWith("localhost:"));
+    const safeHost = isTrustedHost ? rawHost : siteUrlObj.host;
+    const safeProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").toLowerCase() === "http" ? "http" : "https";
+    const originUrl = `${safeProto}://${safeHost}`;
     const pageUrl = `${originUrl}${req.originalUrl}`;
 
     let pageTitle = "Free Study Material — Academic Cloud & Notes Vault";
@@ -841,6 +856,14 @@ async function onServerListeningReady() {
       startChatAuditBotPoller();
     } catch (e) {
       console.warn("[CHAT AUDIT BOT] Poller start deferred:", e.message);
+    }
+
+    // Start Dedicated Telegram Mini App & Student Study Bot (TELEGRAM_MINI_APP_BOT_TOKEN)
+    try {
+      const { startTelegramMiniAppBotPoller } = require("./services/telegramMiniAppBotService");
+      startTelegramMiniAppBotPoller();
+    } catch (e) {
+      console.warn("[MINI-APP-BOT] Poller start deferred:", e.message);
     }
 
     // Start Live Firebase User Deletion Watcher (Auto-cascades direct Firebase Console deletions)
