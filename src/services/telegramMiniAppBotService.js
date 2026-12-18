@@ -157,8 +157,7 @@ async function performBotLogout(token, chatId) {
       }
     } catch (_) {}
   }
-  await callBotApi(token, "sendMessage", { chat_id: chatId, text: "🚪 Logged out from this Telegram bot." });
-  return sendWelcomeMenu(token, chatId);
+  return sendWelcomeMenu(token, chatId, "🚪 <b>Logged out from this Telegram bot.</b>");
 }
 
 async function verifyOwnTelegramContact(token, chatId, msg, promptButtonText = "📱 Share My Telegram Number") {
@@ -375,7 +374,7 @@ async function sendInstallMessage(token, chatId) {
   return callBotApi(token, "sendMessage", payload);
 }
 
-async function sendWelcomeMenu(token, chatId) {
+async function sendWelcomeMenu(token, chatId, bannerHtml = "") {
   const siteUrl = getSiteUrl().replace(/\/+$/, "");
   const installUrl = `${siteUrl}/install`;
   const isHttps = siteUrl.startsWith("https://");
@@ -439,8 +438,9 @@ async function sendWelcomeMenu(token, chatId) {
       : `✅ <b>Logged in as:</b> ${escapeHtml(linkedUser.name || "Student")} (${escapeHtml(linkedUser.year || "Verified")})`
     : `🔐 <b>Not Logged In:</b> Use <b>Login</b>, <b>New Register</b>, or <b>Forgot Password</b> right here in Bot Chat.`;
 
+  const bannerPrefix = bannerHtml ? `${bannerHtml}\n\n` : "";
   const text =
-    `🤖 <b>Free Study Material Chat Bot</b> • ${botStateBadge}\n${statusLine}\n\n` +
+    `${bannerPrefix}🤖 <b>Free Study Material Chat Bot</b> • ${botStateBadge}\n${statusLine}\n\n` +
     `💬 <b>Chat Commands:</b>\n` +
     `• <code>search DBMS</code> — Search Checklist, View &amp; Download PDFs\n` +
     `• <code>/upload</code> — Upload Single or Multiple PDFs\n` +
@@ -1551,13 +1551,11 @@ async function loginWithVerifiedContact(token, msg) {
     return true;
   }
 
-  await callBotApi(token, "sendMessage", {
-    chat_id: chatId,
-    text: `✅ <b>Verified &amp; Logged In!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`,
-    parse_mode: "HTML",
-    reply_markup: { remove_keyboard: true },
-  });
-  await sendWelcomeMenu(token, chatId);
+  await sendWelcomeMenu(
+    token,
+    chatId,
+    `✅ <b>Verified &amp; Logged In!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`
+  );
   return true;
 }
 
@@ -1671,12 +1669,11 @@ async function handleBotLoginMessage(token, msg, text) {
       return true;
     }
 
-    await callBotApi(token, "sendMessage", {
-      chat_id: chatId,
-      text: `✅ <b>Login Successful!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`,
-      parse_mode: "HTML",
-    });
-    await sendWelcomeMenu(token, chatId);
+    await sendWelcomeMenu(
+      token,
+      chatId,
+      `✅ <b>Login Successful!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`
+    );
     return true;
   }
 
@@ -1767,13 +1764,11 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
   });
   cacheUserInTurso({ ...newUser, passwordHash: hashedPassword }).catch(() => {});
 
-  await callBotApi(token, "sendMessage", {
-    chat_id: chatId,
-    text: `🎉 <b>Registration Complete!</b> Welcome <b>${escapeHtml(finalName)}</b> — you are now logged in.`,
-    parse_mode: "HTML",
-    reply_markup: { remove_keyboard: true },
-  });
-  await sendWelcomeMenu(token, chatId);
+  await sendWelcomeMenu(
+    token,
+    chatId,
+    `🎉 <b>Registration Complete!</b> Welcome <b>${escapeHtml(finalName)}</b> — you are now logged in.`
+  );
 }
 
 async function handleBotRegisterMessage(token, msg, text) {
@@ -2316,12 +2311,11 @@ async function handleBotForgotMessage(token, msg, text) {
         },
         { merge: true }
       );
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "✅ <b>Password Updated!</b> You can now use <code>/login</code> with your new password.",
-        parse_mode: "HTML",
-      });
-      await sendWelcomeMenu(token, chatId);
+      await sendWelcomeMenu(
+        token,
+        chatId,
+        "✅ <b>Password Updated!</b> You can now use <code>/login</code> with your new password."
+      );
       return true;
     } catch (_) {
       await callBotApi(token, "sendMessage", {
