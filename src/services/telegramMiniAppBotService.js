@@ -47,6 +47,7 @@ const privateChatFlowState = new Map(); // chatId -> { step: "join_code" | "crea
 const searchChecklistState = new Map(); // searchKey -> { chatId, query, items: [{ id, title, subject, branch, year, description }], selected: Set<number> }
 const otpCooldownMap = new Map(); // chatId -> lastOtpSentMs
 const guestBotTickets = new Map(); // chatId -> Set<ticketCode>
+const processedUpdateIds = new Set(); // deduplicate update_id across overlapping polls
 
 function isBotEnabled() {
   return botEnabled;
@@ -255,15 +256,19 @@ async function findUserByPhone(rawPhone) {
   const last10 = digits.slice(-10);
   if (last10.length < 10) return null;
 
-  try {
-    const candidates = [
-      blindIndex(last10) ? db.collection("users").where("mobileHash", "==", blindIndex(last10)).limit(1).get() : null,
-      db.collection("users").where("mobile", "==", last10).limit(1).get(),
-      db.collection("users").where("mobile", "==", `+91${last10}`).limit(1).get(),
-      digits !== last10 ? db.collection("users").where("mobile", "==", digits).limit(1).get() : null,
-    ].filter(Boolean);
+  const variants = Array.from(
+    new Set([last10, `+91${last10}`, `91${last10}`, `0${last10}`, digits].filter(Boolean))
+  );
 
-    const snaps = await Promise.all(candidates);
+  try {
+    const queries = [];
+    for (const v of variants) {
+      const h = blindIndex(v);
+      if (h) queries.push(db.collection("users").where("mobileHash", "==", h).limit(1).get());
+      queries.push(db.collection("users").where("mobile", "==", v).limit(1).get());
+    }
+
+    const snaps = await Promise.all(queries);
     const hit = snaps.find((s) => s && !s.empty);
     if (!hit) return null;
 
@@ -1478,6 +1483,84 @@ async function handleBotHelpMessage(token, msg, text) {
   return false;
 }
 
+async function loginWithVerifiedContact(token, msg) {
+  const chatId = msg.chat.id;
+  const key = String(chatId);
+  const check = await verifyOwnTelegramContact(token, chatId, msg, "📱 Share My Telegram Number");
+  if (!check.ok) {
+    if (check.abort) loginFlowState.delete(key);
+    return true;
+  }
+
+  loginFlowState.delete(key);
+  const found = await findUserByPhone(check.phoneNumber);
+  if (!found) {
+    await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: "❌ No account found with this mobile number.\n\nTry <b>Email &amp; Password</b> login or create a <b>New Register</b>.",
+      parse_mode: "HTML",
+      reply_markup: { remove_keyboard: true },
+    });
+    await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: "Choose an option:",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "📧 Email & Password", callback_data: "bot_login_email" },
+            { text: "📝 New Register", callback_data: "bot_register_start" },
+          ],
+        ],
+      },
+    });
+    return true;
+  }
+
+  if (found.data.isBlocked) {
+    await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: "🚫 This account has been restricted by an administrator.",
+      reply_markup: { remove_keyboard: true },
+    });
+    return true;
+  }
+
+  if (!db) {
+    await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: "⚠️ Database unavailable right now.",
+      reply_markup: { remove_keyboard: true },
+    });
+    return true;
+  }
+
+  try {
+    await db.collection("users").doc(found.id).set(
+      {
+        telegramChatId: key,
+        telegramBotLinkedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    );
+  } catch (_) {
+    await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: "⚠️ Could not link account right now.",
+      reply_markup: { remove_keyboard: true },
+    });
+    return true;
+  }
+
+  await callBotApi(token, "sendMessage", {
+    chat_id: chatId,
+    text: `✅ <b>Verified &amp; Logged In!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`,
+    parse_mode: "HTML",
+    reply_markup: { remove_keyboard: true },
+  });
+  await sendWelcomeMenu(token, chatId);
+  return true;
+}
+
 async function handleBotLoginMessage(token, msg, text) {
   const chatId = msg.chat.id;
   const key = String(chatId);
@@ -1496,82 +1579,7 @@ async function handleBotLoginMessage(token, msg, text) {
   }
 
   if (state.step === "phone_contact") {
-    if (!msg.contact || !msg.contact.phone_number) {
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "⚠️ Please tap the <b>\"📱 Share My Telegram Number\"</b> button below (or tap ❌ Cancel).",
-        parse_mode: "HTML",
-      });
-      return true;
-    }
-    if (!msg.contact.user_id || !msg.from?.id || Number(msg.contact.user_id) !== Number(msg.from.id)) {
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "🚫 Please share your own Telegram contact number, not someone else's.",
-        reply_markup: { remove_keyboard: true },
-      });
-      loginFlowState.delete(key);
-      return true;
-    }
-
-    loginFlowState.delete(key);
-    const found = await findUserByPhone(msg.contact.phone_number);
-    if (!found) {
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "❌ No account found with this mobile number.\n\nTry <b>Email &amp; Password</b> login or create a <b>New Register</b>:",
-        parse_mode: "HTML",
-        reply_markup: { remove_keyboard: true },
-      });
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "Choose an option:",
-        reply_markup: {
-          inline_keyboard: [
-            [
-              { text: "📧 Email & Password", callback_data: "bot_login_email" },
-              { text: "📝 New Register", callback_data: "bot_register_start" },
-            ],
-          ],
-        },
-      });
-      return true;
-    }
-
-    if (found.data.isBlocked) {
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: "🚫 This account has been restricted by an administrator.",
-        reply_markup: { remove_keyboard: true },
-      });
-      return true;
-    }
-
-    if (!db) {
-      await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Database unavailable right now." });
-      return true;
-    }
-    try {
-      await db.collection("users").doc(found.id).set(
-        {
-          telegramChatId: key,
-          telegramBotLinkedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (_) {
-      await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Could not link account right now." });
-      return true;
-    }
-
-    await callBotApi(token, "sendMessage", {
-      chat_id: chatId,
-      text: `✅ <b>Verified &amp; Logged In!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`,
-      parse_mode: "HTML",
-      reply_markup: { remove_keyboard: true },
-    });
-    await sendWelcomeMenu(token, chatId);
-    return true;
+    return loginWithVerifiedContact(token, msg);
   }
 
   if (state.step === "email") {
@@ -2886,6 +2894,12 @@ async function processUpdate(token, update) {
   if (await handleBotForgotMessage(token, msg, rawText)) return;
   if (await handleBotProfileMessage(token, msg, rawText)) return;
 
+  // Fallback: if user taps "Share My Telegram Number" even after server restart / state reset, log them in directly
+  if (msg.contact && msg.contact.phone_number) {
+    await loginWithVerifiedContact(token, msg);
+    return;
+  }
+
   if (lower.startsWith("/search ") || lower.startsWith("search ")) {
     chatModeUsers.delete(String(chatId));
     aiModeUsers.delete(String(chatId));
@@ -2978,11 +2992,23 @@ function startTelegramMiniAppBotPoller() {
         const data = await res.json().catch(() => ({ ok: false }));
         if (data?.ok && Array.isArray(data.result)) {
           for (const upd of data.result) {
-            pollOffset = Math.max(pollOffset, Number(upd.update_id || 0) + 1);
+            const uid = Number(upd.update_id || 0);
+            pollOffset = Math.max(pollOffset, uid + 1);
+            if (uid && processedUpdateIds.has(uid)) continue;
+            if (uid) {
+              if (processedUpdateIds.size > 2000) {
+                const firstUid = processedUpdateIds.values().next().value;
+                if (firstUid !== undefined) processedUpdateIds.delete(firstUid);
+              }
+              processedUpdateIds.add(uid);
+            }
             await processUpdate(token, upd).catch((err) => {
               console.warn("[MINI-APP-BOT] Update processing error:", err?.message || err);
             });
           }
+        } else if (data?.error_code === 409) {
+          console.warn("[MINI-APP-BOT] 🛡️ Telegram 409 Conflict: Another server instance is polling this bot token. Backing off 10s...");
+          await new Promise((r) => setTimeout(r, 10000));
         } else {
           await new Promise((r) => setTimeout(r, 3000));
         }
