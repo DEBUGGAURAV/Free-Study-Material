@@ -285,12 +285,37 @@ async function findUserByPhone(rawPhone) {
 
     const snaps = await Promise.all(queries);
     const hit = snaps.find((s) => s && !s.empty);
-    if (!hit) return null;
+    if (hit) {
+      const doc = hit.docs[0];
+      const raw = doc.data() || {};
+      const decrypted = decryptUserObject(raw) || raw;
+      return { id: doc.id, raw, data: { id: doc.id, ...decrypted } };
+    }
 
-    const doc = hit.docs[0];
-    const raw = doc.data() || {};
-    const decrypted = decryptUserObject(raw) || raw;
-    return { id: doc.id, raw, data: { id: doc.id, ...decrypted } };
+    // Fallback scan for legacy/unindexed/re-keyed mobile fields
+    const allSnap = await db.collection("users").limit(500).get();
+    for (const doc of allSnap.docs) {
+      const raw = doc.data() || {};
+      const dec = decryptUserObject(raw) || raw;
+      const candidates = [
+        dec.mobile,
+        raw.plainMobile,
+        dec.whatsappPhone,
+        dec.telegramDetails?.phone_number,
+      ].filter(Boolean);
+      const matched = candidates.some((c) => {
+        const d = String(c).replace(/\D/g, "");
+        return d.length >= 10 && d.slice(-10) === last10;
+      });
+      if (matched) {
+        const idx = blindIndex(last10);
+        if (idx && raw.mobileHash !== idx) {
+          db.collection("users").doc(doc.id).set({ mobileHash: idx }, { merge: true }).catch(() => {});
+        }
+        return { id: doc.id, raw, data: { id: doc.id, ...dec } };
+      }
+    }
+    return null;
   } catch (_) {
     return null;
   }
