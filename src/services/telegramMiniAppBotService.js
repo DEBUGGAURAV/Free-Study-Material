@@ -2967,6 +2967,15 @@ function startTelegramMiniAppBotPoller() {
     console.log("[MINI-APP-BOT] TELEGRAM_MINI_APP_BOT_TOKEN not set — new Mini App bot poller skipped.");
     return false;
   }
+
+  const isProd = process.env.RENDER === "true" || process.env.NODE_ENV === "production";
+  const allowLocalPoll = String(process.env.TELEGRAM_STUDENT_BOT_LOCAL_POLL || "").toLowerCase() === "true";
+  if (!isProd && !allowLocalPoll) {
+    console.log("[MINI-APP-BOT] ⏸️ Local poller skipped (prevents 409 Conflict & duplicate replies with Render). Set TELEGRAM_STUDENT_BOT_LOCAL_POLL=true to poll locally.");
+    loadBotEnabledSetting().catch(() => {});
+    return false;
+  }
+
   if (pollerRunning) return true;
   pollerRunning = true;
 
