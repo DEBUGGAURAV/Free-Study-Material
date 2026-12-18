@@ -177,6 +177,69 @@ async function getCachedUserByEmailFromTurso(email) {
 }
 
 /**
+ * Retrieve cached user metadata by last-10-digit mobile number (0 Firestore reads)
+ */
+async function getCachedUserByMobileFromTurso(rawMobile) {
+  if (!client || !rawMobile) return null;
+  const last10 = String(rawMobile).replace(/\D/g, "").slice(-10);
+  if (last10.length < 10) return null;
+
+  const tryMatchRow = (row) => {
+    let full = {};
+    try {
+      if (row.dataJson) full = JSON.parse(row.dataJson);
+    } catch (_) {}
+    const dec = decryptUserObject({
+      ...row,
+      ...full,
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      role: row.role,
+    });
+    const candidates = [dec?.mobile, row.mobile, full?.plainMobile, dec?.whatsappPhone, dec?.telegramDetails?.phone_number].filter(Boolean);
+    const matched = candidates.some((c) => {
+      const d = String(c).replace(/\D/g, "");
+      return d.length >= 10 && d.slice(-10) === last10;
+    });
+    return matched ? dec : null;
+  };
+
+  try {
+    const fastRes = await client.execute({
+      sql: `SELECT * FROM users_cache WHERE mobile LIKE ? LIMIT 10`,
+      args: [`%${last10}`],
+    });
+    if (fastRes.rows && fastRes.rows.length > 0) {
+      for (const row of fastRes.rows) {
+        const hit = tryMatchRow(row);
+        if (hit) {
+          userCacheHits++;
+          return hit;
+        }
+      }
+    }
+
+    const scanRes = await client.execute(`SELECT * FROM users_cache LIMIT 500`);
+    if (scanRes.rows && scanRes.rows.length > 0) {
+      for (const row of scanRes.rows) {
+        const hit = tryMatchRow(row);
+        if (hit) {
+          userCacheHits++;
+          return hit;
+        }
+      }
+    }
+
+    userCacheMisses++;
+    return null;
+  } catch (_) {
+    userCacheMisses++;
+    return null;
+  }
+}
+
+/**
  * Retrieve cached user metadata by id
  */
 async function getCachedUserByIdFromTurso(userId) {
@@ -206,6 +269,69 @@ async function getCachedUserByIdFromTurso(userId) {
     userCacheMisses++;
     return null;
   } catch (err) {
+    userCacheMisses++;
+    return null;
+  }
+}
+
+/**
+ * Retrieve cached user metadata by last-10-digit mobile number (0 Firestore reads)
+ */
+async function getCachedUserByMobileFromTurso(rawMobile) {
+  if (!client || !rawMobile) return null;
+  const last10 = String(rawMobile).replace(/\D/g, "").slice(-10);
+  if (last10.length < 10) return null;
+
+  const tryMatchRow = (row) => {
+    let full = {};
+    try {
+      if (row.dataJson) full = JSON.parse(row.dataJson);
+    } catch (_) {}
+    const dec = decryptUserObject({
+      ...row,
+      ...full,
+      id: row.id,
+      email: row.email,
+      name: row.name,
+      role: row.role,
+    });
+    const candidates = [dec?.mobile, row.mobile, full?.plainMobile, dec?.whatsappPhone, dec?.telegramDetails?.phone_number].filter(Boolean);
+    const matched = candidates.some((c) => {
+      const d = String(c).replace(/\D/g, "");
+      return d.length >= 10 && d.slice(-10) === last10;
+    });
+    return matched ? dec : null;
+  };
+
+  try {
+    const fastRes = await client.execute({
+      sql: `SELECT * FROM users_cache WHERE mobile LIKE ? LIMIT 10`,
+      args: [`%${last10}`],
+    });
+    if (fastRes.rows && fastRes.rows.length > 0) {
+      for (const row of fastRes.rows) {
+        const hit = tryMatchRow(row);
+        if (hit) {
+          userCacheHits++;
+          return hit;
+        }
+      }
+    }
+
+    const scanRes = await client.execute(`SELECT * FROM users_cache LIMIT 500`);
+    if (scanRes.rows && scanRes.rows.length > 0) {
+      for (const row of scanRes.rows) {
+        const hit = tryMatchRow(row);
+        if (hit) {
+          userCacheHits++;
+          return hit;
+        }
+      }
+    }
+
+    userCacheMisses++;
+    return null;
+  } catch (_) {
     userCacheMisses++;
     return null;
   }
@@ -307,6 +433,7 @@ module.exports = {
   cacheUserInTurso,
   getCachedUserByEmailFromTurso,
   getCachedUserByIdFromTurso,
+  getCachedUserByMobileFromTurso,
   invalidateUserCacheInTurso,
   syncAllUsersToTursoCache,
   getTursoUserCacheStats,

@@ -29,7 +29,7 @@ const { db } = require("../firebase");
 const { authenticateToken } = require("../middleware/auth");
 const { getSiteUrl } = require("../config/siteConfig");
 const { getAllCachedNotes, upsertNoteInCache } = require("../services/tursoNotesCacheService");
-const { cacheUserInTurso } = require("../services/tursoUserCacheService");
+const { cacheUserInTurso, getCachedUserByMobileFromTurso } = require("../services/tursoUserCacheService");
 const { encryptUserObject, decryptUserObject, blindIndex } = require("../utils/cryptoVault");
 const { checkAccountLockout, recordFailedAttempt, clearFailedAttempts } = require("../services/accountLockoutService");
 const { validateStudentEmail } = require("../utils/disposableEmailBlocker");
@@ -59,6 +59,7 @@ const waChatMode = new Map(); // phone -> { user, roomCode, roomName }
 const waAiMode = new Set(); // phone strings
 const waOtpCooldown = new Map(); // phone -> timestamp
 const waGuestTickets = new Map(); // phone -> Set<code >
+const waPhoneMissCooldown = new Map(); // last10 -> timestamp
 
 function getWaConfig() {
   return {
@@ -287,9 +288,18 @@ async function findUserByEmail(cleanEmail) {
 }
 
 async function findUserByPhone(rawPhone) {
-  if (!db || !rawPhone) return null;
+  if (!rawPhone) return null;
   const { digits, last10 } = normalizePhone(rawPhone);
   if (last10.length < 10) return null;
+
+  try {
+    const tursoUser = await getCachedUserByMobileFromTurso(last10);
+    if (tursoUser && tursoUser.id) {
+      return { id: tursoUser.id, raw: tursoUser, data: tursoUser };
+    }
+  } catch (_) {}
+
+  if (!db) return null;
   const variants = Array.from(new Set([last10, `+91${last10}`, `91${last10}`, `0${last10}`, digits].filter(Boolean)));
   try {
     const queries = [];
@@ -304,10 +314,14 @@ async function findUserByPhone(rawPhone) {
       const doc = hit.docs[0];
       const raw = doc.data() || {};
       const dec = decryptUserObject(raw) || raw;
-      return { id: doc.id, raw, data: { id: doc.id, ...dec } };
+      const full = { id: doc.id, ...dec };
+      cacheUserInTurso(full).catch(() => {});
+      return { id: doc.id, raw, data: full };
     }
 
-    // Fallback scan for legacy/unindexed/re-keyed mobile fields
+    const lastMiss = waPhoneMissCooldown.get(last10) || 0;
+    if (Date.now() - lastMiss < 5 * 60 * 1000) return null;
+
     const allSnap = await db.collection("users").limit(500).get();
     for (const doc of allSnap.docs) {
       const raw = doc.data() || {};
@@ -327,9 +341,14 @@ async function findUserByPhone(rawPhone) {
         if (idx && raw.mobileHash !== idx) {
           db.collection("users").doc(doc.id).set({ mobileHash: idx }, { merge: true }).catch(() => {});
         }
-        return { id: doc.id, raw, data: { id: doc.id, ...dec } };
+        const full = { id: doc.id, ...dec };
+        cacheUserInTurso(full).catch(() => {});
+        return { id: doc.id, raw, data: full };
       }
     }
+
+    trimMap(waPhoneMissCooldown, 2000);
+    waPhoneMissCooldown.set(last10, Date.now());
     return null;
   } catch (_) {
     return null;

@@ -19,7 +19,7 @@ const crypto = require("crypto");
 const { db } = require("../firebase");
 const { getSiteUrl } = require("../config/siteConfig");
 const { getAllCachedNotes, upsertNoteInCache } = require("./tursoNotesCacheService");
-const { cacheUserInTurso } = require("./tursoUserCacheService");
+const { cacheUserInTurso, getCachedUserByMobileFromTurso } = require("./tursoUserCacheService");
 const { encryptUserObject, decryptUserObject, blindIndex } = require("../utils/cryptoVault");
 const { checkAccountLockout, recordFailedAttempt, clearFailedAttempts } = require("../services/accountLockoutService");
 const { validateStudentEmail } = require("../utils/disposableEmailBlocker");
@@ -48,6 +48,7 @@ const searchChecklistState = new Map(); // searchKey -> { chatId, query, items: 
 const otpCooldownMap = new Map(); // chatId -> lastOtpSentMs
 const guestBotTickets = new Map(); // chatId -> Set<ticketCode>
 const processedUpdateIds = new Set(); // deduplicate update_id across overlapping polls
+const phoneMissCooldown = new Map(); // last10 -> timestamp (5-min negative cache for disaster scan)
 
 function isBotEnabled() {
   return botEnabled;
@@ -266,16 +267,26 @@ async function findUserByEmail(cleanEmail) {
 }
 
 async function findUserByPhone(rawPhone) {
-  if (!db || !rawPhone) return null;
+  if (!rawPhone) return null;
   const digits = String(rawPhone).replace(/\D/g, "");
   const last10 = digits.slice(-10);
   if (last10.length < 10) return null;
 
+  // Step 1: Check Turso Users Cache first (0 Firestore reads)
+  try {
+    const tursoUser = await getCachedUserByMobileFromTurso(last10);
+    if (tursoUser && tursoUser.id) {
+      return { id: tursoUser.id, raw: tursoUser, data: tursoUser };
+    }
+  } catch (_) {}
+
+  if (!db) return null;
   const variants = Array.from(
     new Set([last10, `+91${last10}`, `91${last10}`, `0${last10}`, digits].filter(Boolean))
   );
 
   try {
+    // Step 2: Fast indexed Firestore lookup
     const queries = [];
     for (const v of variants) {
       const h = blindIndex(v);
@@ -289,10 +300,15 @@ async function findUserByPhone(rawPhone) {
       const doc = hit.docs[0];
       const raw = doc.data() || {};
       const decrypted = decryptUserObject(raw) || raw;
-      return { id: doc.id, raw, data: { id: doc.id, ...decrypted } };
+      const full = { id: doc.id, ...decrypted };
+      cacheUserInTurso(full).catch(() => {});
+      return { id: doc.id, raw, data: full };
     }
 
-    // Fallback scan for legacy/unindexed/re-keyed mobile fields
+    // Step 3: Disaster fallback scan with 5-minute negative cooldown per phone
+    const lastMiss = phoneMissCooldown.get(last10) || 0;
+    if (Date.now() - lastMiss < 5 * 60 * 1000) return null;
+
     const allSnap = await db.collection("users").limit(500).get();
     for (const doc of allSnap.docs) {
       const raw = doc.data() || {};
@@ -312,9 +328,14 @@ async function findUserByPhone(rawPhone) {
         if (idx && raw.mobileHash !== idx) {
           db.collection("users").doc(doc.id).set({ mobileHash: idx }, { merge: true }).catch(() => {});
         }
-        return { id: doc.id, raw, data: { id: doc.id, ...dec } };
+        const full = { id: doc.id, ...dec };
+        cacheUserInTurso(full).catch(() => {});
+        return { id: doc.id, raw, data: full };
       }
     }
+
+    trimMap(phoneMissCooldown, 2000);
+    phoneMissCooldown.set(last10, Date.now());
     return null;
   } catch (_) {
     return null;
