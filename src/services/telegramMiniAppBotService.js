@@ -936,19 +936,13 @@ async function handlePrivateChatFlowMessage(token, msg, text) {
         creatorName: linkedUser.name || "Student",
         createdAt: new Date().toISOString(),
       });
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text:
-          `🎉 <b>Private Room Created!</b>\n\n` +
-          `🏠 <b>Room:</b> ${escapeHtml(roomName)}\n` +
-          `🔑 <b>Invite Code:</b> <code>${code}</code>\n\n` +
-          `Share this code with your friends so they can join:`,
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [[{ text: "📤 Share Invite Code", url: buildShareInviteUrl(code, roomName) }]],
-        },
-      });
-      await enterStudyChatMode(token, chatId, code, roomName);
+      await enterStudyChatMode(
+        token,
+        chatId,
+        code,
+        roomName,
+        `🎉 <b>Private Room Created!</b> Share the Invite Code below with classmates.`
+      );
     } catch (_) {
       await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Could not create private room right now." });
     }
@@ -958,7 +952,7 @@ async function handlePrivateChatFlowMessage(token, msg, text) {
   return false;
 }
 
-async function enterStudyChatMode(token, chatId, roomCode = null, roomName = "") {
+async function enterStudyChatMode(token, chatId, roomCode = null, roomName = "", bannerHtml = "") {
   const linkedUser = await findLinkedStudentByChatId(chatId);
   if (!linkedUser) {
     return sendLoginRequiredPrompt(token, chatId, "Login Required for Study Chat!");
@@ -1031,10 +1025,11 @@ async function enterStudyChatMode(token, chatId, roomCode = null, roomName = "")
   const header = cleanRoomCode
     ? `🔒 <b>Private Room: ${escapeHtml(resolvedRoomName)}</b> (Code: <code>${escapeHtml(cleanRoomCode)}</code>)`
     : `🌐 <b>Public Study Chat Active</b> (${escapeHtml(linkedUser.name || "Student")})`;
+  const prefix = bannerHtml ? `${bannerHtml}\n\n` : "";
 
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
-    text: `${header}\nType any message below to send.${recentLines}`,
+    text: `${prefix}${header}\nType any message below to send.${recentLines}`,
     parse_mode: "HTML",
     reply_markup: { inline_keyboard: chatKeyboard },
   });
@@ -1139,22 +1134,20 @@ async function handleBotUploadMessage(token, msg, text) {
   const lower = String(text || "").trim().toLowerCase();
   if (lower === "/cancel" || lower === "cancel") {
     uploadFlowState.delete(key);
-    await callBotApi(token, "sendMessage", { chat_id: chatId, text: "❎ Upload cancelled." });
-    await sendWelcomeMenu(token, chatId);
+    await sendWelcomeMenu(token, chatId, "❎ <b>Upload cancelled.</b>");
     return true;
   }
 
   if (lower === "/done" || lower === "done") {
     const count = state.count || 0;
     uploadFlowState.delete(key);
-    await callBotApi(token, "sendMessage", {
-      chat_id: chatId,
-      text: count > 0
+    await sendWelcomeMenu(
+      token,
+      chatId,
+      count > 0
         ? `🎉 <b>Upload Complete!</b> ${count} PDF note(s) saved and ready for search.`
-        : "ℹ️ No PDFs were uploaded.",
-      parse_mode: "HTML",
-    });
-    await sendWelcomeMenu(token, chatId);
+        : "ℹ️ <b>Upload finished.</b>"
+    );
     return true;
   }
 
@@ -1512,15 +1505,11 @@ async function loginWithVerifiedContact(token, msg) {
   loginFlowState.delete(key);
   const found = await findUserByPhone(check.phoneNumber);
   if (!found) {
+    await clearReplyKeyboardSilently(token, chatId);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
-      text: "❌ No account found with this mobile number.\n\nTry <b>Email &amp; Password</b> login or create a <b>New Register</b>.",
+      text: "❌ <b>No account found with this mobile number.</b>\n\nChoose an option below:",
       parse_mode: "HTML",
-      reply_markup: { remove_keyboard: true },
-    });
-    await callBotApi(token, "sendMessage", {
-      chat_id: chatId,
-      text: "Choose an option:",
       reply_markup: {
         inline_keyboard: [
           [
@@ -2401,12 +2390,11 @@ async function processUpdate(token, update) {
       }
       const nextState = data === "bot_admin_on";
       await setBotEnabled(nextState, linkedCheck?.email || String(chatId));
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: nextState ? "🟢 <b>Bot turned ON!</b> Students can now use all features." : "🔴 <b>Bot turned OFF!</b> Student requests are paused.",
-        parse_mode: "HTML",
-      });
-      await sendWelcomeMenu(token, chatId);
+      await sendWelcomeMenu(
+        token,
+        chatId,
+        nextState ? "🟢 <b>Bot turned ON!</b> Students can now use all features." : "🔴 <b>Bot turned OFF!</b> Student requests are paused."
+      );
       return;
     }
 
@@ -2579,14 +2567,11 @@ async function processUpdate(token, update) {
       const state = uploadFlowState.get(String(chatId));
       const count = state?.count || 0;
       uploadFlowState.delete(String(chatId));
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: count > 0
-          ? `🎉 <b>Upload Complete!</b> ${count} PDF note(s) saved.`
-          : "ℹ️ Upload finished.",
-        parse_mode: "HTML",
-      });
-      await sendWelcomeMenu(token, chatId);
+      await sendWelcomeMenu(
+        token,
+        chatId,
+        count > 0 ? `🎉 <b>Upload Complete!</b> ${count} PDF note(s) saved.` : "ℹ️ <b>Upload finished.</b>"
+      );
     } else if (data === "bot_forgot_start") {
       await startBotForgotFlow(token, chatId);
     } else if (data === "bot_forgot_phone") {
@@ -2637,6 +2622,7 @@ async function processUpdate(token, update) {
     } else if (data === "bot_back_menu" || data === "bot_start_menu") {
       chatModeUsers.delete(String(chatId));
       clearInteractiveFlows(chatId);
+      await clearReplyKeyboardSilently(token, chatId);
       await sendWelcomeMenu(token, chatId);
     } else if (data === "mini_help_install") {
       await sendInstallMessage(token, chatId);
@@ -2837,12 +2823,7 @@ async function processUpdate(token, update) {
     }
     const nextState = lower === "/boton";
     await setBotEnabled(nextState, linkedCheck?.email || String(chatId));
-    await callBotApi(token, "sendMessage", {
-      chat_id: chatId,
-      text: nextState ? "🟢 <b>Bot turned ON!</b>" : "🔴 <b>Bot turned OFF!</b>",
-      parse_mode: "HTML",
-    });
-    await sendWelcomeMenu(token, chatId);
+    await sendWelcomeMenu(token, chatId, nextState ? "🟢 <b>Bot turned ON!</b>" : "🔴 <b>Bot turned OFF!</b>");
     return;
   }
 
@@ -2864,6 +2845,7 @@ async function processUpdate(token, update) {
   if (lower.startsWith("/start") || lower === "/app" || lower === "menu") {
     chatModeUsers.delete(String(chatId));
     clearInteractiveFlows(chatId);
+    await clearReplyKeyboardSilently(token, chatId);
     await sendWelcomeMenu(token, chatId);
     return;
   }
