@@ -1,22 +1,43 @@
 /**
- * 📱 Meta WhatsApp Business Cloud API Webhook & Student Assistant
+ * 📱 Dedicated Meta WhatsApp Cloud API Student Study Bot
+ * Env vars:
+ *   - WHATSAPP_TOKEN
+ *   - WHATSAPP_PHONE_NUMBER_ID
+ *   - WHATSAPP_VERIFY_TOKEN
+ *   - WHATSAPP_APP_SECRET (for X-Hub-Signature-256 verification)
+ *   - WHATSAPP_BOT_ENABLED ("false" to pause)
  *
- * - GET  /api/whatsapp/webhook : Meta Hub challenge verification (timingSafeEqual)
- * - POST /api/whatsapp/webhook : X-Hub-Signature-256 verified incoming webhook
- *   Supports:
- *     1. Notes Search ("search DBMS", "OS Unit 3") -> top 5 cached notes + /note/<id> links
- *     2. AI Doubt Solver (Text + Question Image via Nemotron 3.5 / Vision)
- *     3. Account / Registration / Forgot Password / Details Change deep-link guidance
- *     4. Verified PDF Upload portal routing (prevents unauthenticated spam uploads)
- * - GET  /api/whatsapp/status  : Safe configuration status (no secrets exposed)
+ * Features (matching Telegram Student Bot):
+ *   - Login (1-Tap verified WhatsApp Number OR Email & Password with lockout guard)
+ *   - New Register (WhatsApp Number OR Email OTP, matching web rules)
+ *   - Forgot Password (WhatsApp Number OTP OR Email OTP)
+ *   - Search Notes -> Sends actual PDF files directly in WhatsApp!
+ *   - Upload Notes (Single or Multiple PDFs)
+ *   - Ask AI Doubt (Nemotron 3.5 / GitHub Models / OpenRouter)
+ *   - Public & Private Room Study Chat (with Invite Code & Delete)
+ *   - Profile Update (Name, College, Year)
+ *   - Help & Support Tickets (Create, Track, Reply via helpTicketService)
+ *   - Install PWA (/install — no login page)
+ *   - Admin ON / OFF (/boton, /botoff, POST /api/whatsapp/toggle)
  */
 const express = require("express");
 const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const fs = require("fs");
+const path = require("path");
+const { db } = require("../firebase");
+const { authenticateToken } = require("../middleware/auth");
 const { getSiteUrl } = require("../config/siteConfig");
-const { getAllCachedNotes } = require("../services/tursoNotesCacheService");
+const { getAllCachedNotes, upsertNoteInCache } = require("../services/tursoNotesCacheService");
+const { cacheUserInTurso } = require("../services/tursoUserCacheService");
+const { encryptUserObject, decryptUserObject, blindIndex } = require("../utils/cryptoVault");
+const { checkAccountLockout, recordFailedAttempt, clearFailedAttempts } = require("../services/accountLockoutService");
+const { validateStudentEmail } = require("../utils/disposableEmailBlocker");
+const { sendForgotPasswordOtpEmail, sendSignupOtpEmail } = require("../services/emailService");
+const { createHelpTicket, getTicketByCode, studentReplyHelpTicket } = require("../services/helpTicketService");
+const { isBotAdminUser } = require("../services/telegramMiniAppBotService");
 const {
   queryNvidiaText,
-  queryNvidiaVision,
   queryGitHubModels,
   queryOpenRouter,
   isProviderConfigured,
@@ -24,325 +45,1056 @@ const {
 
 const router = express.Router();
 
-const GRAPH_API_VERSION = "v21.0";
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB max for WhatsApp image doubts
-const PHONE_RATE_LIMIT_MAX = 20;
-const PHONE_RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const phoneRateMap = new Map();
+router.use((_req, res, next) => {
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
 
-function normalizePhone(raw = "") {
-  return String(raw || "").replace(/[^\d+]/g, "").slice(0, 20);
-}
+const GRAPH_VERSION = "v20.0";
+let waBotEnabled = String(process.env.WHATSAPP_BOT_ENABLED || "true").toLowerCase() !== "false";
 
-function isPhoneRateLimited(phone) {
-  const now = Date.now();
-  if (phoneRateMap.size > 2000) {
-    for (const [k, v] of phoneRateMap.entries()) {
-      if (now - v.start > PHONE_RATE_LIMIT_WINDOW_MS) phoneRateMap.delete(k);
-    }
-  }
-  const entry = phoneRateMap.get(phone);
-  if (!entry || now - entry.start > PHONE_RATE_LIMIT_WINDOW_MS) {
-    phoneRateMap.set(phone, { count: 1, start: now });
-    return false;
-  }
-  entry.count += 1;
-  return entry.count > PHONE_RATE_LIMIT_MAX;
-}
+const processedWaMsgIds = new Set();
+const waSessionState = new Map(); // phone -> { flow, step, data... }
+const waChatMode = new Map(); // phone -> { user, roomCode, roomName }
+const waAiMode = new Set(); // phone strings
+const waOtpCooldown = new Map(); // phone -> timestamp
+const waGuestTickets = new Map(); // phone -> Set<code >
 
-function safeTimingEqual(a = "", b = "") {
-  const bufA = Buffer.from(String(a), "utf8");
-  const bufB = Buffer.from(String(b), "utf8");
-  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function verifyMetaSignature(req) {
-  const appSecret = (process.env.WHATSAPP_APP_SECRET || "").trim();
-  if (!appSecret) {
-    // Fail-closed in production when WHATSAPP_APP_SECRET is not configured
-    return process.env.NODE_ENV !== "production";
-  }
-  const sigHeader = String(req.headers["x-hub-signature-256"] || "");
-  if (!sigHeader.startsWith("sha256=") || !req.rawBody) return false;
-  const expected = "sha256=" + crypto.createHmac("sha256", appSecret).update(req.rawBody).digest("hex");
-  return safeTimingEqual(sigHeader, expected);
-}
-
-async function sendWhatsAppText(to, bodyText) {
-  const token = (process.env.WHATSAPP_TOKEN || "").trim();
-  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
-  if (!token || !phoneNumberId || !to) return false;
-
-  const res = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      recipient_type: "individual",
-      to: normalizePhone(to),
-      type: "text",
-      text: {
-        preview_url: true,
-        body: String(bodyText || "").slice(0, 3800),
-      },
-    }),
-  });
-  return res.ok;
-}
-
-async function sendWhatsAppMenu(to, siteUrl) {
-  const token = (process.env.WHATSAPP_TOKEN || "").trim();
-  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim();
-  if (!token || !phoneNumberId || !to) return false;
-
-  const res = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      messaging_product: "whatsapp",
-      to: normalizePhone(to),
-      type: "interactive",
-      interactive: {
-        type: "button",
-        body: {
-          text:
-            `🎓 *Free Study Material Assistant*\n\n` +
-            `Send a command anytime:\n` +
-            `• *search <topic>* (e.g. _search DBMS_)\n` +
-            `• *ask <question>* or send a *Question Photo*\n` +
-            `• *register* / *forgot* / *profile*\n\n` +
-            `🌐 Portal: ${siteUrl}`,
-        },
-        action: {
-          buttons: [
-            { type: "reply", reply: { id: "btn_search", title: "🔍 Search Notes" } },
-            { type: "reply", reply: { id: "btn_ai", title: "🤖 Ask AI Doubt" } },
-            { type: "reply", reply: { id: "btn_account", title: "🔑 Account / OTP" } },
-          ],
-        },
-      },
-    }),
-  });
-  return res.ok;
-}
-
-async function fetchWhatsAppMediaBase64(mediaId) {
-  const token = (process.env.WHATSAPP_TOKEN || "").trim();
-  if (!token || !mediaId || !/^[a-zA-Z0-9_-]{4,128}$/.test(String(mediaId))) return null;
-
-  const metaRes = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(mediaId)}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!metaRes.ok) return null;
-  const meta = await metaRes.json().catch(() => null);
-  const mediaUrl = meta?.url;
-  if (!mediaUrl || !/^https:\/\/[a-z0-9.-]+\.(facebook|fbcdn|whatsapp)\.(com|net)\//i.test(mediaUrl)) {
-    return null;
-  }
-
-  const fileRes = await fetch(mediaUrl, { headers: { Authorization: `Bearer ${token}` } });
-  if (!fileRes.ok) return null;
-  const arrBuf = await fileRes.arrayBuffer();
-  if (!arrBuf || arrBuf.byteLength === 0 || arrBuf.byteLength > MAX_MEDIA_BYTES) return null;
+function getWaConfig() {
   return {
-    base64: Buffer.from(arrBuf).toString("base64"),
-    mimeType: String(meta?.mime_type || "image/jpeg"),
+    token: (process.env.WHATSAPP_TOKEN || "").trim(),
+    phoneNumberId: (process.env.WHATSAPP_PHONE_NUMBER_ID || "").trim(),
+    verifyToken: (process.env.WHATSAPP_VERIFY_TOKEN || "").trim(),
+    appSecret: (process.env.WHATSAPP_APP_SECRET || "").trim(),
   };
 }
 
-async function searchNotesForWhatsApp(queryText, siteUrl) {
-  const q = String(queryText || "").trim().toLowerCase();
-  if (!q) return null;
-  const notes = await getAllCachedNotes().catch(() => []);
-  const matches = (Array.isArray(notes) ? notes : [])
-    .filter((n) => {
-      if (!n || n.isVisible === false) return false;
-      const hay = [
-        n.title,
-        n.subject,
-        n.branch,
-        n.course,
-        n.year,
-        Array.isArray(n.tags) ? n.tags.join(" ") : "",
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    })
-    .slice(0, 5);
-
-  if (!matches.length) {
-    return `❌ *"${queryText}"* ke liye koi matching note nahi mila.\n\nTry simpler keywords (e.g. _search DBMS_ or _search OS_) or browse all notes:\n${siteUrl}`;
-  }
-
-  const lines = matches.map(
-    (n, idx) =>
-      `${idx + 1}. *${n.title || "Study Note"}* (${n.subject || "General"})\n   👉 ${siteUrl}/note/${encodeURIComponent(n.id)}`
-  );
-  return `📚 *Top Notes for "${queryText}":*\n\n${lines.join("\n\n")}`;
+function normalizePhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  return { digits, last10: digits.slice(-10) };
 }
 
-async function answerTextDoubt(question) {
-  const runners = [
-    isProviderConfigured("nvidia") ? queryNvidiaText : null,
-    isProviderConfigured("github") ? queryGitHubModels : null,
-    isProviderConfigured("openrouter") ? queryOpenRouter : null,
-  ].filter(Boolean);
+function trimMap(map, limit = 2000) {
+  if (map.size > limit) {
+    const firstKey = map.keys().next().value;
+    if (firstKey !== undefined) map.delete(firstKey);
+  }
+}
 
-  for (const fn of runners) {
+function checkWaOtpCooldown(phone, cooldownMs = 60000) {
+  const last = waOtpCooldown.get(phone) || 0;
+  const now = Date.now();
+  if (now - last < cooldownMs) return Math.ceil((cooldownMs - (now - last)) / 1000);
+  trimMap(waOtpCooldown);
+  waOtpCooldown.set(phone, now);
+  return 0;
+}
+
+async function loadWaEnabledSetting() {
+  if (!db) return;
+  try {
+    const doc = await db.collection("app_settings").doc("whatsapp_student_bot").get();
+    if (doc.exists && typeof doc.data()?.enabled === "boolean") {
+      waBotEnabled = doc.data().enabled;
+    }
+  } catch (_) {}
+}
+loadWaEnabledSetting().catch(() => {});
+
+async function setWaEnabled(enabled, updatedBy = "admin") {
+  waBotEnabled = Boolean(enabled);
+  if (db) {
     try {
-      const res = await fn(question, "WhatsApp Student Quick Doubt (Keep answer concise, exam-ready, and bulleted.)", {
-        maxTokens: 700,
-      });
-      if (res?.answer) return res.answer;
+      await db.collection("app_settings").doc("whatsapp_student_bot").set(
+        { enabled: waBotEnabled, updatedBy, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+    } catch (_) {}
+  }
+  return waBotEnabled;
+}
+
+async function acquireWaMessageLock(msgId) {
+  if (!db || !msgId) return true;
+  const safeId = String(msgId).replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
+  const lockRef = db.collection("telegram_bot_locks").doc(`wa_msg_${safeId}`);
+  try {
+    return await db.runTransaction(async (t) => {
+      const snap = await t.get(lockRef);
+      if (snap.exists) return false;
+      t.set(lockRef, { claimedAt: Date.now(), expiresAt: Date.now() + 120000 });
+      return true;
+    });
+  } catch (_) {
+    return true;
+  }
+}
+
+async function sendWaText(to, body) {
+  const { token, phoneNumberId } = getWaConfig();
+  if (!token || !phoneNumberId || !to) return { ok: false };
+  try {
+    const res = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        to: String(to),
+        type: "text",
+        text: { preview_url: false, body: String(body || "").slice(0, 4000) },
+      }),
+    });
+    return await res.json().catch(() => ({ ok: false }));
+  } catch (_) {
+    return { ok: false };
+  }
+}
+
+async function fetchNotePdfBuffer(note) {
+  const noteId = String(note?.id || "");
+  if (noteId) {
+    const cdnFile = path.join(process.cwd(), "cache", "cdn", `${noteId}.bin`);
+    try {
+      if (fs.existsSync(cdnFile)) {
+        const stat = await fs.promises.stat(cdnFile);
+        if (stat.size > 0 && stat.size <= 16 * 1024 * 1024) {
+          return await fs.promises.readFile(cdnFile);
+        }
+      }
+    } catch (_) {}
+  }
+
+  const attempts = [
+    {
+      botToken: (process.env.TELEGRAM_MINI_APP_BOT_TOKEN || process.env.TELEGRAM_STUDENT_BOT_TOKEN || "").trim(),
+      fileId: note?.telegramStudentBotFileId,
+    },
+    {
+      botToken: (process.env.TELEGRAM_BOT_TOKEN || "").trim(),
+      fileId: note?.telegramBotFileId || note?.telegramFileId,
+    },
+  ];
+
+  for (const item of attempts) {
+    if (!item.botToken || !item.fileId) continue;
+    try {
+      const infoRes = await fetch(
+        `https://api.telegram.org/bot${item.botToken}/getFile?file_id=${encodeURIComponent(item.fileId)}`
+      );
+      const infoJson = await infoRes.json().catch(() => null);
+      const filePath = infoJson?.result?.file_path;
+      if (!infoJson?.ok || !filePath) continue;
+      const fileRes = await fetch(`https://api.telegram.org/file/bot${item.botToken}/${filePath}`);
+      if (!fileRes.ok) continue;
+      const arr = await fileRes.arrayBuffer();
+      if (arr && arr.byteLength > 0 && arr.byteLength <= 16 * 1024 * 1024) {
+        return Buffer.from(arr);
+      }
     } catch (_) {}
   }
   return null;
 }
 
-// 1. Safe Status Check
+async function sendPdfDocumentToWhatsApp(to, note) {
+  const { token, phoneNumberId } = getWaConfig();
+  if (!token || !phoneNumberId || !to || !note) return false;
+
+  const pdfBuf = await fetchNotePdfBuffer(note);
+  if (!pdfBuf) return false;
+
+  const safeName =
+    String(note.title || "Study_Note")
+      .replace(/[^\w\s.-]+/g, "")
+      .trim()
+      .slice(0, 60) || "Study_Note";
+  const filename = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
+
+  try {
+    const form = new FormData();
+    form.append("messaging_product", "whatsapp");
+    form.append("file", new Blob([pdfBuf], { type: "application/pdf" }), filename);
+
+    const uploadRes = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/media`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: form,
+    });
+    const uploadJson = await uploadRes.json().catch(() => null);
+    const mediaId = uploadJson?.id;
+    if (!mediaId) return false;
+
+    const sendRes = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        to: String(to),
+        type: "document",
+        document: {
+          id: mediaId,
+          filename,
+          caption: `📄 ${note.title || "Study Note"}\n📚 ${note.subject || "General"} • ${note.year || "All Years"}`,
+        },
+      }),
+    });
+    const sendJson = await sendRes.json().catch(() => null);
+    return Boolean(sendJson?.messages?.[0]?.id);
+  } catch (_) {
+    return false;
+  }
+}
+
+async function downloadWaMediaBuffer(mediaId) {
+  const { token } = getWaConfig();
+  if (!token || !mediaId) return null;
+  try {
+    const metaRes = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${mediaId}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const meta = await metaRes.json().catch(() => null);
+    if (!meta?.url) return null;
+    const fileRes = await fetch(meta.url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!fileRes.ok) return null;
+    const arr = await fileRes.arrayBuffer();
+    return arr && arr.byteLength > 0 ? Buffer.from(arr) : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function findUserByEmail(cleanEmail) {
+  if (!db || !cleanEmail) return null;
+  try {
+    let snap = await db.collection("users").where("email", "==", cleanEmail).limit(1).get();
+    if (snap.empty) {
+      const h = blindIndex(cleanEmail);
+      if (h) snap = await db.collection("users").where("emailHash", "==", h).limit(1).get();
+    }
+    if (snap.empty) return null;
+    const doc = snap.docs[0];
+    const raw = doc.data() || {};
+    const dec = decryptUserObject(raw) || raw;
+    return { id: doc.id, raw, data: { id: doc.id, ...dec } };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function findUserByPhone(rawPhone) {
+  if (!db || !rawPhone) return null;
+  const { digits, last10 } = normalizePhone(rawPhone);
+  if (last10.length < 10) return null;
+  const variants = Array.from(new Set([last10, `+91${last10}`, `91${last10}`, `0${last10}`, digits].filter(Boolean)));
+  try {
+    const queries = [];
+    for (const v of variants) {
+      const h = blindIndex(v);
+      if (h) queries.push(db.collection("users").where("mobileHash", "==", h).limit(1).get());
+      queries.push(db.collection("users").where("mobile", "==", v).limit(1).get());
+    }
+    const snaps = await Promise.all(queries);
+    const hit = snaps.find((s) => s && !s.empty);
+    if (!hit) return null;
+    const doc = hit.docs[0];
+    const raw = doc.data() || {};
+    const dec = decryptUserObject(raw) || raw;
+    return { id: doc.id, raw, data: { id: doc.id, ...dec } };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function findLinkedUserByWhatsapp(phone) {
+  if (!db || !phone) return null;
+  const { last10 } = normalizePhone(phone);
+  try {
+    let snap = await db.collection("users").where("whatsappPhone", "==", String(phone)).limit(1).get();
+    if (snap.empty && last10.length === 10) {
+      snap = await db.collection("users").where("whatsappPhone", "==", last10).limit(1).get();
+    }
+    if (snap.empty) return null;
+    const doc = snap.docs[0];
+    const raw = doc.data() || {};
+    const data = decryptUserObject(raw) || raw;
+    return data.isBlocked ? { id: doc.id, ...data, isBlocked: true } : { id: doc.id, ...data };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function sendWaWelcomeMenu(phone, banner = "") {
+  const user = await findLinkedUserByWhatsapp(phone);
+  const siteUrl = getSiteUrl().replace(/\/+$/, "");
+  const header = banner ? `${banner}\n\n` : "";
+  const status = user
+    ? user.isBlocked
+      ? "🚫 Account Restricted"
+      : `✅ Logged in as: *${user.name || "Student"}* (${user.year || "Verified"})`
+    : "🔐 Not Logged In — Type *login*, *register*, or *forgot*";
+
+  const menu =
+    `${header}🤖 *Free Study Material WhatsApp Bot*\n${status}\n\n` +
+    `📌 *Commands:*\n` +
+    `• *search DBMS* — Search & get PDFs directly in WhatsApp\n` +
+    `• *upload* — Upload Single or Multiple PDFs\n` +
+    `• *ask <question>* — Instant AI Study Answer\n` +
+    `• *chat* — Public or Private Room Study Chat\n` +
+    `• *profile* — Update Name, College, Year\n` +
+    `• *help* — Support Tickets & FAQs\n` +
+    `• *install* — Direct PWA App Install (${siteUrl}/install)\n` +
+    (user ? `• *logout* — Sign out` : `• *login* • *register* • *forgot*`) +
+    (isBotAdminUser(user) ? `\n• *boton* / *botoff* — Admin Bot ON/OFF` : "");
+
+  return sendWaText(phone, menu);
+}
+
+async function handleWaSearch(phone, query) {
+  const user = await findLinkedUserByWhatsapp(phone);
+  if (!user) {
+    return sendWaText(phone, "🔐 *Login Required to Search Notes!*\n\nSend *login* or *register* first.");
+  }
+  if (user.isBlocked) {
+    return sendWaText(phone, "🚫 Your account is restricted from searching or downloading notes.");
+  }
+
+  const q = String(query || "").trim().toLowerCase();
+  if (!q) return sendWaText(phone, "🔍 Send: *search <subject>* (example: *search DBMS*)");
+
+  const notes = await getAllCachedNotes().catch(() => []);
+  const matches = (Array.isArray(notes) ? notes : [])
+    .filter((n) => {
+      if (!n || n.isVisible === false) return false;
+      const hay = [n.title, n.subject, n.branch, n.course, n.year, Array.isArray(n.tags) ? n.tags.join(" ") : ""]
+        .join(" ")
+        .toLowerCase();
+      return hay.includes(q);
+    })
+    .slice(0, 4);
+
+  if (!matches.length) {
+    return sendWaText(phone, `❌ No notes matched *${q}*. Try another keyword.`);
+  }
+
+  await sendWaText(phone, `📚 Found *${matches.length}* note(s) for *"${q}"*. Sending PDFs...`);
+
+  let sentCount = 0;
+  for (const n of matches) {
+    const ok = await sendPdfDocumentToWhatsApp(phone, n);
+    if (ok) sentCount += 1;
+  }
+
+  if (sentCount === 0) {
+    const list = matches.map((n, i) => `${i + 1}. *${n.title || "Note"}* (${n.subject || "General"})`).join("\n");
+    await sendWaText(phone, `⚠️ PDF file(s) unavailable for direct send right now:\n\n${list}`);
+  }
+}
+
+async function handleWaAiAsk(phone, question) {
+  const q = String(question || "").trim();
+  if (!q) return sendWaText(phone, "🤖 Type any question or topic — I will answer right here!");
+
+  const ctx = "WhatsApp Student Study Bot (Give a clear, concise, exam-ready answer).";
+  const runners = [
+    isProviderConfigured("nvidia") ? () => queryNvidiaText(q, ctx, { maxTokens: 700 }) : null,
+    isProviderConfigured("github") ? () => queryGitHubModels(q, ctx, null, "image/jpeg", { maxTokens: 700 }) : null,
+    isProviderConfigured("openrouter") ? () => queryOpenRouter(q, ctx, null, "image/jpeg", { maxTokens: 700 }) : null,
+  ].filter(Boolean);
+
+  let answer = null;
+  for (const run of runners) {
+    try {
+      const res = await run();
+      if (res?.answer) {
+        answer = res.answer;
+        break;
+      }
+    } catch (_) {}
+  }
+
+  return sendWaText(
+    phone,
+    answer ? `🤖 *AI Answer:*\n\n${String(answer).slice(0, 3500)}` : "⚠️ AI engine is busy right now. Try again shortly."
+  );
+}
+
+async function enterWaChatRoom(phone, user, roomCode = null, roomName = "", banner = "") {
+  const cleanCode = roomCode ? String(roomCode).trim().toUpperCase() : null;
+  let resolvedName = roomName || "Private Room";
+  if (cleanCode && db && !roomName) {
+    try {
+      const rDoc = await db.collection("private_chat_rooms").doc(cleanCode).get();
+      if (rDoc.exists) resolvedName = rDoc.data()?.name || "Private Room";
+    } catch (_) {}
+  }
+
+  trimMap(waChatMode);
+  waChatMode.set(phone, { user, roomCode: cleanCode, roomName: cleanCode ? resolvedName : "Public Study Hall" });
+
+  let recentLines = "";
+  if (db) {
+    try {
+      const colRef = cleanCode
+        ? db.collection("private_chat_rooms").doc(cleanCode).collection("messages")
+        : db.collection("chat_messages");
+      const snap = await colRef.orderBy("createdAt", "desc").limit(5).get();
+      const rows = [];
+      snap.forEach((d) => rows.push(d.data() || {}));
+      rows.reverse();
+      if (rows.length) {
+        recentLines = "\n\n*Recent:*\n" + rows.map((m) => `• *${m.userName || "Student"}:* ${String(m.text || "").slice(0, 100)}`).join("\n");
+      }
+    } catch (_) {}
+  }
+
+  const prefix = banner ? `${banner}\n\n` : "";
+  const header = cleanCode
+    ? `🔒 *Private Room: ${resolvedName}* (Invite Code: *${cleanCode}*)`
+    : `🌐 *Public Study Chat Active*`;
+  return sendWaText(phone, `${prefix}${header}\nType any message to send, *del* to delete your last msg, or *exitchat* to leave.${recentLines}`);
+}
+
+async function processWhatsAppMessage(msg) {
+  const phone = String(msg?.from || "").trim();
+  if (!phone) return;
+
+  const msgId = String(msg?.id || "");
+  if (msgId) {
+    if (processedWaMsgIds.has(msgId)) return;
+    if (processedWaMsgIds.size > 2000) {
+      const firstId = processedWaMsgIds.values().next().value;
+      if (firstId !== undefined) processedWaMsgIds.delete(firstId);
+    }
+    processedWaMsgIds.add(msgId);
+    const lockOk = await acquireWaMessageLock(msgId);
+    if (!lockOk) return;
+  }
+
+  const linkedCheck = await findLinkedUserByWhatsapp(phone);
+  const rawText = String(msg?.text?.body || msg?.button?.text || "").trim();
+  const lower = rawText.toLowerCase();
+
+  if (lower === "/botoff" || lower === "botoff" || lower === "/boton" || lower === "boton") {
+    if (!isBotAdminUser(linkedCheck)) {
+      return sendWaText(phone, "🚫 Admin access required.");
+    }
+    const nextState = lower.includes("on");
+    await setWaEnabled(nextState, linkedCheck?.email || phone);
+    return sendWaWelcomeMenu(phone, nextState ? "🟢 *WhatsApp Bot turned ON!*" : "🔴 *WhatsApp Bot turned OFF!*");
+  }
+
+  if (!waBotEnabled && !isBotAdminUser(linkedCheck)) {
+    return sendWaText(phone, "⏸️ This bot is currently paused by the Administrator.");
+  }
+
+  if (!rawText && msg?.type !== "document") return;
+
+  if (["hi", "hello", "menu", "start", "/start"].includes(lower)) {
+    waSessionState.delete(phone);
+    waChatMode.delete(phone);
+    waAiMode.delete(phone);
+    return sendWaWelcomeMenu(phone);
+  }
+
+  if (lower === "exitchat" || lower === "/exitchat" || lower === "exitai" || lower === "/exitai") {
+    waChatMode.delete(phone);
+    waAiMode.delete(phone);
+    return sendWaWelcomeMenu(phone);
+  }
+
+  if (lower === "cancel" || lower === "/cancel") {
+    waSessionState.delete(phone);
+    return sendWaWelcomeMenu(phone, "❎ Cancelled.");
+  }
+
+  if (lower === "install" || lower === "/install" || lower === "pwa") {
+    const siteUrl = getSiteUrl().replace(/\/+$/, "");
+    return sendWaText(phone, `📲 *Install Free Study Material App (PWA — No Login):*\n${siteUrl}/install`);
+  }
+
+  if (lower === "logout" || lower === "/logout") {
+    waSessionState.delete(phone);
+    waChatMode.delete(phone);
+    waAiMode.delete(phone);
+    if (db && linkedCheck) {
+      await db.collection("users").doc(linkedCheck.id).set({ whatsappPhone: "" }, { merge: true }).catch(() => {});
+    }
+    return sendWaWelcomeMenu(phone, "🚪 *Logged out from WhatsApp Bot.*");
+  }
+
+  // Handle active multi-step session flows
+  const sess = waSessionState.get(phone);
+  if (sess) {
+    if (sess.flow === "login") {
+      if (sess.step === "choose") {
+        if (lower === "1") {
+          waSessionState.delete(phone);
+          const found = await findUserByPhone(phone);
+          if (!found) {
+            return sendWaText(phone, "❌ No account found for this WhatsApp number.\nSend *login* (choose 2 for Email) or *register*.");
+          }
+          if (found.data.isBlocked) return sendWaText(phone, "🚫 Account restricted.");
+          await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
+          return sendWaWelcomeMenu(phone, `✅ *Verified & Logged In!* Welcome *${found.data.name || "Student"}*.`);
+        }
+        if (lower === "2") {
+          waSessionState.set(phone, { flow: "login", step: "email" });
+          return sendWaText(phone, "📧 Enter your registered *Email address*:");
+        }
+        return sendWaText(phone, "Reply *1* (WhatsApp Number) or *2* (Email & Password):");
+      }
+      if (sess.step === "email") {
+        waSessionState.set(phone, { flow: "login", step: "password", email: lower });
+        return sendWaText(phone, "🔑 Enter your *Password*:");
+      }
+      if (sess.step === "password") {
+        waSessionState.delete(phone);
+        const lockout = await checkAccountLockout(sess.email, `wa:${phone}`).catch(() => ({ locked: false }));
+        if (lockout?.locked) {
+          return sendWaText(phone, "🚫 Too many failed login attempts. Try again later.");
+        }
+        const found = await findUserByEmail(sess.email);
+        const hash = found ? (found.raw.passwordHash || found.raw.password || found.data.passwordHash || found.data.password || "") : "";
+        const ok = hash ? await bcrypt.compare(rawText, hash).catch(() => false) : false;
+        if (!found || !ok) {
+          await recordFailedAttempt(sess.email, `wa:${phone}`).catch(() => {});
+          return sendWaText(phone, "❌ Invalid email or password. Send *login* or *forgot*.");
+        }
+        await clearFailedAttempts(sess.email, `wa:${phone}`).catch(() => {});
+        if (found.data.isBlocked) return sendWaText(phone, "🚫 Account restricted.");
+        await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
+        return sendWaWelcomeMenu(phone, `✅ *Login Successful!* Welcome *${found.data.name || "Student"}*.`);
+      }
+    }
+
+    if (sess.flow === "register") {
+      if (sess.step === "choose") {
+        if (lower !== "1" && lower !== "2") return sendWaText(phone, "Reply *1* (WhatsApp Number) or *2* (Email OTP):");
+        waSessionState.set(phone, { flow: "register", mode: lower === "1" ? "wa" : "email", step: "name" });
+        return sendWaText(phone, "📝 Step 1: Enter your *Full Name*:");
+      }
+      if (sess.step === "name") {
+        if (rawText.length < 2) return sendWaText(phone, "⚠️ Enter valid Full Name (min 2 chars):");
+        if (sess.mode === "wa") {
+          const { last10 } = normalizePhone(phone);
+          const existingPhone = await findUserByPhone(last10);
+          if (existingPhone) {
+            waSessionState.delete(phone);
+            return sendWaText(phone, "❌ This WhatsApp number is already registered. Send *login* or *forgot*.");
+          }
+          waSessionState.set(phone, { ...sess, step: "email", name: rawText.slice(0, 80), mobile: last10 });
+          return sendWaText(phone, "📧 Enter your valid *Email address*:");
+        }
+        waSessionState.set(phone, { ...sess, step: "mobile", name: rawText.slice(0, 80) });
+        return sendWaText(phone, "📱 Enter your *10-digit Mobile Number*:");
+      }
+      if (sess.step === "mobile") {
+        const { last10 } = normalizePhone(rawText);
+        if (last10.length < 10) return sendWaText(phone, "⚠️ Valid 10-digit Mobile Number is mandatory:");
+        if (await findUserByPhone(last10)) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "❌ Mobile Number already registered. Send *login*.");
+        }
+        waSessionState.set(phone, { ...sess, step: "email", mobile: last10 });
+        return sendWaText(phone, "📧 Enter your valid *Email address*:");
+      }
+      if (sess.step === "email") {
+        const cleanEmail = lower;
+        if (!validateStudentEmail(cleanEmail)?.isValid) return sendWaText(phone, "⚠️ Please enter a valid Email address:");
+        if (await findUserByEmail(cleanEmail)) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "❌ Email already registered. Send *login* or *forgot*.");
+        }
+        waSessionState.set(phone, { ...sess, step: "college", email: cleanEmail });
+        return sendWaText(phone, "🏫 Enter your *College Name*:");
+      }
+      if (sess.step === "college") {
+        if (rawText.length < 2) return sendWaText(phone, "⚠️ College Name is mandatory:");
+        waSessionState.set(phone, { ...sess, step: "year", college: rawText.slice(0, 120) });
+        return sendWaText(phone, "🎓 Enter your *Study Year* (e.g. 1st Year, 2nd Year):");
+      }
+      if (sess.step === "year") {
+        waSessionState.set(phone, { ...sess, step: "password", year: rawText.slice(0, 30) || "1st Year" });
+        return sendWaText(phone, "🔑 Create a *Password* (min 6 characters):");
+      }
+      if (sess.step === "password") {
+        if (rawText.length < 6) return sendWaText(phone, "⚠️ Password must be at least 6 characters:");
+        if (sess.mode === "email") {
+          const waitSec = checkWaOtpCooldown(phone, 60000);
+          if (waitSec > 0) {
+            waSessionState.delete(phone);
+            return sendWaText(phone, `⏳ Wait ${waitSec}s before requesting another OTP.`);
+          }
+          const otp = String(crypto.randomInt(100000, 999999));
+          const mailRes = await sendSignupOtpEmail(sess.email, otp, sess.name, sess.college).catch(() => null);
+          if (!mailRes?.delivered) {
+            waSessionState.delete(phone);
+            return sendWaText(phone, "⚠️ Email OTP failed. Try *register* with option 1 (WhatsApp Number).");
+          }
+          waSessionState.set(phone, { ...sess, step: "email_otp", password: rawText, otp, expiresAt: Date.now() + 600000, attempts: 0 });
+          return sendWaText(phone, `📧 Enter the 6-digit OTP sent to *${sess.email}*:`);
+        }
+        waSessionState.delete(phone);
+        return finalizeWaRegistration(phone, sess, rawText);
+      }
+      if (sess.step === "email_otp") {
+        if (Date.now() > sess.expiresAt) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "⌛ OTP expired. Send *register* again.");
+        }
+        if (rawText !== sess.otp) {
+          const attempts = (sess.attempts || 0) + 1;
+          if (attempts >= 5) {
+            waSessionState.delete(phone);
+            return sendWaText(phone, "🚫 Too many wrong OTP attempts.");
+          }
+          waSessionState.set(phone, { ...sess, attempts });
+          return sendWaText(phone, `❌ Invalid OTP (${5 - attempts} left):`);
+        }
+        waSessionState.delete(phone);
+        return finalizeWaRegistration(phone, sess, sess.password);
+      }
+    }
+
+    if (sess.flow === "forgot") {
+      if (sess.step === "choose") {
+        if (lower === "1") {
+          const found = await findUserByPhone(phone);
+          if (!found) {
+            waSessionState.delete(phone);
+            return sendWaText(phone, "❌ No account linked to this WhatsApp number. Try *forgot* option 2 (Email).");
+          }
+          const otp = String(crypto.randomInt(100000, 999999));
+          waSessionState.set(phone, { flow: "forgot", step: "otp", userId: found.id, otp, expiresAt: Date.now() + 600000, attempts: 0 });
+          return sendWaText(phone, `🔐 Your 6-digit OTP is: *${otp}*\nEnter the OTP below:`);
+        }
+        if (lower === "2") {
+          waSessionState.set(phone, { flow: "forgot", step: "email" });
+          return sendWaText(phone, "📧 Enter your registered *Email address*:");
+        }
+        return sendWaText(phone, "Reply *1* (WhatsApp Number) or *2* (Email OTP):");
+      }
+      if (sess.step === "email") {
+        const found = await findUserByEmail(lower);
+        if (!found) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "❌ No account found for that email.");
+        }
+        const waitSec = checkWaOtpCooldown(phone, 60000);
+        if (waitSec > 0) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, `⏳ Wait ${waitSec}s before requesting another OTP.`);
+        }
+        const otp = String(crypto.randomInt(100000, 999999));
+        const sent = await sendForgotPasswordOtpEmail(lower, otp, found.data.name || "Student").catch(() => false);
+        if (!sent) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "⚠️ Could not send Email OTP right now.");
+        }
+        waSessionState.set(phone, { flow: "forgot", step: "otp", userId: found.id, otp, expiresAt: Date.now() + 600000, attempts: 0 });
+        return sendWaText(phone, `📧 Enter the 6-digit OTP sent to *${lower}*:`);
+      }
+      if (sess.step === "otp") {
+        if (Date.now() > sess.expiresAt || rawText !== sess.otp) {
+          const attempts = (sess.attempts || 0) + 1;
+          if (Date.now() > sess.expiresAt || attempts >= 5) {
+            waSessionState.delete(phone);
+            return sendWaText(phone, "⌛ OTP expired/locked. Send *forgot* again.");
+          }
+          waSessionState.set(phone, { ...sess, attempts });
+          return sendWaText(phone, `❌ Invalid OTP (${5 - attempts} left):`);
+        }
+        waSessionState.set(phone, { ...sess, step: "new_password" });
+        return sendWaText(phone, "🔑 Enter your *New Password* (min 6 chars):");
+      }
+      if (sess.step === "new_password") {
+        if (rawText.length < 6) return sendWaText(phone, "⚠️ Password must be at least 6 chars:");
+        waSessionState.delete(phone);
+        const hash = await bcrypt.hash(rawText, await bcrypt.genSalt(10));
+        await db.collection("users").doc(sess.userId).set({ password: hash, passwordHash: hash, updatedAt: new Date().toISOString() }, { merge: true });
+        return sendWaWelcomeMenu(phone, "✅ *Password Updated!* Send *login* to sign in.");
+      }
+    }
+
+    if (sess.flow === "upload") {
+      if (lower === "done" || lower === "/done") {
+        const count = sess.count || 0;
+        waSessionState.delete(phone);
+        return sendWaWelcomeMenu(phone, count > 0 ? `🎉 *Upload Complete!* ${count} PDF(s) saved.` : "ℹ️ Upload finished.");
+      }
+      if (sess.step === "meta") {
+        const parts = rawText.split(",").map((s) => s.trim()).filter(Boolean);
+        const subject = (parts[0] || "General Academic").slice(0, 100);
+        const branch = (parts[1] || "CSE").toUpperCase().slice(0, 60);
+        const year = (parts[2] || "All Years").slice(0, 40);
+        waSessionState.set(phone, { flow: "upload", step: "files", subject, branch, year, count: 0 });
+        return sendWaText(phone, `📎 Send *1 PDF* or *Multiple PDFs* for *${subject} (${branch} • ${year})*.\nSend *done* when finished.`);
+      }
+      if (sess.step === "files") {
+        if (msg?.type !== "document" || !msg?.document?.id) {
+          return sendWaText(phone, "📎 Send a PDF document or type *done* to finish.");
+        }
+        const fileName = String(msg.document.filename || "Study_Note.pdf");
+        if (msg.document.mime_type !== "application/pdf" && !fileName.toLowerCase().endsWith(".pdf")) {
+          return sendWaText(phone, "⚠️ Only PDF files are supported.");
+        }
+        if (!linkedCheck || linkedCheck.isBlocked || !db) {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "⚠️ Upload failed — please *login* again.");
+        }
+        const buf = await downloadWaMediaBuffer(msg.document.id);
+        if (!buf) return sendWaText(phone, "⚠️ Could not download PDF from WhatsApp.");
+
+        const docRef = db.collection("notes").doc();
+        const noteId = docRef.id;
+        const cdnDir = path.join(process.cwd(), "cache", "cdn");
+        await fs.promises.mkdir(cdnDir, { recursive: true }).catch(() => {});
+        await fs.promises.writeFile(path.join(cdnDir, `${noteId}.bin`), buf).catch(() => {});
+
+        const caption = String(msg.document.caption || "").trim();
+        const noteTitle = (caption || fileName.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim() || "Study Note").slice(0, 180);
+        const noteData = {
+          id: noteId,
+          title: noteTitle,
+          subject: sess.subject,
+          branch: sess.branch,
+          course: "B.Tech",
+          year: sess.year,
+          semester: sess.year,
+          description: caption || `Uploaded via WhatsApp Bot (${sess.subject})`,
+          tags: [sess.subject, sess.branch, sess.year].filter(Boolean),
+          fileName,
+          originalName: fileName,
+          mimeType: "application/pdf",
+          fileSize: buf.length,
+          compressedSize: buf.length,
+          savingsPercent: 0,
+          status: "ready",
+          isCdnCached: true,
+          source: "whatsapp_student_bot",
+          uploadedBy: linkedCheck.email || "student@freestudymaterial.com",
+          uploaderName: linkedCheck.name || "Student Contributor",
+          viewsCount: 0,
+          downloadsCount: 0,
+          isVisible: true,
+          downloadUrl: `/api/notes/${noteId}/stream`,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          _sortTimestamp: Date.now(),
+        };
+        await docRef.set(noteData);
+        upsertNoteInCache(noteData).catch(() => {});
+        const nextCount = (sess.count || 0) + 1;
+        waSessionState.set(phone, { ...sess, count: nextCount });
+        return sendWaText(phone, `✅ Uploaded #${nextCount}: *${noteTitle}*\nSend more PDFs or type *done*.`);
+      }
+    }
+
+    if (sess.flow === "chat_choose") {
+      if (lower === "1") {
+        waSessionState.delete(phone);
+        return enterWaChatRoom(phone, linkedCheck, null);
+      }
+      if (lower === "2") {
+        waSessionState.set(phone, { flow: "chat_priv_choose" });
+        return sendWaText(phone, "🔒 *Private Room Chat*\n\nReply *1* to Enter Invite Code\nReply *2* to Create New Room");
+      }
+      return sendWaText(phone, "Reply *1* (Public Chat) or *2* (Private Room):");
+    }
+
+    if (sess.flow === "chat_priv_choose") {
+      if (lower === "1") {
+        waSessionState.set(phone, { flow: "chat_priv_join" });
+        return sendWaText(phone, "🔑 Enter the *Private Room Invite Code*:");
+      }
+      if (lower === "2") {
+        waSessionState.set(phone, { flow: "chat_priv_create" });
+        return sendWaText(phone, "➕ Enter a *Room Name*:");
+      }
+      return sendWaText(phone, "Reply *1* (Join Code) or *2* (Create Room):");
+    }
+
+    if (sess.flow === "chat_priv_join") {
+      const code = rawText.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      waSessionState.delete(phone);
+      const rDoc = db ? await db.collection("private_chat_rooms").doc(code).get().catch(() => null) : null;
+      if (!rDoc?.exists) return sendWaText(phone, `❌ Room *${code}* not found.`);
+      return enterWaChatRoom(phone, linkedCheck, code, rDoc.data()?.name || "Private Room");
+    }
+
+    if (sess.flow === "chat_priv_create") {
+      if (rawText.length < 2) return sendWaText(phone, "⚠️ Enter Room Name (min 2 chars):");
+      waSessionState.delete(phone);
+      const code = crypto.randomBytes(3).toString("hex").toUpperCase();
+      await db.collection("private_chat_rooms").doc(code).set({
+        code,
+        name: rawText.slice(0, 60),
+        createdBy: linkedCheck.id,
+        creatorName: linkedCheck.name || "Student",
+        createdAt: new Date().toISOString(),
+      });
+      return enterWaChatRoom(phone, linkedCheck, code, rawText.slice(0, 60), `🎉 *Private Room Created!* Share code *${code}* with friends.`);
+    }
+
+    if (sess.flow === "profile") {
+      if (sess.step === "choose") {
+        if (!["1", "2", "3"].includes(lower)) return sendWaText(phone, "Reply *1* (Name), *2* (College), or *3* (Year):");
+        const field = lower === "1" ? "name" : lower === "2" ? "college" : "year";
+        waSessionState.set(phone, { flow: "profile", step: "value", field });
+        return sendWaText(phone, `Enter new *${field}*:`);
+      }
+      if (sess.step === "value") {
+        waSessionState.delete(phone);
+        if (!linkedCheck || !db) return sendWaText(phone, "⚠️ Session expired.");
+        const updated = { ...linkedCheck, updatedAt: new Date().toISOString() };
+        if (sess.field === "name") {
+          updated.userInputName = rawText.slice(0, 80);
+          updated.name = rawText.slice(0, 80);
+        } else if (sess.field === "college") {
+          updated.college = rawText.slice(0, 120);
+        } else {
+          updated.year = rawText.slice(0, 30);
+        }
+        await db.collection("users").doc(linkedCheck.id).set(encryptUserObject(updated), { merge: true });
+        cacheUserInTurso(updated).catch(() => {});
+        return sendWaWelcomeMenu(phone, "✅ *Profile Updated!*");
+      }
+    }
+
+    if (sess.flow === "help") {
+      if (sess.step === "choose") {
+        if (lower === "1") {
+          waSessionState.set(phone, { flow: "help", step: "question" });
+          return sendWaText(phone, "📝 Describe your *question or issue*:");
+        }
+        if (lower === "2") {
+          waSessionState.set(phone, { flow: "help", step: "track" });
+          return sendWaText(phone, "🔎 Enter your *Ticket Code*:");
+        }
+        if (lower === "3") {
+          waSessionState.delete(phone);
+          return sendWaText(phone, "❓ *Quick FAQs*\n• Search: *search DBMS* (sends PDFs directly)\n• Upload: *upload*\n• Login/Forgot: *login* / *forgot*\n• Install PWA: *install*");
+        }
+        return sendWaText(phone, "Reply *1* (Create Ticket), *2* (Track Ticket), or *3* (FAQs):");
+      }
+      if (sess.step === "question") {
+        waSessionState.delete(phone);
+        const ticket = await createHelpTicket({
+          name: linkedCheck?.name || "WhatsApp Student",
+          email: linkedCheck?.email || "",
+          mobile: normalizePhone(phone).last10,
+          userId: linkedCheck?.id || null,
+          userRole: linkedCheck?.role || "guest",
+          category: "general",
+          subject: "WhatsApp Bot Support",
+          question: rawText,
+        });
+        const code = String(ticket?.ticket_code || "").toUpperCase();
+        if (code) {
+          let gSet = waGuestTickets.get(phone);
+          if (!gSet) {
+            trimMap(waGuestTickets);
+            gSet = new Set();
+            waGuestTickets.set(phone, gSet);
+          }
+          gSet.add(code);
+        }
+        return sendWaText(phone, `✅ Ticket Created: *${code}*\nSend *help* → *2* to track Admin reply.`);
+      }
+      if (sess.step === "track") {
+        waSessionState.delete(phone);
+        const code = rawText.toUpperCase();
+        const ticket = await getTicketByCode(code);
+        if (!ticket) return sendWaText(phone, `❌ Ticket *${code}* not found.`);
+        const owns =
+          isBotAdminUser(linkedCheck) ||
+          (linkedCheck?.id && ticket.user_id === linkedCheck.id) ||
+          (linkedCheck?.email && ticket.user_email === linkedCheck.email) ||
+          waGuestTickets.get(phone)?.has(code);
+        if (!owns) return sendWaText(phone, "🔐 You can only view your own tickets.");
+        const rep = ticket.admin_reply ? `\n\n💬 *Admin Reply:* ${ticket.admin_reply}` : "\n\n⏳ Waiting for Admin reply...";
+        return sendWaText(phone, `🎫 *${code}* (${String(ticket.status || "active").toUpperCase()})\n❓ ${ticket.question}${rep}`);
+      }
+    }
+  }
+
+  // Trigger commands
+  if (lower === "login" || lower === "/login") {
+    waSessionState.set(phone, { flow: "login", step: "choose" });
+    return sendWaText(phone, "🔐 *Login — Choose Option:*\n\n1️⃣ Login via WhatsApp Number\n2️⃣ Login via Email & Password");
+  }
+  if (lower === "register" || lower === "/register") {
+    waSessionState.set(phone, { flow: "register", step: "choose" });
+    return sendWaText(phone, "📝 *New Registration — Choose Option:*\n\n1️⃣ Register via WhatsApp Number\n2️⃣ Register via Email OTP");
+  }
+  if (lower === "forgot" || lower === "/forgot") {
+    waSessionState.set(phone, { flow: "forgot", step: "choose" });
+    return sendWaText(phone, "🔑 *Forgot Password — Choose Option:*\n\n1️⃣ Reset via WhatsApp Number\n2️⃣ Reset via Email OTP");
+  }
+  if (lower === "upload" || lower === "/upload") {
+    if (!linkedCheck || linkedCheck.isBlocked) return sendWaText(phone, "🔐 Please *login* first to upload notes.");
+    waSessionState.set(phone, { flow: "upload", step: "meta", count: 0 });
+    return sendWaText(phone, "📤 *Upload Notes (Single or Multiple)*\nEnter *Subject, Branch, Year* (e.g. *DBMS, CSE, 2nd Year*):");
+  }
+  if (lower === "profile" || lower === "/profile") {
+    if (!linkedCheck) return sendWaText(phone, "🔐 Please *login* first.");
+    waSessionState.set(phone, { flow: "profile", step: "choose" });
+    return sendWaText(phone, `👤 *Profile:* ${linkedCheck.name}\n🏫 ${linkedCheck.college || "N/A"} • 🎓 ${linkedCheck.year || "N/A"}\n\nReply *1* Edit Name, *2* Edit College, *3* Edit Year:`);
+  }
+  if (lower === "chat" || lower === "/chat") {
+    if (!linkedCheck || linkedCheck.isBlocked) return sendWaText(phone, "🔐 Please *login* first for Study Chat.");
+    waSessionState.set(phone, { flow: "chat_choose" });
+    return sendWaText(phone, "💬 *Study Chat — Choose:*\n\n1️⃣ Public Study Chat\n2️⃣ Private Room Chat (Invite Code)");
+  }
+  if (lower === "help" || lower === "/help" || lower === "support") {
+    waSessionState.set(phone, { flow: "help", step: "choose" });
+    return sendWaText(phone, "🆘 *Help & Support*\n\n1️⃣ Create Support Ticket\n2️⃣ Track Ticket\n3️⃣ Quick FAQs");
+  }
+  if (lower === "ask" || lower === "/ask") {
+    waAiMode.add(phone);
+    return sendWaText(phone, "🤖 *AI Doubt Mode Active!* Ask anything (send *exitai* to stop).");
+  }
+  if (lower.startsWith("search ") || lower.startsWith("/search ")) {
+    waChatMode.delete(phone);
+    waAiMode.delete(phone);
+    return handleWaSearch(phone, rawText.replace(/^\/?search\s+/i, "").trim());
+  }
+  if (lower.startsWith("ask ") || lower.startsWith("/ask ") || waAiMode.has(phone)) {
+    return handleWaAiAsk(phone, rawText.replace(/^\/?ask\s+/i, "").trim());
+  }
+
+  // Active Study Chat
+  const activeChat = waChatMode.get(phone);
+  if (activeChat) {
+    if (!linkedCheck || linkedCheck.isBlocked) {
+      waChatMode.delete(phone);
+      return sendWaText(phone, "🚫 Study Chat access revoked.");
+    }
+    const colRef = activeChat.roomCode
+      ? db.collection("private_chat_rooms").doc(activeChat.roomCode).collection("messages")
+      : db.collection("chat_messages");
+
+    if (lower === "del") {
+      const snap = await colRef.where("userId", "==", linkedCheck.id).orderBy("createdAt", "desc").limit(1).get().catch(() => null);
+      if (snap && !snap.empty) {
+        await snap.docs[0].ref.delete().catch(() => {});
+        return sendWaText(phone, "🗑️ Deleted your last message.");
+      }
+      return sendWaText(phone, "ℹ️ No recent message found to delete.");
+    }
+
+    await colRef.add({
+      userId: linkedCheck.id,
+      userName: linkedCheck.name || "Student",
+      userYear: linkedCheck.year || "",
+      text: rawText.slice(0, 1000),
+      source: "whatsapp_student_bot",
+      createdAt: new Date().toISOString(),
+    });
+    return sendWaText(phone, "✅ Sent!");
+  }
+
+  if (rawText.includes("?")) return handleWaAiAsk(phone, rawText);
+  return handleWaSearch(phone, rawText);
+}
+
+async function finalizeWaRegistration(phone, sess, passwordPlain) {
+  if (!db) return sendWaText(phone, "⚠️ Database unavailable.");
+  const hash = await bcrypt.hash(passwordPlain, await bcrypt.genSalt(10));
+  const userId = db.collection("users").doc().id;
+  const newUser = {
+    id: userId,
+    name: sess.name,
+    userInputName: sess.name,
+    mobile: sess.mobile,
+    email: sess.email,
+    college: sess.college,
+    year: sess.year,
+    role: "student",
+    isBlocked: false,
+    permissions: ["upload_notes", "download_notes"],
+    whatsappPhone: phone,
+    activities: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  await db.collection("users").doc(userId).set({
+    ...encryptUserObject(newUser),
+    password: hash,
+    passwordHash: hash,
+  });
+  cacheUserInTurso({ ...newUser, passwordHash: hash }).catch(() => {});
+  return sendWaWelcomeMenu(phone, `🎉 *Registration Complete!* Welcome *${sess.name}*.`);
+}
+
 router.get("/status", (_req, res) => {
+  const { token, phoneNumberId } = getWaConfig();
   res.json({
     success: true,
-    configured: Boolean(process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID),
-    hasVerifyToken: Boolean(process.env.WHATSAPP_VERIFY_TOKEN),
-    hasAppSecret: Boolean(process.env.WHATSAPP_APP_SECRET),
+    configured: Boolean(token && phoneNumberId),
+    enabled: waBotEnabled,
   });
 });
 
-// 2. Meta Webhook Verification Challenge
-router.get("/webhook", (req, res) => {
-  const mode = req.query["hub.mode"];
-  const token = String(req.query["hub.verify_token"] || "");
-  const challenge = String(req.query["hub.challenge"] || "");
-  const expectedToken = (process.env.WHATSAPP_VERIFY_TOKEN || "").trim();
-
-  if (mode === "subscribe" && expectedToken && safeTimingEqual(token, expectedToken)) {
-    return res.status(200).type("text/plain").send(challenge);
+router.post("/toggle", authenticateToken, async (req, res) => {
+  if (!isBotAdminUser(req.user)) {
+    return res.status(403).json({ success: false, message: "Admin access required." });
   }
-  return res.status(403).json({ success: false, message: "Webhook verification failed." });
+  const desired = typeof req.body?.enabled === "boolean" ? req.body.enabled : !waBotEnabled;
+  const nextState = await setWaEnabled(desired, req.user?.email || req.user?.id || "admin");
+  return res.json({ success: true, enabled: nextState });
 });
 
-// 3. Meta Cloud API Incoming Webhook Handler
-router.post("/webhook", async (req, res) => {
-  if (!verifyMetaSignature(req)) {
-    return res.status(403).json({ success: false, message: "Invalid webhook signature." });
+router.get("/webhook", (req, res) => {
+  const { verifyToken } = getWaConfig();
+  const mode = String(req.query["hub.mode"] || "");
+  const token = String(req.query["hub.verify_token"] || "");
+  const challenge = String(req.query["hub.challenge"] || "");
+  if (
+    mode === "subscribe" &&
+    verifyToken &&
+    token.length === verifyToken.length &&
+    crypto.timingSafeEqual(Buffer.from(token), Buffer.from(verifyToken))
+  ) {
+    return res.status(200).send(challenge);
+  }
+  return res.sendStatus(403);
+});
+
+router.post("/webhook", (req, res) => {
+  const { appSecret } = getWaConfig();
+  if (appSecret) {
+    const sig = String(req.headers["x-hub-signature-256"] || "");
+    const raw = req.rawBody;
+    if (!sig.startsWith("sha256=") || !raw) {
+      return res.sendStatus(401);
+    }
+    const expected = "sha256=" + crypto.createHmac("sha256", appSecret).update(raw).digest("hex");
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      return res.sendStatus(401);
+    }
   }
 
-  // Acknowledge immediately to prevent Meta webhook retries
-  res.status(200).json({ received: true });
+  res.sendStatus(200);
 
-  try {
-    const entries = Array.isArray(req.body?.entry) ? req.body.entry : [];
-    const siteUrl = getSiteUrl();
-
-    for (const entry of entries) {
-      const changes = Array.isArray(entry?.changes) ? entry.changes : [];
-      for (const change of changes) {
-        const messages = Array.isArray(change?.value?.messages) ? change.value.messages : [];
-        for (const msg of messages) {
-          const from = normalizePhone(msg?.from);
-          if (!from || isPhoneRateLimited(from)) continue;
-
-          const buttonId = msg?.interactive?.button_reply?.id || "";
-          const rawText = String(msg?.text?.body || "").trim();
-          const lower = rawText.toLowerCase();
-
-          if (buttonId === "btn_search") {
-            await sendWhatsAppText(from, `🔍 Type *search <subject>* (example: _search DBMS_ or _search Operating Systems_).`);
-            continue;
-          }
-          if (buttonId === "btn_ai") {
-            await sendWhatsAppText(from, `🤖 Type *ask <your question>* or send a *photo* of your question/diagram!`);
-            continue;
-          }
-          if (buttonId === "btn_account" || /^(register|forgot|reset|otp|profile|details)\b/i.test(lower)) {
-            await sendWhatsAppText(
-              from,
-              `🔐 *Account, Registration & Password Reset*\n\n` +
-                `For your security (zero plain-text password leaks in chat history), manage Registration, OTP Reset & Profile Details safely on HTTPS:\n` +
-                `👉 ${siteUrl}/app\n\n` +
-                `Upload Notes (verified login required): ${siteUrl}/app`
-            );
-            continue;
-          }
-
-          if (msg?.type === "document") {
-            await sendWhatsAppText(
-              from,
-              `📤 *Upload Notes Safely*\n\nTo prevent spam, please upload PDFs from your signed-in account so your Subject, Branch & Contributor XP are credited:\n👉 ${siteUrl}/app`
-            );
-            continue;
-          }
-
-          if (msg?.type === "image" && msg?.image?.id) {
-            if (!isProviderConfigured("nvidia")) {
-              await sendWhatsAppText(from, `⚠️ Vision AI is currently unavailable. Ask a text question with *ask <question>* or open ${siteUrl}/app.`);
-              continue;
-            }
-            const media = await fetchWhatsAppMediaBase64(msg.image.id);
-            if (!media) {
-              await sendWhatsAppText(from, `⚠️ Could not read image (max 5 MB). Please send a clearer photo.`);
-              continue;
-            }
-            const caption = String(msg?.image?.caption || "Solve and explain this exam question step by step.").slice(0, 600);
-            const visionRes = await queryNvidiaVision(caption, "WhatsApp Student Photo Doubt", media.base64, media.mimeType, {
-              maxTokens: 900,
-              timeoutMs: 18000,
-            }).catch(() => null);
-            await sendWhatsAppText(
-              from,
-              visionRes?.answer
-                ? `🤖 *AI Solution:*\n\n${visionRes.answer}\n\n🌐 Full Study Pod: ${siteUrl}/app`
-                : `⚠️ Could not solve image right now. Try typing *ask <question>* or use Circle Search on ${siteUrl}/app.`
-            );
-            continue;
-          }
-
-          if (!rawText || /^(hi|hello|hey|menu|start|\/start)$/i.test(lower)) {
-            const sentMenu = await sendWhatsAppMenu(from, siteUrl);
-            if (!sentMenu) {
-              await sendWhatsAppText(
-                from,
-                `🎓 *Free Study Material*\n\n• *search <topic>*\n• *ask <question>*\n• *register* / *forgot*\n\n👉 ${siteUrl}/app`
-              );
-            }
-            continue;
-          }
-
-          if (lower.startsWith("search ")) {
-            const reply = await searchNotesForWhatsApp(rawText.slice(7), siteUrl);
-            await sendWhatsAppText(from, reply);
-            continue;
-          }
-
-          if (lower.startsWith("ask ") || rawText.includes("?")) {
-            const q = lower.startsWith("ask ") ? rawText.slice(4).trim() : rawText;
-            const ans = await answerTextDoubt(q);
-            await sendWhatsAppText(
-              from,
-              ans
-                ? `🤖 *AI Study Answer:*\n\n${ans}\n\n📚 More notes: ${siteUrl}/app`
-                : `⚠️ AI engine is busy right now. Searching notes instead...\n\n` + (await searchNotesForWhatsApp(q, siteUrl))
-            );
-            continue;
-          }
-
-          // Default fallback: treat short text as a note search query
-          const searchReply = await searchNotesForWhatsApp(rawText, siteUrl);
-          await sendWhatsAppText(from, searchReply);
-        }
+  const entries = Array.isArray(req.body?.entry) ? req.body.entry : [];
+  for (const entry of entries) {
+    const changes = Array.isArray(entry?.changes) ? entry.changes : [];
+    for (const ch of changes) {
+      const messages = Array.isArray(ch?.value?.messages) ? ch.value.messages : [];
+      for (const m of messages) {
+        processWhatsAppMessage(m).catch((err) => {
+          console.warn("[WHATSAPP-BOT] Message error:", err?.message || err);
+        });
       }
     }
-  } catch (err) {
-    console.warn("[WHATSAPP-WEBHOOK] Processing error:", err?.message || err);
   }
 });
 

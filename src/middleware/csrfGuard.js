@@ -31,6 +31,7 @@ const EXEMPTED_PATHS = [
   "/api/security/tamper-alert",
   "/api/security/anti-bot-alert",
   "/api/security/jail-appeal",
+  "/api/whatsapp/webhook",
 ];
 
 const TRUSTED_DOMAINS = [

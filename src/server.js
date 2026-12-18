@@ -419,6 +419,7 @@ app.use("/api/help", helpRoutes);
 app.use("/api/security", securityRoutes);
 app.use("/api/exam", examRoutes);
 app.use("/api/push", pushRoutes);
+app.use("/api/whatsapp", whatsappRoutes);
 app.use("/api/telegram-app", telegramMiniAppRoutes);
 app.use("/api/ai", express.json({ limit: "15mb" }), globalSanitizer, aiRoutes);
 

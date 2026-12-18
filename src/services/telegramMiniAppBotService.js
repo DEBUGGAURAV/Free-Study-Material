@@ -1038,11 +1038,17 @@ async function enterStudyChatMode(token, chatId, roomCode = null, roomName = "",
 async function startBotLoginFlow(token, chatId) {
   chatModeUsers.delete(String(chatId));
   clearInteractiveFlows(chatId);
+  const siteUrl = getSiteUrl().replace(/\/+$/, "");
 
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
-    text: "🔐 <b>Bot Login — Choose an Option:</b>\n\n1️⃣ <b>Telegram Number</b> (1-Tap verified contact)\n2️⃣ <b>Email &amp; Password</b>",
+    text:
+      "🔐 <b>Bot Login — Choose an Option:</b>\n\n" +
+      "1️⃣ <b>Telegram Number</b> (1-Tap verified contact)\n" +
+      "2️⃣ <b>Email &amp; Password</b>\n\n" +
+      `🌐 Web Portal: ${siteUrl}/app`,
     parse_mode: "HTML",
+    disable_web_page_preview: true,
     reply_markup: {
       inline_keyboard: [
         [{ text: "📱 Login via Telegram Number", callback_data: "bot_login_phone" }],
@@ -1557,11 +1563,12 @@ async function loginWithVerifiedContact(token, msg) {
     return true;
   }
 
+  const siteUrl = getSiteUrl().replace(/\/+$/, "");
   await clearReplyKeyboardSilently(token, chatId);
   await sendWelcomeMenu(
     token,
     chatId,
-    `✅ <b>Verified &amp; Logged In!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`
+    `✅ <b>Verified &amp; Logged In!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.\n🌐 Web Portal: ${siteUrl}/app`
   );
   return true;
 }
@@ -1676,10 +1683,11 @@ async function handleBotLoginMessage(token, msg, text) {
       return true;
     }
 
+    const siteUrl = getSiteUrl().replace(/\/+$/, "");
     await sendWelcomeMenu(
       token,
       chatId,
-      `✅ <b>Login Successful!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.`
+      `✅ <b>Login Successful!</b> Welcome <b>${escapeHtml(found.data.name || "Student")}</b>.\n🌐 Web Portal: ${siteUrl}/app`
     );
     return true;
   }
@@ -1690,14 +1698,17 @@ async function handleBotLoginMessage(token, msg, text) {
 async function startBotRegisterFlow(token, chatId) {
   chatModeUsers.delete(String(chatId));
   clearInteractiveFlows(chatId);
+  const siteUrl = getSiteUrl().replace(/\/+$/, "");
 
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
     text:
       "📝 <b>New Student Registration — Choose Method:</b>\n\n" +
       "1️⃣ <b>Telegram Number</b> (1-Tap verified phone)\n" +
-      "2️⃣ <b>Email OTP</b> (6-digit code sent to Email)",
+      "2️⃣ <b>Email OTP</b> (6-digit code sent to Email)\n\n" +
+      `🌐 Web Portal: ${siteUrl}/app`,
     parse_mode: "HTML",
+    disable_web_page_preview: true,
     reply_markup: {
       inline_keyboard: [
         [{ text: "📱 Register via Telegram Number", callback_data: "bot_reg_tg" }],
@@ -1771,11 +1782,12 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
   });
   cacheUserInTurso({ ...newUser, passwordHash: hashedPassword }).catch(() => {});
 
+  const siteUrl = getSiteUrl().replace(/\/+$/, "");
   await clearReplyKeyboardSilently(token, chatId);
   await sendWelcomeMenu(
     token,
     chatId,
-    `🎉 <b>Registration Complete!</b> Welcome <b>${escapeHtml(finalName)}</b> — you are now logged in.`
+    `🎉 <b>Registration Complete!</b> Welcome <b>${escapeHtml(finalName)}</b> — you are now logged in.\n🌐 Web Portal: ${siteUrl}/app`
   );
 }
 
