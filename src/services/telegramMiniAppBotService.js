@@ -2330,7 +2330,32 @@ async function handleBotForgotMessage(token, msg, text) {
   return false;
 }
 
+async function acquireUpdateLock(updateId) {
+  if (!db || !updateId) return true;
+  const lockRef = db.collection("telegram_bot_locks").doc(`miniapp_upd_${updateId}`);
+  try {
+    const acquired = await db.runTransaction(async (t) => {
+      const snap = await t.get(lockRef);
+      if (snap.exists) return false;
+      t.set(lockRef, {
+        updateId: Number(updateId),
+        claimedAt: Date.now(),
+        expiresAt: Date.now() + 120000,
+      });
+      return true;
+    });
+    return acquired;
+  } catch (_) {
+    return true;
+  }
+}
+
 async function processUpdate(token, update) {
+  if (update?.update_id) {
+    const lockOk = await acquireUpdateLock(update.update_id);
+    if (!lockOk) return;
+  }
+
   if (update.callback_query) {
     const cq = update.callback_query;
     const chatId = cq.message?.chat?.id;
