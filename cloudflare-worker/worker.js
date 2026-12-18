@@ -175,7 +175,7 @@ function getAllClusterOrigins(env) {
   return unique;
 }
 
-let roundRobinCounter = 0;
+let roundRobinCounter = -1;
 
 // 3 -> 2 -> 1 Cascade Auto-Failover: Note-ID Affinity for PDF streams, Round-Robin for general API traffic
 function getPrioritizedClusterOrigins(env, affinityKey = '') {
@@ -187,6 +187,9 @@ function getPrioritizedClusterOrigins(env, affinityKey = '') {
   if (affinityKey) {
     startIndex = hashClientIdentifier(affinityKey) % activePool.length;
   } else {
+    if (roundRobinCounter < 0) {
+      roundRobinCounter = Math.floor(Math.random() * activePool.length);
+    }
     startIndex = roundRobinCounter % activePool.length;
     roundRobinCounter = (roundRobinCounter + 1) % 1000000;
   }
