@@ -160,6 +160,22 @@ async function performBotLogout(token, chatId) {
   return sendWelcomeMenu(token, chatId, "🚪 <b>Logged out from this Telegram bot.</b>");
 }
 
+async function clearReplyKeyboardSilently(token, chatId) {
+  try {
+    const tmp = await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: "⏳",
+      reply_markup: { remove_keyboard: true },
+    });
+    if (tmp?.result?.message_id) {
+      await callBotApi(token, "deleteMessage", {
+        chat_id: chatId,
+        message_id: tmp.result.message_id,
+      }).catch(() => {});
+    }
+  } catch (_) {}
+}
+
 async function verifyOwnTelegramContact(token, chatId, msg, promptButtonText = "📱 Share My Telegram Number") {
   if (!msg.contact || !msg.contact.phone_number) {
     await callBotApi(token, "sendMessage", {
@@ -1103,6 +1119,7 @@ async function startBotUploadFlow(token, chatId) {
 
   trimMap(uploadFlowState);
   uploadFlowState.set(String(chatId), { step: "meta", count: 0 });
+  await clearReplyKeyboardSilently(token, chatId);
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
     text:
@@ -1551,6 +1568,7 @@ async function loginWithVerifiedContact(token, msg) {
     return true;
   }
 
+  await clearReplyKeyboardSilently(token, chatId);
   await sendWelcomeMenu(
     token,
     chatId,
@@ -1764,6 +1782,7 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
   });
   cacheUserInTurso({ ...newUser, passwordHash: hashedPassword }).catch(() => {});
 
+  await clearReplyKeyboardSilently(token, chatId);
   await sendWelcomeMenu(
     token,
     chatId,
