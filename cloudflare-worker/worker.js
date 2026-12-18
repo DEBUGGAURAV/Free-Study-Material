@@ -175,14 +175,21 @@ function getAllClusterOrigins(env) {
   return unique;
 }
 
-// 3 -> 2 -> 1 Cascade Auto-Failover & Consistent Sticky IP-Hash Distribution
-function getPrioritizedClusterOrigins(env, clientIp) {
+let roundRobinCounter = 0;
+
+// 3 -> 2 -> 1 Cascade Auto-Failover: Note-ID Affinity for PDF streams, Round-Robin for general API traffic
+function getPrioritizedClusterOrigins(env, affinityKey = '') {
   const baseOrigins = getAllClusterOrigins(env);
   const healthyOrigins = baseOrigins.filter((o) => getOriginCooldownRemaining(o) === 0);
   const activePool = healthyOrigins.length > 0 ? healthyOrigins : baseOrigins;
 
-  const clientHash = hashClientIdentifier(clientIp || '127.0.0.1');
-  const startIndex = clientHash % activePool.length;
+  let startIndex = 0;
+  if (affinityKey) {
+    startIndex = hashClientIdentifier(affinityKey) % activePool.length;
+  } else {
+    startIndex = roundRobinCounter % activePool.length;
+    roundRobinCounter = (roundRobinCounter + 1) % 1000000;
+  }
 
   return [
     ...activePool.slice(startIndex),
@@ -202,10 +209,9 @@ export default {
       request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
       '127.0.0.1';
 
-    // Dynamic 3 -> 2 -> 1 Cascade Load Balancer
-    // For note streams, hash by noteId so ALL students hit the SAME Render origin node (maximizes Tier 3 Server SSD Cache HIT rate!)
+    // Dynamic 3-Node Round-Robin Load Balancer (with Note-ID affinity for PDF streams to maximize SSD cache HITs)
     const noteIdForAffinity = url.pathname.match(/^\/api\/notes\/([^/]+)\//)?.[1] || '';
-    const streamOrigins = getPrioritizedClusterOrigins(env, noteIdForAffinity || clientIp);
+    const streamOrigins = getPrioritizedClusterOrigins(env, noteIdForAffinity);
     const activeHealthyCount = streamOrigins.filter((o) => getOriginCooldownRemaining(o) === 0).length || 1;
     const originBase = streamOrigins[0] || '';
     const edgeColo = request.cf?.colo || 'Global';
