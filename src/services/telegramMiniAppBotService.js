@@ -69,8 +69,11 @@ function isBotAdminUser(user) {
   );
 }
 
+let lastBotSettingSyncAt = 0;
+
 async function setBotEnabled(enabled, updatedBy = "admin") {
   botEnabled = Boolean(enabled);
+  lastBotSettingSyncAt = Date.now();
   if (db) {
     try {
       await db.collection("app_settings").doc("telegram_student_bot").set(
@@ -86,14 +89,18 @@ async function setBotEnabled(enabled, updatedBy = "admin") {
   return botEnabled;
 }
 
-async function loadBotEnabledSetting() {
-  if (!db) return;
+async function loadBotEnabledSetting(force = false) {
+  if (!db) return botEnabled;
+  const now = Date.now();
+  if (!force && now - lastBotSettingSyncAt < 5000) return botEnabled;
+  lastBotSettingSyncAt = now;
   try {
     const doc = await db.collection("app_settings").doc("telegram_student_bot").get();
     if (doc.exists && typeof doc.data()?.enabled === "boolean") {
       botEnabled = doc.data().enabled;
     }
   } catch (_) {}
+  return botEnabled;
 }
 
 function getMiniAppBotToken() {
@@ -2421,6 +2428,7 @@ async function processUpdate(token, update) {
     const lockOk = await acquireUpdateLock(update.update_id);
     if (!lockOk) return;
   }
+  await loadBotEnabledSetting().catch(() => {});
 
   if (update.callback_query) {
     const cq = update.callback_query;
@@ -2433,10 +2441,15 @@ async function processUpdate(token, update) {
     if (!chatId) return;
 
     const linkedCheck = await findLinkedStudentByChatId(chatId);
-    if (!botEnabled && !isBotAdminUser(linkedCheck) && data !== "bot_admin_on") {
+    if (!botEnabled && data !== "bot_admin_on") {
+      const isAdm = isBotAdminUser(linkedCheck);
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
-        text: "⏸️ This bot is currently turned OFF by the Administrator. Please try again later.",
+        text: "🔴 <b>Bot is currently turned OFF by the Administrator.</b>",
+        parse_mode: "HTML",
+        reply_markup: isAdm
+          ? { inline_keyboard: [[{ text: "🟢 Turn Bot ON (Admin)", callback_data: "bot_admin_on" }]] }
+          : undefined,
       });
       return;
     }
@@ -2885,10 +2898,15 @@ async function processUpdate(token, update) {
     return;
   }
 
-  if (!botEnabled && !isBotAdminUser(linkedCheck)) {
+  if (!botEnabled) {
+    const isAdm = isBotAdminUser(linkedCheck);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
-      text: "⏸️ This bot is currently turned OFF by the Administrator. Please try again later.",
+      text: "🔴 <b>Bot is currently turned OFF by the Administrator.</b>",
+      parse_mode: "HTML",
+      reply_markup: isAdm
+        ? { inline_keyboard: [[{ text: "🟢 Turn Bot ON (Admin)", callback_data: "bot_admin_on" }]] }
+        : undefined,
     });
     return;
   }
@@ -3115,6 +3133,7 @@ module.exports = {
   getMiniAppBotToken,
   isBotEnabled,
   setBotEnabled,
+  loadBotEnabledSetting,
   isPollerRunning,
   isBotAdminUser,
 };

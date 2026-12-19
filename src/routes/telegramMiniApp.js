@@ -15,6 +15,7 @@ const {
   getMiniAppBotToken,
   isBotEnabled,
   setBotEnabled,
+  loadBotEnabledSetting,
   isPollerRunning,
   isBotAdminUser,
 } = require("../services/telegramMiniAppBotService");
@@ -26,7 +27,8 @@ router.use((_req, res, next) => {
   next();
 });
 
-router.get("/status", (_req, res) => {
+router.get("/status", async (_req, res) => {
+  await loadBotEnabledSetting().catch(() => {});
   res.json({
     success: true,
     configured: Boolean(getMiniAppBotToken()),

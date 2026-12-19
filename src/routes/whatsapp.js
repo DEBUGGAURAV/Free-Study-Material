@@ -91,19 +91,26 @@ function checkWaOtpCooldown(phone, cooldownMs = 60000) {
   return 0;
 }
 
-async function loadWaEnabledSetting() {
-  if (!db) return;
+let lastWaSettingSyncAt = 0;
+
+async function loadWaEnabledSetting(force = false) {
+  if (!db) return waBotEnabled;
+  const now = Date.now();
+  if (!force && now - lastWaSettingSyncAt < 5000) return waBotEnabled;
+  lastWaSettingSyncAt = now;
   try {
     const doc = await db.collection("app_settings").doc("whatsapp_student_bot").get();
     if (doc.exists && typeof doc.data()?.enabled === "boolean") {
       waBotEnabled = doc.data().enabled;
     }
   } catch (_) {}
+  return waBotEnabled;
 }
-loadWaEnabledSetting().catch(() => {});
+loadWaEnabledSetting(true).catch(() => {});
 
 async function setWaEnabled(enabled, updatedBy = "admin") {
   waBotEnabled = Boolean(enabled);
+  lastWaSettingSyncAt = Date.now();
   if (db) {
     try {
       await db.collection("app_settings").doc("whatsapp_student_bot").set(
@@ -520,6 +527,7 @@ async function processWhatsAppMessage(msg) {
     if (!lockOk) return;
   }
 
+  await loadWaEnabledSetting().catch(() => {});
   const linkedCheck = await findLinkedUserByWhatsapp(phone);
   const rawText = String(msg?.text?.body || msg?.button?.text || "").trim();
   const lower = rawText.toLowerCase();
@@ -533,8 +541,13 @@ async function processWhatsAppMessage(msg) {
     return sendWaWelcomeMenu(phone, nextState ? "🟢 *WhatsApp Bot turned ON!*" : "🔴 *WhatsApp Bot turned OFF!*");
   }
 
-  if (!waBotEnabled && !isBotAdminUser(linkedCheck)) {
-    return sendWaText(phone, "⏸️ This bot is currently paused by the Administrator.");
+  if (!waBotEnabled) {
+    return sendWaText(
+      phone,
+      isBotAdminUser(linkedCheck)
+        ? "🔴 *WhatsApp Bot is currently turned OFF.*\nSend *boton* to turn it back ON."
+        : "🔴 *This bot is currently turned OFF by the Administrator.*"
+    );
   }
 
   if (!rawText && msg?.type !== "document") return;
@@ -1077,7 +1090,8 @@ async function finalizeWaRegistration(phone, sess, passwordPlain) {
   return sendWaWelcomeMenu(phone, `🎉 *Registration Complete!* Welcome *${sess.name}*.`);
 }
 
-router.get("/status", (_req, res) => {
+router.get("/status", async (_req, res) => {
+  await loadWaEnabledSetting().catch(() => {});
   const { token, phoneNumberId } = getWaConfig();
   res.json({
     success: true,
