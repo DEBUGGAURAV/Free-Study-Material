@@ -1029,6 +1029,7 @@ export default {
         applyCors(resHeaders, request);
         resHeaders.set('X-Upstream-Origin', origin);
         resHeaders.set('X-Cluster-Active-Nodes', String(activeHealthyCount));
+        resHeaders.set('X-LB-Mode', noteIdForAffinity ? 'note-affinity' : 'round-robin-3node');
         return new Response(originRes.body, {
           status: originRes.status,
           headers: resHeaders,
