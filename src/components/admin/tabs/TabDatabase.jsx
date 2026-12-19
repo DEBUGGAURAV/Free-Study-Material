@@ -574,6 +574,35 @@ export default function TabDatabase(props) {
                         <div style={{ fontSize: "0.72rem", color: "#475569", marginTop: "2px", fontWeight: 500 }}>
                           Executes atomically on 1 cluster node, restores into shared MongoDB Atlas, and auto-refreshes Turso + all 3 Render nodes.
                         </div>
+                        {(() => {
+                          const lastBkTs = googleBackupStatus?.lastBackup?.timestamp || googleSnapshots?.[0]?.createdAt || null;
+                          const lastRsTs = googleBackupStatus?.lastRestore?.timestamp || null;
+                          const fmtIst = (ts) =>
+                            ts
+                              ? new Date(ts).toLocaleString("en-IN", {
+                                  timeZone: "Asia/Kolkata",
+                                  day: "2-digit",
+                                  month: "short",
+                                  year: "numeric",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  second: "2-digit",
+                                  hour12: true,
+                                }) + " IST"
+                              : "Not run yet";
+                          return (
+                            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginTop: "6px", fontSize: "0.71rem", fontWeight: 700, color: "#0f172a" }}>
+                              <span style={{ background: "#f0f9ff", border: "1px solid #bae6fd", padding: "2px 8px", borderRadius: "6px" }}>
+                                🕒 Last Backup: {fmtIst(lastBkTs)}
+                              </span>
+                              {lastRsTs && (
+                                <span style={{ background: "#ecfdf5", border: "1px solid #a7f3d0", padding: "2px 8px", borderRadius: "6px", color: "#065f46" }}>
+                                  ✅ Last Restore: {fmtIst(lastRsTs)}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                       <span style={{ fontSize: "0.7rem", padding: "2px 9px", borderRadius: "999px", background: "#e0f2fe", border: "1px solid #7dd3fc", color: "#0369a1", fontWeight: 800 }}>
                         {googleSnapshots.length} Snapshot{googleSnapshots.length === 1 ? "" : "s"} Available
