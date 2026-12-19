@@ -2718,6 +2718,12 @@ export const api = {
   submitJailAppeal: (payload) => request("/security/jail-appeal", { method: "POST", body: JSON.stringify(payload) }),
   telegramWebAppLogin: (initData) =>
     request("/telegram-app/auth", { method: "POST", body: JSON.stringify({ initData }) }),
+  getTelegramStudentBotStatus: () => request("/telegram-app/status"),
+  toggleTelegramStudentBot: (enabled) =>
+    request("/telegram-app/toggle", { method: "POST", body: JSON.stringify({ enabled }) }),
+  getWhatsappBotStatus: () => request("/whatsapp/status"),
+  toggleWhatsappBot: (enabled) =>
+    request("/whatsapp/toggle", { method: "POST", body: JSON.stringify({ enabled }) }),
 
   // 🤖 Dual Groq LPU + Gemini AI Engine & Edge Proxy Controls
   getAiTelemetry: async () => {

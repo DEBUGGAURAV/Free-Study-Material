@@ -1,3 +1,5 @@
+import { useState, useEffect } from "react";
+import { api } from "../../../api";
 import { Trash2, UserCheck, UserX, RefreshCw, Database, Download, Upload, Key, ShieldCheck, Bot, Bell, BellOff, Power, AlertTriangle } from "lucide-react";
 
 export default function TabSecurityBot(props) {
@@ -16,6 +18,59 @@ export default function TabSecurityBot(props) {
     loadSecurityBotSettings,
     setBotSettings,
   } = props;
+
+  const [tgStudentBot, setTgStudentBot] = useState({ configured: false, enabled: true, loading: true, toggling: false });
+  const [waStudentBot, setWaStudentBot] = useState({ configured: false, enabled: true, loading: true, toggling: false });
+
+  const loadStudyBotsStatus = async () => {
+    try {
+      const [tgRes, waRes] = await Promise.all([
+        api.getTelegramStudentBotStatus().catch(() => null),
+        api.getWhatsappBotStatus().catch(() => null),
+      ]);
+      if (tgRes) {
+        setTgStudentBot((p) => ({ ...p, configured: Boolean(tgRes.configured), enabled: tgRes.enabled !== false, loading: false }));
+      } else {
+        setTgStudentBot((p) => ({ ...p, loading: false }));
+      }
+      if (waRes) {
+        setWaStudentBot((p) => ({ ...p, configured: Boolean(waRes.configured), enabled: waRes.enabled !== false, loading: false }));
+      } else {
+        setWaStudentBot((p) => ({ ...p, loading: false }));
+      }
+    } catch (_) {
+      setTgStudentBot((p) => ({ ...p, loading: false }));
+      setWaStudentBot((p) => ({ ...p, loading: false }));
+    }
+  };
+
+  useEffect(() => {
+    loadStudyBotsStatus();
+  }, []);
+
+  const handleToggleStudyBot = async (platform) => {
+    if (platform === "telegram") {
+      setTgStudentBot((p) => ({ ...p, toggling: true }));
+      try {
+        const res = await api.toggleTelegramStudentBot(!tgStudentBot.enabled);
+        if (res?.success) {
+          setTgStudentBot((p) => ({ ...p, enabled: Boolean(res.enabled), toggling: false }));
+          return;
+        }
+      } catch (_) {}
+      setTgStudentBot((p) => ({ ...p, toggling: false }));
+    } else {
+      setWaStudentBot((p) => ({ ...p, toggling: true }));
+      try {
+        const res = await api.toggleWhatsappBot(!waStudentBot.enabled);
+        if (res?.success) {
+          setWaStudentBot((p) => ({ ...p, enabled: Boolean(res.enabled), toggling: false }));
+          return;
+        }
+      } catch (_) {}
+      setWaStudentBot((p) => ({ ...p, toggling: false }));
+    }
+  };
 
   
 
@@ -83,6 +138,122 @@ export default function TabSecurityBot(props) {
               </div>
 
               {/* Status Alert Banner if saved */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                  gap: "12px",
+                  marginBottom: "18px",
+                }}
+              >
+                <div
+                  style={{
+                    background: "rgba(15, 23, 42, 0.72)",
+                    border: `1px solid ${tgStudentBot.enabled ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)"}`,
+                    borderRadius: "14px",
+                    padding: "14px 16px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: "0.88rem", fontWeight: 700, color: "#f8fafc", display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span>🤖 Telegram Study Bot</span>
+                      <span
+                        style={{
+                          fontSize: "0.68rem",
+                          padding: "2px 7px",
+                          borderRadius: "999px",
+                          background: tgStudentBot.enabled ? "rgba(16,185,129,0.18)" : "rgba(239,68,68,0.18)",
+                          color: tgStudentBot.enabled ? "#34d399" : "#f87171",
+                        }}
+                      >
+                        {tgStudentBot.loading ? "Checking..." : tgStudentBot.enabled ? "ON" : "OFF"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.74rem", color: "#94a3b8", marginTop: "3px" }}>
+                      {tgStudentBot.configured ? "Search, Upload, AI, Chat & Help" : "Token not configured"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={tgStudentBot.toggling || tgStudentBot.loading}
+                    onClick={() => handleToggleStudyBot("telegram")}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "8px 14px",
+                      borderRadius: "10px",
+                      border: "none",
+                      fontWeight: 700,
+                      fontSize: "0.78rem",
+                      cursor: "pointer",
+                      color: "#fff",
+                      background: tgStudentBot.enabled ? "#ef4444" : "#10b981",
+                    }}
+                  >
+                    <Power size={14} />
+                    <span>{tgStudentBot.toggling ? "Saving..." : tgStudentBot.enabled ? "Turn OFF" : "Turn ON"}</span>
+                  </button>
+                </div>
+
+                <div
+                  style={{
+                    background: "rgba(15, 23, 42, 0.72)",
+                    border: `1px solid ${waStudentBot.enabled ? "rgba(16, 185, 129, 0.35)" : "rgba(239, 68, 68, 0.35)"}`,
+                    borderRadius: "14px",
+                    padding: "14px 16px",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "12px",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: "0.88rem", fontWeight: 700, color: "#f8fafc", display: "flex", alignItems: "center", gap: "8px" }}>
+                      <span>📱 WhatsApp Study Bot</span>
+                      <span
+                        style={{
+                          fontSize: "0.68rem",
+                          padding: "2px 7px",
+                          borderRadius: "999px",
+                          background: waStudentBot.enabled ? "rgba(16,185,129,0.18)" : "rgba(239,68,68,0.18)",
+                          color: waStudentBot.enabled ? "#34d399" : "#f87171",
+                        }}
+                      >
+                        {waStudentBot.loading ? "Checking..." : waStudentBot.enabled ? "ON" : "OFF"}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.74rem", color: "#94a3b8", marginTop: "3px" }}>
+                      {waStudentBot.configured ? "Direct PDF Search, AI & Support" : "Meta WhatsApp token not set"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={waStudentBot.toggling || waStudentBot.loading}
+                    onClick={() => handleToggleStudyBot("whatsapp")}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      padding: "8px 14px",
+                      borderRadius: "10px",
+                      border: "none",
+                      fontWeight: 700,
+                      fontSize: "0.78rem",
+                      cursor: "pointer",
+                      color: "#fff",
+                      background: waStudentBot.enabled ? "#ef4444" : "#10b981",
+                    }}
+                  >
+                    <Power size={14} />
+                    <span>{waStudentBot.toggling ? "Saving..." : waStudentBot.enabled ? "Turn OFF" : "Turn ON"}</span>
+                  </button>
+                </div>
+              </div>
               {botSaveMessage && (
                 <div
                   style={{
