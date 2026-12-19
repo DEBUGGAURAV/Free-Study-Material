@@ -388,8 +388,8 @@ function recalculateClusterDistribution() {
       const liveTrafficPct = totalClusterReqs > 0 ? ((nodeReqs / totalClusterReqs) * 100).toFixed(1) : sharePercent;
       n.trafficShare =
         totalClusterReqs > 0
-          ? `${liveTrafficPct}% Live Traffic (Target ${sharePercent}% Balanced)`
-          : `${sharePercent}% Active User Share (Sticky IP-Hash Load Balanced)`;
+          ? `${liveTrafficPct}% Live Traffic (${nodeReqs} reqs • Target ${sharePercent}% Round-Robin)`
+          : `${sharePercent}% Active Share (3-Node Round-Robin Balanced)`;
     }
 
     const downNodes = clusterNodes.filter((n) => !n.isEnabled || !n.isHealthy);
