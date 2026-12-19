@@ -946,8 +946,8 @@ function getClusterTelemetry() {
   const activeNodes = clusterNodes.filter((n) => n.isEnabled && n.isHealthy);
   const activeCount = activeNodes.length;
 
-  // Deduplicate connected users across all active nodes (prevents 1 user hitting Node 1 + Node 2 from counting as 2!)
-  const uniqueClusterUsers = new Set();
+  // Deduplicate connected users across all active nodes AND assign each user only to their most-recently-active node
+  const latestNodeByUser = new Map(); // dedupKey -> { nodeId, seen }
   let hasDetailedLists = false;
   for (const n of activeNodes) {
     if (Array.isArray(n.activeUsersList) && n.activeUsersList.length > 0) {
@@ -959,12 +959,32 @@ function getClusterTelemetry() {
           (u.email && u.email.includes("@") ? `e:${u.email.toLowerCase().trim()}` : null) ||
           (u.userId ? `u:${u.userId}` : null) ||
           (u.ip ? `ip:${u.ip}` : null);
-        if (dedupKey) uniqueClusterUsers.add(dedupKey);
+        if (!dedupKey) continue;
+        const prev = latestNodeByUser.get(dedupKey);
+        if (!prev || seen > prev.seen) {
+          latestNodeByUser.set(dedupKey, { nodeId: n.id, seen });
+        }
       }
     }
   }
+  if (hasDetailedLists) {
+    for (const n of activeNodes) {
+      if (!Array.isArray(n.activeUsersList)) continue;
+      n.activeUsersList = n.activeUsersList.filter((u) => {
+        const seen = Number(u.lastSeen) || (typeof u.agoSec === "number" ? now - u.agoSec * 1000 : now);
+        if (now - seen > LIVE_ONLINE_WINDOW_MS) return false;
+        const dedupKey =
+          (u.email && u.email.includes("@") ? `e:${u.email.toLowerCase().trim()}` : null) ||
+          (u.userId ? `u:${u.userId}` : null) ||
+          (u.ip ? `ip:${u.ip}` : null);
+        if (!dedupKey) return true;
+        return latestNodeByUser.get(dedupKey)?.nodeId === n.id;
+      });
+      n.activeUsers = n.activeUsersList.length;
+    }
+  }
   const rawNodeSum = activeNodes.reduce((acc, n) => acc + (n.activeUsers || 0), 0);
-  const totalConnectedUsers = hasDetailedLists ? uniqueClusterUsers.size : rawNodeSum;
+  const totalConnectedUsers = hasDetailedLists ? latestNodeByUser.size : rawNodeSum;
   const totalRequests = clusterNodes.reduce((acc, n) => acc + (n.totalRequests || n.requestsOn || 0), 0) || liveRequestStats.total;
   const totalOn = clusterNodes.reduce((acc, n) => acc + (n.requestsOn || 0), 0) || liveRequestStats.on;
   const totalOff = clusterNodes.reduce((acc, n) => acc + (n.requestsOff || 0), 0) || liveRequestStats.off;
@@ -974,7 +994,7 @@ function getClusterTelemetry() {
   );
 
   const activePrimaryNode = activeCount === 3
-    ? "All 3 Nodes Active (~33.3% / 33.3% / 33.3% Sticky IP-Hash)"
+    ? "All 3 Nodes Active (~33.3% / 33.3% / 33.3% 3-Node Round-Robin)"
     : activeCount === 2
     ? `${activeNodes[0].name} & ${activeNodes[1].name} (50% / 50% Active Load Balanced)`
     : activeCount === 1
