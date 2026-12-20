@@ -869,7 +869,7 @@ async function addClusterNode({ name, url, role }) {
     console.warn("[CLUSTER] Failed to persist custom node to Firestore:", err.message);
   }
 
-  setTimeout(() => probeSingleNode(newNode), 100);
+  setTimeout(() => probeSingleNode(newNode).catch(() => {}), 100);
   recalculateClusterDistribution();
   return newNode;
 }
@@ -901,8 +901,8 @@ async function removeClusterNode(nodeId) {
 
 // Initialize on server boot (Low-CPU 5-minute passive background health check; on-demand probe when admin views cluster tab)
 setTimeout(initClusterStateFromFirestore, 2000);
-setTimeout(() => probeClusterNodes({ force: true }), 4000);
-setInterval(() => probeClusterNodes({ force: false }), 5 * 60 * 1000);
+setTimeout(() => probeClusterNodes({ force: true }).catch(() => {}), 4000);
+setInterval(() => probeClusterNodes({ force: false }).catch(() => {}), 5 * 60 * 1000);
 
 /**
  * Returns deduplicated map of live authenticated users across ALL healthy cluster nodes
@@ -1056,12 +1056,12 @@ function getClusterTelemetry() {
       activePrimary: activePrimaryNode,
       failoverActive: isFailoverEngaged,
       failoverSummary: {
-        backend1Status: !b1.url
+        backend1Status: !b1 || !b1.url
           ? "UNCONFIGURED"
           : b1.isEnabled
           ? (b1.isHealthy ? "ONLINE" : b1.status === "SUSPENDED" ? "SUSPENDED (503)" : b1.status)
           : "MANUALLY DISABLED (OFF)",
-        backend1DownReason: b1.downReason || (b1.isHealthy ? "All systems nominal" : "503 Service Suspended: Render Free 5GB Monthly Bandwidth Exceeded"),
+        backend1DownReason: b1?.downReason || (b1?.isHealthy ? "All systems nominal" : "503 Service Suspended: Render Free 5GB Monthly Bandwidth Exceeded"),
         usersRoutedTo: usersRoutedToMessage,
         nextStandby: activeCount === 2 ? `${activeNodes[1].name} (Active 50% Co-Worker)` : activeCount === 1 ? "Single Node Failover" : "All Nodes Active",
         userImpact: activeCount > 0

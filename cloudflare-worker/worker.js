@@ -262,6 +262,7 @@ export default {
       const activeOrigins = streamOrigins.filter((o) => getOriginCooldownRemaining(o) === 0);
       const resHeaders = new Headers({
         'Content-Type': 'application/json',
+        'Cache-Control': 'no-store',
       });
       applyCors(resHeaders, request);
       resHeaders.set('X-Cluster-Active-Nodes', String(activeOrigins.length));
@@ -588,6 +589,7 @@ export default {
         }
 
         const headers = new Headers(cachedResponse.headers);
+        headers.set('Cache-Control', 'private, no-store');
         headers.set('X-Real-Source', 'CLOUDFLARE_WORKER');
         headers.set('X-Source-Label', `Cloudflare Edge Worker (${edgeColo} CDN Cache)`);
         headers.set('X-Edge-Cache', 'HIT');
@@ -644,6 +646,9 @@ export default {
           const originReqUrl = new URL(url.pathname + url.search, curOrigin);
           originReqUrl.searchParams.set('direct', '1'); // Force Render origin to stream directly without 302 redirect loops
           const forwardHeaders = new Headers(request.headers);
+          for (const h of ['x-worker-secret', 'x-worker-signature', 'x-admin-bypass', 'x-cluster-sync', 'x-direct-origin', 'x-via-worker']) {
+            forwardHeaders.delete(h);
+          }
           forwardHeaders.set('Origin', curOrigin); // Ensure Render server CORS always accepts the worker's proxy request
           forwardHeaders.set('X-Forwarded-Host', url.host);
           forwardHeaders.set('X-Via-Worker', 'true');
@@ -749,7 +754,7 @@ export default {
         // Build Response Headers
         const responseHeaders = new Headers(originRes.headers);
         applyCors(responseHeaders, request);
-        responseHeaders.set('Cache-Control', 'public, max-age=2592000, s-maxage=2592000, immutable');
+        responseHeaders.set('Cache-Control', 'private, no-store');
         responseHeaders.set('Accept-Ranges', 'bytes');
         responseHeaders.set('X-Edge-Location', edgeColo);
         responseHeaders.set('X-Upstream-Origin', activeOriginUsed);
@@ -1000,7 +1005,16 @@ export default {
       const origin = streamOrigins[i];
       try {
         const originReqUrl = new URL(url.pathname + url.search, origin);
-        const originRes = await fetch(new Request(originReqUrl.toString(), request));
+        const passHeaders = new Headers(request.headers);
+        for (const h of ['x-worker-secret', 'x-worker-signature', 'x-admin-bypass', 'x-cluster-sync', 'x-direct-origin', 'x-via-worker']) {
+          passHeaders.delete(h);
+        }
+        const originRes = await fetch(new Request(originReqUrl.toString(), {
+          method: request.method,
+          headers: passHeaders,
+          body: request.method !== 'GET' && request.method !== 'HEAD' ? request.body : undefined,
+          redirect: 'follow',
+        }));
 
         const routingHeader = originRes.headers.get('x-render-routing') || '';
         // CRITICAL: Never treat intentional 503 Maintenance Lockdown as a suspended/down origin!

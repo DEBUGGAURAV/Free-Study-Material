@@ -597,7 +597,7 @@ async function processWhatsAppMessage(msg) {
             return sendWaText(phone, "❌ No account found for this WhatsApp number.\nSend *login* (choose 2 for Email) or *register*.");
           }
           if (found.data.isBlocked) return sendWaText(phone, "🚫 Account restricted.");
-          await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
+          if (db) await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
           return sendWaWelcomeMenu(phone, `✅ *Verified & Logged In!* Welcome *${found.data.name || "Student"}*.`);
         }
         if (lower === "2") {
@@ -625,7 +625,7 @@ async function processWhatsAppMessage(msg) {
         }
         await clearFailedAttempts(sess.email, `wa:${phone}`).catch(() => {});
         if (found.data.isBlocked) return sendWaText(phone, "🚫 Account restricted.");
-        await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
+        if (db) await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
         return sendWaWelcomeMenu(phone, `✅ *Login Successful!* Welcome *${found.data.name || "Student"}*.`);
       }
     }
@@ -773,8 +773,9 @@ async function processWhatsAppMessage(msg) {
       if (sess.step === "new_password") {
         if (rawText.length < 6) return sendWaText(phone, "⚠️ Password must be at least 6 chars:");
         waSessionState.delete(phone);
+        if (!db) return sendWaText(phone, "⚠️ Database unavailable.");
         const hash = await bcrypt.hash(rawText, await bcrypt.genSalt(10));
-        await db.collection("users").doc(sess.userId).set({ password: hash, passwordHash: hash, updatedAt: new Date().toISOString() }, { merge: true });
+        await db.collection("users").doc(sess.userId).set({ password: hash, passwordHash: hash, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
         return sendWaWelcomeMenu(phone, "✅ *Password Updated!* Send *login* to sign in.");
       }
     }
@@ -888,6 +889,7 @@ async function processWhatsAppMessage(msg) {
     if (sess.flow === "chat_priv_create") {
       if (rawText.length < 2) return sendWaText(phone, "⚠️ Enter Room Name (min 2 chars):");
       waSessionState.delete(phone);
+      if (!db || !linkedCheck) return sendWaText(phone, "⚠️ Session expired. Please *login* again.");
       const code = crypto.randomBytes(3).toString("hex").toUpperCase();
       await db.collection("private_chat_rooms").doc(code).set({
         code,
@@ -1014,6 +1016,7 @@ async function processWhatsAppMessage(msg) {
     return sendWaText(phone, "🆘 *Help & Support*\n\n1️⃣ Create Support Ticket\n2️⃣ Track Ticket\n3️⃣ Quick FAQs");
   }
   if (lower === "ask" || lower === "/ask") {
+    trimMap(waAiMode, 2000);
     waAiMode.add(phone);
     return sendWaText(phone, "🤖 *AI Doubt Mode Active!* Ask anything (send *exitai* to stop).");
   }
@@ -1033,6 +1036,7 @@ async function processWhatsAppMessage(msg) {
       waChatMode.delete(phone);
       return sendWaText(phone, "🚫 Study Chat access revoked.");
     }
+    if (!db) return sendWaText(phone, "⚠️ Database unavailable.");
     const colRef = activeChat.roomCode
       ? db.collection("private_chat_rooms").doc(activeChat.roomCode).collection("messages")
       : db.collection("chat_messages");
@@ -1127,18 +1131,19 @@ router.get("/webhook", (req, res) => {
 
 router.post("/webhook", (req, res) => {
   const { appSecret } = getWaConfig();
-  if (appSecret) {
-    const sig = String(req.headers["x-hub-signature-256"] || "");
-    const raw = req.rawBody;
-    if (!sig.startsWith("sha256=") || !raw) {
-      return res.sendStatus(401);
-    }
-    const expected = "sha256=" + crypto.createHmac("sha256", appSecret).update(raw).digest("hex");
-    const sigBuf = Buffer.from(sig);
-    const expBuf = Buffer.from(expected);
-    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
-      return res.sendStatus(401);
-    }
+  if (!appSecret) {
+    return res.sendStatus(503);
+  }
+  const sig = String(req.headers["x-hub-signature-256"] || "");
+  const raw = req.rawBody;
+  if (!sig.startsWith("sha256=") || !raw) {
+    return res.sendStatus(401);
+  }
+  const expected = "sha256=" + crypto.createHmac("sha256", appSecret).update(raw).digest("hex");
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return res.sendStatus(401);
   }
 
   res.sendStatus(200);

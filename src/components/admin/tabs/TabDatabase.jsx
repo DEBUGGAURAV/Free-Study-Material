@@ -1159,7 +1159,7 @@ export default function TabDatabase(props) {
                           type="number"
                           min="1"
                           max="180"
-                          value={chatBotSettings.chatRetentionDays || 7}
+                          value={chatBotSettings?.chatRetentionDays || 7}
                           onChange={(e) => setChatBotSettings((prev) => ({ ...prev, chatRetentionDays: Number(e.target.value) || 7 }))}
                           style={{
                             width: "55px",
@@ -1177,7 +1177,7 @@ export default function TabDatabase(props) {
                       </div>
                     </div>
                     <div style={{ fontSize: "0.71rem", color: "var(--text-dim)", marginBottom: "8px", lineHeight: "1.3" }}>
-                      Public &amp; private chat messages in Turso LibSQL table wiped after {chatBotSettings.chatRetentionDays || 7} days.
+                      Public &amp; private chat messages in Turso LibSQL table wiped after {chatBotSettings?.chatRetentionDays || 7} days.
                     </div>
                     <button
                       onClick={handlePruneRetentionMessages}
@@ -1195,7 +1195,7 @@ export default function TabDatabase(props) {
                         color: "#38bdf8",
                       }}
                     >
-                      <span>{chatBotLoading ? "Pruning..." : `🧹 Prune Turso Msgs (${chatBotSettings.chatRetentionDays || 7}d)`}</span>
+                      <span>{chatBotLoading ? "Pruning..." : `🧹 Prune Turso Msgs (${chatBotSettings?.chatRetentionDays || 7}d)`}</span>
                     </button>
                   </div>
 
@@ -1542,7 +1542,7 @@ export default function TabDatabase(props) {
                   const rawCol = dbOverview?.collections?.[col];
                   const count = typeof rawCol === "number"
                     ? rawCol
-                    : (rawCol?.count ?? rawCol?.size ?? (col === "notes" ? notes.length : 0));
+                    : (rawCol?.count ?? rawCol?.size ?? (col === "notes" ? (notes?.length ?? 0) : 0));
                   const isSelected = selectedCollection === col;
 
                   return (
