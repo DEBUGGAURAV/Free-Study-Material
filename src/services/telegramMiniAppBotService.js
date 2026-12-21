@@ -14,10 +14,17 @@
  *   - /chat         -> Live Student Chat Hall inside Bot (/exitchat to leave)
  *   - /install      -> Direct PWA Install page (/install — NO login page)
  */
+const fs = require("fs");
+const path = require("path");
+const Module = require("module");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
+const jwt = require("jsonwebtoken");
+const QRCode = require("qrcode");
 const { db } = require("../firebase");
+const { JWT_SECRET } = require("../middleware/auth");
 const { getSiteUrl } = require("../config/siteConfig");
+const { getDocumentBufferFromChannel } = require("../telegram/mtproto");
 const { getAllCachedNotes, upsertNoteInCache } = require("./tursoNotesCacheService");
 const { cacheUserInTurso, getCachedUserByMobileFromTurso } = require("./tursoUserCacheService");
 const { encryptUserObject, decryptUserObject, blindIndex } = require("../utils/cryptoVault");
@@ -44,7 +51,6 @@ const profileFlowState = new Map(); // chatId -> { field: "name" | "college" | "
 const uploadFlowState = new Map(); // chatId -> { step: "meta" | "files", subject, branch, year, count }
 const helpFlowState = new Map(); // chatId -> { step: "category" | "guest_name" | "guest_email" | "question" | "track_code" | "reply_text", category, name, email, ticketCode }
 const privateChatFlowState = new Map(); // chatId -> { step: "join_code" | "create_name" }
-const searchChecklistState = new Map(); // searchKey -> { chatId, query, items: [{ id, title, subject, branch, year, description }], selected: Set<number> }
 const otpCooldownMap = new Map(); // chatId -> lastOtpSentMs
 const guestBotTickets = new Map(); // chatId -> Set<ticketCode>
 const processedUpdateIds = new Set(); // deduplicate update_id across overlapping polls
@@ -368,36 +374,79 @@ async function findLinkedStudentByChatId(chatId) {
   }
 }
 
-async function sendPdfDocumentToChat(token, chatId, note) {
-  if (note?.telegramStudentBotFileId) {
-    const directRes = await callBotApi(token, "sendDocument", {
-      chat_id: chatId,
-      document: note.telegramStudentBotFileId,
-      caption: `📄 ${note.title || "Study Note"}\n📚 ${note.subject || "General"}`,
-    });
-    if (directRes?.ok) return true;
+let cachedApplyPdfBrandingCore = null;
+function getApplyPdfBrandingCore() {
+  if (cachedApplyPdfBrandingCore) return cachedApplyPdfBrandingCore;
+  const corePath = path.resolve(__dirname, "../utils/pdfBrandingCore.js");
+  const rawSrc = fs.readFileSync(corePath, "utf8");
+  const cjsSrc =
+    rawSrc.replace(/^export\s+/gm, "") +
+    "\nmodule.exports = { toPdfSafeText, appendSourceParam, applyPdfBrandingCore };";
+  const mod = new Module(corePath, module);
+  mod.filename = corePath;
+  mod.paths = Module._nodeModulePaths(path.dirname(corePath));
+  mod._compile(cjsSrc, corePath);
+  cachedApplyPdfBrandingCore = mod.exports.applyPdfBrandingCore;
+  return cachedApplyPdfBrandingCore;
+}
+
+async function brandPdfBufferForBot(pdfBuffer, note) {
+  if (!pdfBuffer || pdfBuffer.length < 200 || pdfBuffer.length > 48 * 1024 * 1024) {
+    return pdfBuffer;
   }
-
-  const vaultBotToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
-  const botFileId = note?.telegramBotFileId || note?.telegramFileId;
-  if (!vaultBotToken || !botFileId) return false;
-  if (note?.fileSize && Number(note.fileSize) > 20 * 1024 * 1024) return false;
-
   try {
-    const infoRes = await fetch(
-      `https://api.telegram.org/bot${vaultBotToken}/getFile?file_id=${encodeURIComponent(botFileId)}`
-    );
-    const infoJson = await infoRes.json().catch(() => null);
-    const filePath = infoJson?.result?.file_path;
-    if (!infoJson?.ok || !filePath) return false;
+    const rawSiteUrl = getSiteUrl().replace(/\/+$/, "");
+    const siteUrl = /^https?:\/\//i.test(rawSiteUrl) ? rawSiteUrl : "https://freestudymaterial.pages.dev";
+    let siteDomain = "freestudymaterial.pages.dev";
+    try {
+      siteDomain = new URL(siteUrl).hostname || siteDomain;
+    } catch (_) {}
 
-    const fileRes = await fetch(`https://api.telegram.org/file/bot${vaultBotToken}/${filePath}`);
-    if (!fileRes.ok) return false;
-    const arrayBuf = await fileRes.arrayBuffer();
-    if (!arrayBuf || arrayBuf.byteLength === 0) return false;
+    const noteId = String(note?.id || "").trim();
+    const noteUrl = noteId ? `${siteUrl}/note/${encodeURIComponent(noteId)}` : siteUrl;
+
+    const [qrPngBytes, siteQrPngBytes] = await Promise.all([
+      QRCode.toBuffer(noteUrl, { type: "png", width: 220, margin: 1 }).catch(() => null),
+      QRCode.toBuffer(siteUrl, { type: "png", width: 220, margin: 1 }).catch(() => null),
+    ]);
+
+    const applyPdfBrandingCore = getApplyPdfBrandingCore();
+    const branded = await applyPdfBrandingCore({
+      pdfBytes: new Uint8Array(pdfBuffer),
+      qrPngBytes: qrPngBytes ? new Uint8Array(qrPngBytes) : null,
+      siteQrPngBytes: siteQrPngBytes ? new Uint8Array(siteQrPngBytes) : null,
+      meta: {
+        title: note?.title || "Study Note",
+        subject: note?.subject || "General",
+        branch: note?.branch || "",
+        course: note?.course || "",
+        year: note?.year || "",
+        siteName: "Free Study Material",
+        siteDomain,
+        noteUrl,
+        siteUrl,
+      },
+    });
+
+    if (branded?.branded && branded?.bytes?.length > 200 && branded.bytes.length <= 50 * 1024 * 1024) {
+      return Buffer.from(branded.bytes);
+    }
+  } catch (_) {}
+  return pdfBuffer;
+}
+
+async function sendPdfBufferToTelegramChat(token, chatId, note, pdfBuffer, mimeType = "application/pdf") {
+  if (!pdfBuffer || !pdfBuffer.length || pdfBuffer.length > 50 * 1024 * 1024) return false;
+  try {
+    const finalBuffer =
+      !mimeType || String(mimeType).toLowerCase().includes("pdf")
+        ? await brandPdfBufferForBot(pdfBuffer, note)
+        : pdfBuffer;
+
+    if (!finalBuffer || !finalBuffer.length || finalBuffer.length > 50 * 1024 * 1024) return false;
 
     const safeName =
-      String(note.title || "Study_Note")
+      String(note?.title || "Study_Note")
         .replace(/[^\w\s.-]+/g, "")
         .trim()
         .slice(0, 60) || "Study_Note";
@@ -405,18 +454,143 @@ async function sendPdfDocumentToChat(token, chatId, note) {
 
     const form = new FormData();
     form.append("chat_id", String(chatId));
-    form.append("caption", `📄 ${note.title || "Study Note"}\n📚 ${note.subject || "General"}`);
-    form.append("document", new Blob([arrayBuf], { type: "application/pdf" }), filename);
+    form.append("caption", `📄 ${note?.title || "Study Note"}\n📚 ${note?.subject || "General"}`);
+    form.append("document", new Blob([finalBuffer], { type: mimeType || "application/pdf" }), filename);
 
     const sendRes = await fetch(`https://api.telegram.org/bot${token}/sendDocument`, {
       method: "POST",
       body: form,
     });
     const sendJson = await sendRes.json().catch(() => ({ ok: false }));
-    return Boolean(sendJson?.ok);
+    if (sendJson?.ok) {
+      const newFileId = sendJson?.result?.document?.file_id;
+      if (newFileId && note?.id) {
+        const noteIdStr = String(note.id);
+        if (db) {
+          db.collection("notes")
+            .doc(noteIdStr)
+            .set({ telegramStudentBotBrandedFileId: newFileId }, { merge: true })
+            .catch(() => {});
+        }
+        try {
+          upsertNoteInCache({ ...note, telegramStudentBotBrandedFileId: newFileId });
+        } catch (_) {}
+      }
+      return true;
+    }
+    return false;
   } catch (_) {
     return false;
   }
+}
+
+async function sendPdfDocumentToChat(token, chatId, note, linkedUser = null) {
+  if (!note) return false;
+
+  // 1) Fast path: cached branded file_id for this Student Bot
+  if (note.telegramStudentBotBrandedFileId) {
+    const directRes = await callBotApi(token, "sendDocument", {
+      chat_id: chatId,
+      document: note.telegramStudentBotBrandedFileId,
+      caption: `📄 ${note.title || "Study Note"}\n📚 ${note.subject || "General"}`,
+    });
+    if (directRes?.ok) return true;
+  }
+
+  // 2) Cloudflare Edge CDN (fsm-edge Worker — zero origin load on CDN HIT)
+  if (note.id && (!note.fileSize || Number(note.fileSize) <= 50 * 1024 * 1024)) {
+    try {
+      const cfWorker = String(
+        process.env.CF_WORKER_URL || process.env.VITE_CF_WORKER_URL || "https://fsm-edge.jnplotus.workers.dev"
+      )
+        .trim()
+        .replace(/\/+$/, "");
+      if (cfWorker && JWT_SECRET) {
+        const botJwt = jwt.sign(
+          {
+            id: linkedUser?.id || `tg_bot_${chatId}`,
+            email: linkedUser?.email || undefined,
+            year: linkedUser?.year || note?.year || undefined,
+            role: linkedUser?.role || "student",
+            telegramChatId: String(chatId),
+          },
+          JWT_SECRET,
+          { algorithm: "HS256", expiresIn: "2m" }
+        );
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        try {
+          const cdnUrl = `${cfWorker}/api/notes/${encodeURIComponent(String(note.id))}/stream.pdf?download=1`;
+          const cdnRes = await fetch(cdnUrl, {
+            headers: { Authorization: `Bearer ${botJwt}` },
+            signal: controller.signal,
+          });
+          const ct = String(cdnRes.headers?.get("content-type") || "").toLowerCase();
+          if (cdnRes.ok && !ct.includes("text/html") && !ct.includes("application/json")) {
+            const arrayBuf = await cdnRes.arrayBuffer();
+            if (arrayBuf && arrayBuf.byteLength > 200 && arrayBuf.byteLength <= 50 * 1024 * 1024) {
+              const buf = Buffer.from(arrayBuf);
+              const headerSample = buf.subarray(0, Math.min(1024, buf.length)).toString("latin1");
+              if (headerSample.includes("%PDF")) {
+                if (await sendPdfBufferToTelegramChat(token, chatId, note, buf, "application/pdf")) {
+                  return true;
+                }
+              }
+            }
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 3) Vault Bot API fallback (<= 20MB Telegram getFile limit)
+  const vaultBotToken = (process.env.TELEGRAM_BOT_TOKEN || "").trim();
+  const botFileId = note.telegramBotFileId || note.telegramFileId;
+  if (vaultBotToken && botFileId && (!note.fileSize || Number(note.fileSize) <= 20 * 1024 * 1024)) {
+    try {
+      const infoRes = await fetch(
+        `https://api.telegram.org/bot${vaultBotToken}/getFile?file_id=${encodeURIComponent(botFileId)}`
+      );
+      const infoJson = await infoRes.json().catch(() => null);
+      const filePath = infoJson?.result?.file_path;
+      if (infoJson?.ok && filePath) {
+        const fileRes = await fetch(`https://api.telegram.org/file/bot${vaultBotToken}/${filePath}`);
+        if (fileRes.ok) {
+          const arrayBuf = await fileRes.arrayBuffer();
+          if (arrayBuf && arrayBuf.byteLength > 0) {
+            const buf = Buffer.from(arrayBuf);
+            if (await sendPdfBufferToTelegramChat(token, chatId, note, buf, "application/pdf")) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // 4) MTProto Vault Channel fallback (telegramMessageId — handles notes uploaded via MTProto)
+  if (note.telegramMessageId && (!note.fileSize || Number(note.fileSize) <= 50 * 1024 * 1024)) {
+    try {
+      const docData = await getDocumentBufferFromChannel(note.telegramMessageId);
+      if (docData?.buffer && docData.buffer.length > 0) {
+        if (
+          await sendPdfBufferToTelegramChat(
+            token,
+            chatId,
+            note,
+            docData.buffer,
+            docData.mimeType || "application/pdf"
+          )
+        ) {
+          return true;
+        }
+      }
+    } catch (_) {}
+  }
+
+  return false;
 }
 
 async function sendInstallMessage(token, chatId) {
@@ -511,7 +685,7 @@ async function sendWelcomeMenu(token, chatId, bannerHtml = "") {
   const text =
     `${bannerPrefix}🤖 <b>Free Study Material Chat Bot</b> • ${botStateBadge}\n${statusLine}\n\n` +
     `💬 <b>Chat Commands:</b>\n` +
-    `• <code>search DBMS</code> — Search Checklist, View &amp; Download PDFs\n` +
+    `• <code>search DBMS</code> — Search, View &amp; Download PDFs\n` +
     `• <code>/upload</code> — Upload Single or Multiple PDFs\n` +
     `• <code>ask What is Deadlock?</code> — Instant AI Answer\n` +
     `• <code>/chat</code> — Live Student Chat Hall\n` +
@@ -528,27 +702,6 @@ async function sendWelcomeMenu(token, chatId, bannerHtml = "") {
     disable_web_page_preview: true,
     reply_markup: { inline_keyboard: rows },
   });
-}
-
-function buildChecklistKeyboard(searchKey, session) {
-  const rows = session.items.map((item, idx) => {
-    const checked = session.selected.has(idx);
-    const label = `${checked ? "✅" : "⬜"} ${String(item.title || "Note").slice(0, 36)} (${String(item.subject || "PDF").slice(0, 14)})`;
-    return [{ text: label, callback_data: `chk_tog:${searchKey}:${idx}` }];
-  });
-  rows.push([
-    { text: "☑️ Select All", callback_data: `chk_all:${searchKey}` },
-    { text: "⬜ Clear", callback_data: `chk_clr:${searchKey}` },
-  ]);
-  rows.push([
-    { text: `📥 Download Selected (${session.selected.size})`, callback_data: `chk_dl:${searchKey}` },
-    { text: `👁️ View Selected (${session.selected.size})`, callback_data: `chk_view:${searchKey}` },
-  ]);
-  rows.push([
-    { text: "🔄 Start", callback_data: "bot_start_menu" },
-    { text: "🏠 Back to Home", callback_data: "bot_back_menu" },
-  ]);
-  return { inline_keyboard: rows };
 }
 
 async function sendSearchResults(token, chatId, query) {
@@ -584,7 +737,12 @@ async function sendSearchResults(token, chatId, query) {
     });
   }
 
-  const notes = await getAllCachedNotes().catch(() => []);
+  let notes = await getAllCachedNotes().catch(() => []);
+  if ((!Array.isArray(notes) || notes.length === 0) && db) {
+    const snap = await db.collection("notes").limit(120).get();
+    notes = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  }
+
   const matches = (Array.isArray(notes) ? notes : [])
     .filter((n) => {
       if (!n || n.isVisible === false) return false;
@@ -593,41 +751,59 @@ async function sendSearchResults(token, chatId, query) {
         .toLowerCase();
       return hay.includes(q);
     })
-    .slice(0, 6);
+    .slice(0, 4);
 
   if (!matches.length) {
     return callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: `❌ No notes matched <b>${escapeHtml(q)}</b>.\nTry another keyword.`,
       parse_mode: "HTML",
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "🔄 Start", callback_data: "bot_start_menu" },
+            { text: "🏠 Back to Home", callback_data: "bot_back_menu" },
+          ],
+        ],
+      },
     });
   }
 
-  const searchKey = crypto.randomBytes(4).toString("hex");
-  trimMap(searchChecklistState, 500);
-  const session = {
-    chatId: String(chatId),
-    query: q,
-    items: matches.map((n) => ({
-      id: String(n.id || ""),
-      title: n.title || "Study Note",
-      subject: n.subject || "General",
-      branch: n.branch || "",
-      year: n.year || "All Years",
-      description: n.description || "",
-    })),
-    selected: new Set(),
-  };
-  searchChecklistState.set(searchKey, session);
-
   await callBotApi(token, "sendMessage", {
     chat_id: chatId,
-    text:
-      `☑️ <b>Checklist for "${escapeHtml(q)}" (${matches.length} Notes)</b>\n` +
-      `Tick notes below (⬜ → ✅) and tap <b>Download Selected</b> or <b>View Selected</b>:`,
+    text: `🔍 <b>Top ${matches.length} Note(s) for "${escapeHtml(q)}":</b>`,
     parse_mode: "HTML",
-    reply_markup: buildChecklistKeyboard(searchKey, session),
   });
+
+  const siteUrl = getSiteUrl().replace(/\/+$/, "");
+  const isHttpsSite = /^https:\/\//i.test(siteUrl);
+
+  for (let i = 0; i < matches.length; i++) {
+    const n = matches[i];
+    const noteId = String(n.id || "").slice(0, 48);
+    const meta = [n.subject || "General", n.branch || "", n.year || "All Years"].filter(Boolean).join(" • ");
+    const viewBtn = isHttpsSite
+      ? { text: "👁️ View in Reader", web_app: { url: `${siteUrl}/note/${encodeURIComponent(noteId)}` } }
+      : { text: "👁️ View", callback_data: `read:${noteId}` };
+    const rows = [
+      [
+        viewBtn,
+        { text: "📥 Download PDF", callback_data: `dl:${noteId}` },
+      ],
+    ];
+    if (i === matches.length - 1) {
+      rows.push([
+        { text: "🔄 Start", callback_data: "bot_start_menu" },
+        { text: "🏠 Back to Home", callback_data: "bot_back_menu" },
+      ]);
+    }
+    await callBotApi(token, "sendMessage", {
+      chat_id: chatId,
+      text: `📄 <b>${escapeHtml(n.title || "Study Note")}</b>\n📚 ${escapeHtml(meta)}`,
+      parse_mode: "HTML",
+      reply_markup: { inline_keyboard: rows },
+    });
+  }
 }
 
 async function handleAiAsk(question) {
@@ -2469,90 +2645,6 @@ async function processUpdate(token, update) {
       return;
     }
 
-    if (data.startsWith("chk_tog:") || data.startsWith("chk_all:") || data.startsWith("chk_clr:")) {
-      const parts = data.split(":");
-      const action = parts[0];
-      const searchKey = parts[1] || "";
-      const session = searchChecklistState.get(searchKey);
-      if (!session || session.chatId !== String(chatId)) {
-        await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⌛ Search checklist expired. Please search again." });
-        return;
-      }
-      if (action === "chk_tog") {
-        const idx = Number(parts[2]);
-        if (Number.isInteger(idx) && idx >= 0 && idx < session.items.length) {
-          if (session.selected.has(idx)) session.selected.delete(idx);
-          else session.selected.add(idx);
-        }
-      } else if (action === "chk_all") {
-        session.items.forEach((_, i) => session.selected.add(i));
-      } else if (action === "chk_clr") {
-        session.selected.clear();
-      }
-      await callBotApi(token, "editMessageReplyMarkup", {
-        chat_id: chatId,
-        message_id: cq.message?.message_id,
-        reply_markup: buildChecklistKeyboard(searchKey, session),
-      });
-      return;
-    }
-
-    if (data.startsWith("chk_dl:") || data.startsWith("chk_view:")) {
-      const isView = data.startsWith("chk_view:");
-      if (!linkedCheck || linkedCheck.isBlocked) {
-        await callBotApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "🔐 Please log in first using <code>/login</code> to access notes.",
-          parse_mode: "HTML",
-        });
-        return;
-      }
-      const searchKey = data.split(":")[1] || "";
-      const session = searchChecklistState.get(searchKey);
-      if (!session || session.chatId !== String(chatId)) {
-        await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⌛ Search checklist expired. Please search again." });
-        return;
-      }
-      if (!session.selected.size) {
-        await callBotApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "☑️ Please tick at least 1 note first (tap ⬜ next to a note).",
-        });
-        return;
-      }
-      const chosen = Array.from(session.selected).sort((a, b) => a - b).map((i) => session.items[i]).filter(Boolean);
-      let sentCount = 0;
-      for (const item of chosen) {
-        let noteData = null;
-        if (db && item.id) {
-          try {
-            const nDoc = await db.collection("notes").doc(item.id).get();
-            if (nDoc.exists) noteData = { id: nDoc.id, ...nDoc.data() };
-          } catch (_) {}
-        }
-        if (!noteData) noteData = item;
-        if (noteData.isVisible === false) continue;
-        if (isView) {
-          const desc = noteData.description ? `\n📝 ${escapeHtml(String(noteData.description).slice(0, 350))}` : "";
-          await callBotApi(token, "sendMessage", {
-            chat_id: chatId,
-            text: `👁️ <b>${escapeHtml(noteData.title || item.title)}</b>\n📚 ${escapeHtml(noteData.subject || item.subject)}${desc}`,
-            parse_mode: "HTML",
-          });
-        }
-        const ok = await sendPdfDocumentToChat(token, chatId, noteData);
-        if (ok) sentCount += 1;
-      }
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text: sentCount > 0
-          ? `✅ Sent <b>${sentCount}/${chosen.length}</b> selected PDF(s) right here in Telegram!`
-          : "⚠️ Selected note PDFs could not be sent directly right now.",
-        parse_mode: "HTML",
-      });
-      return;
-    }
-
     if (data === "bot_login_start") {
       await startBotLoginFlow(token, chatId);
     } else if (data === "bot_login_phone") {
@@ -2572,7 +2664,7 @@ async function processUpdate(token, update) {
         chat_id: chatId,
         text:
           "❓ <b>Quick FAQs</b>\n\n" +
-          "1️⃣ <b>Search &amp; Download:</b> Login via <code>/login</code>, then send <code>search DBMS</code> to get a multi-select checklist.\n" +
+          "1️⃣ <b>Search &amp; Download:</b> Login via <code>/login</code>, then send <code>search DBMS</code> to view and download PDFs.\n" +
           "2️⃣ <b>Upload PDFs:</b> Send <code>/upload</code> to upload 1 or multiple PDFs.\n" +
           "3️⃣ <b>Forgot Password:</b> Use <code>/forgot</code> via Telegram Number or Email OTP.\n" +
           "4️⃣ <b>PWA App Install:</b> Tap <b>Install App (PWA)</b> or send <code>/install</code> (no login needed).",
@@ -2823,6 +2915,15 @@ async function processUpdate(token, update) {
       const year = noteData?.year ? ` • ${escapeHtml(noteData.year)}` : "";
       const desc = noteData?.description ? `\n📝 ${escapeHtml(String(noteData.description).slice(0, 500))}` : "";
 
+      const siteUrl = getSiteUrl().replace(/\/+$/, "");
+      const isHttpsSite = /^https:\/\//i.test(siteUrl);
+      const inlineButtons = isHttpsSite
+        ? [
+            { text: "👁️ Open in Reader", web_app: { url: `${siteUrl}/note/${encodeURIComponent(noteId)}` } },
+            { text: "📥 Download PDF", callback_data: `dl:${noteId.slice(0, 48)}` },
+          ]
+        : [{ text: "📥 Download PDF", callback_data: `dl:${noteId.slice(0, 48)}` }];
+
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
         text:
@@ -2830,12 +2931,12 @@ async function processUpdate(token, update) {
           `📚 ${subject}${branch}${year}${desc}`,
         parse_mode: "HTML",
         reply_markup: {
-          inline_keyboard: [[{ text: "📥 Download PDF", callback_data: `dl:${noteId.slice(0, 48)}` }]],
+          inline_keyboard: [inlineButtons],
         },
       });
 
-      if (noteData) {
-        await sendPdfDocumentToChat(token, chatId, noteData);
+      if (noteData && !isHttpsSite) {
+        await sendPdfDocumentToChat(token, chatId, noteData, linkedUser);
       }
     } else if (data.startsWith("dl:")) {
       const noteId = data.slice(3).trim();
@@ -2868,7 +2969,7 @@ async function processUpdate(token, update) {
         return;
       }
 
-      const sentInBot = await sendPdfDocumentToChat(token, chatId, noteData);
+      const sentInBot = await sendPdfDocumentToChat(token, chatId, noteData, linkedUser);
       if (!sentInBot) {
         await callBotApi(token, "sendMessage", {
           chat_id: chatId,
