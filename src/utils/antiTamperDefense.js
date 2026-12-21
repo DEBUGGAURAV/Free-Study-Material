@@ -417,12 +417,30 @@ export function initAntiTamperDefense() {
     });
   } catch (_) {}
 
-  // 4. Right-click Context Menu & DevTools Keyboard Shortcuts Shield (All Users)
+  // 4. Right-click Context Menu & DevTools Keyboard Shortcuts Shield (Desktop Inspect Blocked; Mobile Touch Safe)
+  const isMobileTouch = () => {
+    try {
+      const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
+      const uaMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || "");
+      return Boolean(coarse || uaMobile);
+    } catch (_) {
+      return false;
+    }
+  };
+
   try {
     document.addEventListener(
       "contextmenu",
       (e) => {
+        const tag = String(e.target?.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable) {
+          return; // Allow normal copy/paste in input fields
+        }
         e.preventDefault();
+        // On mobile/PWA touch screens, accidental long-press during scroll fires contextmenu — do not punish students!
+        if (isMobileTouch() || e.pointerType === "touch") {
+          return;
+        }
         reportTamperIncident("Right-click Inspect menu blocked");
       },
       { capture: true }
@@ -448,17 +466,21 @@ export function initAntiTamperDefense() {
     );
   } catch (_) {}
 
-  // 5. Multi-Vector disable-devtool Guard (Active for ALL Users)
+  // 5. Multi-Vector disable-devtool Guard (Active for ALL Users, mobile false-positives filtered)
   try {
     disableDevtool({
-      disableMenu: true,
+      disableMenu: false,
       clearLog: true,
       disableSelect: false,
       disableCopy: false,
       disableCut: false,
       disablePaste: false,
-      interval: 250,
+      interval: 350,
       ondevtoolopen: (type) => {
+        // Ignore mobile viewport resize (address bar/keyboard) and scroll CPU timing jitters on touch PWAs
+        if (isMobileTouch() && (type === 2 || type === 6)) {
+          return;
+        }
         const detectorLabel = DETECTOR_NAMES[type] || `Detector #${type}`;
         reportTamperIncident(
           `Developer Tools / Inspect Mode Opened (${detectorLabel})`,
