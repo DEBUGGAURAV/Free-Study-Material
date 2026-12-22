@@ -214,24 +214,31 @@ const FLOW_TTL_MS = 30 * 60 * 1000;
 
 async function getSharedFlowState(map, flowName, chatId) {
   const key = String(chatId);
-  const local = map.get(key);
-  if (local) return local;
-  if (!db) return null;
-  try {
-    const doc = await db.collection("telegram_bot_flows").doc(key).get();
-    if (!doc.exists) return null;
-    const data = doc.data() || {};
-    if (data.flow !== flowName || !data.state) return null;
-    if (Date.now() - Number(data.updatedAtMs || 0) > FLOW_TTL_MS) {
-      db.collection("telegram_bot_flows").doc(key).delete().catch(() => {});
-      return null;
+  if (db) {
+    try {
+      const doc = await db.collection("telegram_bot_flows").doc(key).get();
+      if (!doc.exists) {
+        map.delete(key);
+        return null;
+      }
+      const data = doc.data() || {};
+      if (data.flow !== flowName || !data.state) {
+        map.delete(key);
+        return null;
+      }
+      if (Date.now() - Number(data.updatedAtMs || 0) > FLOW_TTL_MS) {
+        db.collection("telegram_bot_flows").doc(key).delete().catch(() => {});
+        map.delete(key);
+        return null;
+      }
+      trimMap(map);
+      map.set(key, data.state);
+      return data.state;
+    } catch (_) {
+      return map.get(key) || null;
     }
-    trimMap(map);
-    map.set(key, data.state);
-    return data.state;
-  } catch (_) {
-    return null;
   }
+  return map.get(key) || null;
 }
 
 async function setSharedFlowState(map, flowName, chatId, state) {
@@ -263,7 +270,7 @@ async function clearSharedFlowState(map, flowName, chatId) {
   }
 }
 
-function clearInteractiveFlows(chatId) {
+function clearLocalFlowMaps(chatId) {
   const key = String(chatId);
   aiModeUsers.delete(key);
   loginFlowState.delete(key);
@@ -273,6 +280,11 @@ function clearInteractiveFlows(chatId) {
   uploadFlowState.delete(key);
   helpFlowState.delete(key);
   privateChatFlowState.delete(key);
+}
+
+function clearInteractiveFlows(chatId) {
+  const key = String(chatId);
+  clearLocalFlowMaps(chatId);
   if (db) {
     db.collection("telegram_bot_flows").doc(key).delete().catch(() => {});
   }
@@ -1412,7 +1424,7 @@ async function startBotLoginFlow(token, chatId) {
 
 async function startBotPhoneLoginFlow(token, chatId) {
   chatModeUsers.delete(String(chatId));
-  clearInteractiveFlows(chatId);
+  clearLocalFlowMaps(chatId);
   await setSharedFlowState(loginFlowState, "login", chatId, { step: "phone_contact" });
 
   return callBotApi(token, "sendMessage", {
@@ -1432,7 +1444,7 @@ async function startBotPhoneLoginFlow(token, chatId) {
 
 async function startBotEmailLoginFlow(token, chatId) {
   chatModeUsers.delete(String(chatId));
-  clearInteractiveFlows(chatId);
+  clearLocalFlowMaps(chatId);
   await setSharedFlowState(loginFlowState, "login", chatId, { step: "email" });
 
   return callBotApi(token, "sendMessage", {
@@ -2080,7 +2092,7 @@ async function startBotRegisterFlow(token, chatId) {
 
 async function beginBotRegisterMode(token, chatId, mode) {
   chatModeUsers.delete(String(chatId));
-  clearInteractiveFlows(chatId);
+  clearLocalFlowMaps(chatId);
   await setSharedFlowState(registerFlowState, "register", chatId, { mode, step: "name" });
 
   return callBotApi(token, "sendMessage", {
@@ -2292,16 +2304,17 @@ async function handleBotRegisterMessage(token, msg, text) {
   }
 
   if (state.step === "email") {
-    const cleanEmail = text.trim().toLowerCase();
-    const emailCheck = validateStudentEmail(cleanEmail);
+    const rawEmail = text.trim().toLowerCase();
+    const emailCheck = validateStudentEmail(rawEmail);
     if (!emailCheck?.isValid) {
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
-        text: `⚠️ ${escapeHtml(emailCheck?.message || "Please enter a valid Email address:")}`,
+        text: `⚠️ ${escapeHtml(emailCheck?.error || emailCheck?.message || "Please enter a valid Email address:")}`,
         parse_mode: "HTML",
       });
       return true;
     }
+    const cleanEmail = emailCheck.normalizedEmail || rawEmail;
     const existing = await findUserByEmail(cleanEmail);
     if (existing) {
       await clearSharedFlowState(registerFlowState, "register", chatId);
