@@ -2661,14 +2661,27 @@ async function handleBotForgotMessage(token, msg, text) {
     try {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(newPass, salt);
+      const newVersion = Date.now();
       await db.collection("users").doc(state.userId).set(
         {
           password: hashedPassword,
           passwordHash: hashedPassword,
+          tokenVersion: newVersion,
+          sessionRevokedAt: newVersion,
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
       );
+      try {
+        const { setRevokedTokenVersion } = require("../middleware/auth");
+        if (typeof setRevokedTokenVersion === "function") setRevokedTokenVersion(state.userId, newVersion);
+      } catch (_) {}
+      cacheUserInTurso({
+        id: state.userId,
+        email: state.email || undefined,
+        passwordHash: hashedPassword,
+        tokenVersion: newVersion,
+      }).catch(() => {});
       await sendWelcomeMenu(
         token,
         chatId,

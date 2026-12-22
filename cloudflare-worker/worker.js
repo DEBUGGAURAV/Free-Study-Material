@@ -440,8 +440,8 @@ export default {
       }
     }
 
-    // 3. Notes Stream Endpoint: /api/notes/:id/stream, /api/notes/:id/stream.pdf, etc.
-    const isNoteStream = url.pathname.includes('/api/notes/') && (
+    // 3. Notes Stream Endpoint: /api/notes/:id/stream, /api/notes/:id/stream.pdf, etc. (GET/HEAD only)
+    const isNoteStream = (request.method === 'GET' || request.method === 'HEAD') && url.pathname.includes('/api/notes/') && (
       url.pathname.endsWith('/stream') ||
       url.pathname.endsWith('/stream.pdf') ||
       url.pathname.includes('/stream') ||
@@ -509,6 +509,11 @@ export default {
       let cachedResponse = await cache.match(cacheKey);
       if (cachedResponse) {
         const noteId = url.pathname.match(/^\/api\/notes\/([^/]+)\//)?.[1];
+        if (!noteId) {
+          const denyHeaders = new Headers({ 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+          applyCors(denyHeaders, request);
+          return new Response(JSON.stringify({ success: false, message: 'Invalid note stream path' }), { status: 403, headers: denyHeaders });
+        }
         if (noteId && (request.method === 'GET' || request.method === 'HEAD')) {
           const accessHeaders = new Headers();
           for (const name of ['authorization', 'cookie', 'cf-connecting-ip', 'x-forwarded-for', 'user-agent', 'accept-language', 'sec-ch-ua-platform-version', 'sec-ch-ua-model']) {

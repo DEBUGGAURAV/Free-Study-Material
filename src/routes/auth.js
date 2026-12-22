@@ -293,12 +293,12 @@ router.post("/register-telegram-initiate", authLimiter, async (req, res) => {
 
     // Create pending session in Telegram Bot Engine (Zero email sent via Brevo!)
     const session = await createPendingRegistration({
-      name: name.trim(),
+      name: cleanName,
       mobile: cleanMobile,
       email: cleanEmail,
-      college: college.trim(),
-      year: (year || "1st Year").trim(),
-      password,
+      college: cleanCollege,
+      year: cleanYear || "1st Year",
+      password: cleanPassword,
     });
 
     return res.json({
@@ -694,10 +694,12 @@ router.post("/forgot-telegram-verify", authLimiter, async (req, res) => {
     const userDocRef = db.collection("users").doc(userId);
     await userDocRef.update({
       password: hashedPassword,
+      passwordHash: hashedPassword,
       tokenVersion: newVersion,
       sessionRevokedAt: newVersion,
       updatedAt: new Date().toISOString(),
     });
+    cacheUserInTurso({ id: userId, email: (email || "").trim().toLowerCase() || undefined, passwordHash: hashedPassword, tokenVersion: newVersion }).catch(() => {});
 
     const targetKey = (email || "").trim().toLowerCase() || (mobile || "").replace(/\D/g, "").slice(-10);
     if (targetKey) {
@@ -956,7 +958,7 @@ router.post("/register-verify-otp", authLimiter, async (req, res) => {
     }).catch(() => {});
 
     // ⚡ Cache user in RAM cache for instant 0ms lookup
-    ramCache.set(`auth_user_${cleanEmail}`, { userRecord: newUser, docId: userId }, 600);
+    ramCache.set(`auth_user_${cleanEmail}`, { userRecord: { ...newUser, password: hashedPassword, passwordHash: hashedPassword }, docId: userId }, 600);
 
     return res.status(201).json({
       success: true,
@@ -1161,7 +1163,7 @@ router.post("/register", authLimiter, async (req, res) => {
     }).catch(() => {});
 
     // ⚡ Cache user in RAM cache for instant 0ms lookup
-    ramCache.set(`auth_user_${cleanEmail}`, { userRecord: newUser, docId: userId }, 600);
+    ramCache.set(`auth_user_${cleanEmail}`, { userRecord: { ...newUser, password: hashedPassword, passwordHash: hashedPassword }, docId: userId }, 600);
 
     return res.status(201).json({
       success: true,
@@ -2694,10 +2696,12 @@ router.post("/forgot-password-verify-otp", authLimiter, async (req, res) => {
     const userDocRef = db.collection("users").doc(userId);
     await userDocRef.update({
       password: hashedPassword,
+      passwordHash: hashedPassword,
       tokenVersion: newVersion,
       sessionRevokedAt: newVersion,
       updatedAt: new Date().toISOString(),
     });
+    cacheUserInTurso({ id: userId, email: cleanEmail || undefined, passwordHash: hashedPassword, tokenVersion: newVersion }).catch(() => {});
 
     const cleanMobile = mobile ? String(mobile).replace(/\D/g, "").slice(-10) : "";
     const targetKey = cleanEmail || cleanMobile;

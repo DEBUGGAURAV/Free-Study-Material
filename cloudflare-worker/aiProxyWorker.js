@@ -140,17 +140,23 @@ async function verifyJwtHs256(token, secret) {
   }
 }
 
-async function hasAiAuthCredential(request, env) {
+async function getVerifiedAiJwtPayload(request, env) {
   const auth = (request.headers.get("Authorization") || "").trim();
   const cookie = request.headers.get("Cookie") || "";
   const bearerMatch = auth.match(/^Bearer\s+([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i);
   const cookieMatch = cookie.match(/(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|token|vault_token)=([^;\s]+)/);
-  const token = bearerMatch?.[1] || cookieMatch?.[1] || null;
-  if (!token) return false;
   const jwtSecret = (env?.JWT_SECRET || "").trim();
-  if (!jwtSecret) return false;
-  const payload = await verifyJwtHs256(token, jwtSecret);
-  return Boolean(payload && (payload.id || payload.email));
+  if (!jwtSecret) return null;
+  for (const cand of [bearerMatch?.[1], cookieMatch?.[1]]) {
+    if (!cand) continue;
+    const payload = await verifyJwtHs256(cand, jwtSecret);
+    if (payload && (payload.id || payload.email)) return payload;
+  }
+  return null;
+}
+
+async function hasAiAuthCredential(request, env) {
+  return Boolean(await getVerifiedAiJwtPayload(request, env));
 }
 
 function hashClientIdentifier(str) {
@@ -704,7 +710,7 @@ export default {
         const host = parsed.hostname.toLowerCase();
         const allowedHosts = getAllClusterOrigins(env)
           .map((origin) => new URL(origin).hostname.toLowerCase());
-        const isAllowed = allowedHosts.includes(host);
+        const isAllowed = parsed.protocol === "https:" && allowedHosts.includes(host);
         if (!isAllowed) {
           const deniedHeaders = new Headers({ "Content-Type": "application/json" });
           applyCors(deniedHeaders, request);
@@ -835,29 +841,15 @@ export default {
           );
         }
 
-        // Prefer JWT token claims (Authorization header or session cookie) over untrusted body.user to prevent audit log spoofing
+        // Use cryptographically verified JWT claims over untrusted body.user to prevent audit log spoofing
         let user = null;
-        const authHeader = request.headers.get("Authorization") || "";
-        let rawJwt = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-        if (!rawJwt) {
-          const cookieHeader = request.headers.get("Cookie") || "";
-          const cookieMatch = cookieHeader.match(/(?:^|;\s*)(?:fsm_token|fsm_admin_token|admin_token|vault_token|token)=([^;\s]+)/);
-          if (cookieMatch) rawJwt = decodeURIComponent(cookieMatch[1]);
-        }
-        if (rawJwt) {
-          try {
-            const jwtPart = rawJwt.split(".")[1];
-            if (jwtPart) {
-              const b64 = jwtPart.replace(/-/g, "+").replace(/_/g, "/");
-              const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
-              const decoded = JSON.parse(atob(padded));
-              user = {
-                name: decoded.name || decoded.userName || "Student Scholar",
-                email: decoded.email || "anonymous@student.edu",
-                mobile: decoded.mobile || decoded.phone || "N/A",
-              };
-            }
-          } catch (_) {}
+        const verifiedClaims = await getVerifiedAiJwtPayload(request, env);
+        if (verifiedClaims) {
+          user = {
+            name: verifiedClaims.name || verifiedClaims.userName || "Student Scholar",
+            email: verifiedClaims.email || "anonymous@student.edu",
+            mobile: verifiedClaims.mobile || verifiedClaims.phone || "N/A",
+          };
         }
         if (!user && body?.user && typeof body.user === "object") {
           user = {
@@ -879,10 +871,13 @@ export default {
           });
         }
 
+        const contextSlice = String(context || "").trim().slice(0, 3000);
         const queryHash = await computeSha256(
           isImageOrDiagram
             ? `${cleanQuery}__img__${String(imageBase64).slice(0, 20000)}`
-            : (cleanQuery || "empty")
+            : contextSlice
+              ? `${cleanQuery}__ctx__${contextSlice}`
+              : (cleanQuery || "empty")
         );
 
         // ====================================================================
@@ -1090,6 +1085,12 @@ export default {
         const originReqUrl = new URL(url.pathname + url.search, origin);
         const forwardHeaders = new Headers(request.headers);
         forwardHeaders.delete("host");
+        forwardHeaders.delete("x-worker-secret");
+        forwardHeaders.delete("x-worker-signature");
+        forwardHeaders.delete("x-admin-bypass");
+        forwardHeaders.delete("x-cluster-sync");
+        forwardHeaders.delete("x-direct-origin");
+        forwardHeaders.delete("x-via-worker");
         forwardHeaders.set("X-Forwarded-Host", url.host);
 
         const proxyInit = {

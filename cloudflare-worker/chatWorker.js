@@ -169,6 +169,12 @@ export default {
           const forwardUrl = originTarget + url.pathname + url.search;
           const wsHeaders = new Headers(request.headers);
           wsHeaders.delete("host");
+          wsHeaders.delete("x-worker-secret");
+          wsHeaders.delete("x-worker-signature");
+          wsHeaders.delete("x-admin-bypass");
+          wsHeaders.delete("x-cluster-sync");
+          wsHeaders.delete("x-direct-origin");
+          wsHeaders.delete("x-via-worker");
           wsHeaders.set("X-Forwarded-Host", url.host);
           const upstreamRes = await fetch(new Request(forwardUrl, { method: request.method, headers: wsHeaders }));
           if (upstreamRes.status === 101 || upstreamRes.webSocket) {
@@ -219,6 +225,12 @@ export default {
         const forwardUrl = originTarget + url.pathname + url.search;
         const proxyHeaders = new Headers(request.headers);
         proxyHeaders.delete("host");
+        proxyHeaders.delete("x-worker-secret");
+        proxyHeaders.delete("x-worker-signature");
+        proxyHeaders.delete("x-admin-bypass");
+        proxyHeaders.delete("x-cluster-sync");
+        proxyHeaders.delete("x-direct-origin");
+        proxyHeaders.delete("x-via-worker");
         proxyHeaders.set("X-Forwarded-Host", url.host);
 
         const proxyInit = {

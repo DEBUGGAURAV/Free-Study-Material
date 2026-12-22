@@ -510,6 +510,7 @@ async function getTelegramBotBuffer(botToken, botFileId, timeoutMs = 45000) {
     const fileUrl = `https://api.telegram.org/file/bot${botToken}/${result.file_path}`;
     const fileReq = https.get(fileUrl, (fileRes) => {
       if (fileRes.statusCode !== 200) {
+        fileRes.resume();
         return reject(new Error(`Telegram Bot file status ${fileRes.statusCode}`));
       }
       const chunks = [];
@@ -563,6 +564,7 @@ async function streamTelegramBotDocument(botToken, botFileId, res, req, noteId, 
     let streamCompleted = false;
     const fileReq = https.get(fileUrl, (fileRes) => {
       if (fileRes.statusCode !== 200) {
+        fileRes.resume();
         return reject(new Error(`Telegram Bot file status ${fileRes.statusCode}`));
       }
 
@@ -1171,7 +1173,9 @@ router.get("/", authenticateToken, async (req, res) => {
         const branchMatch = (n.branch || "").toLowerCase().includes(q);
         const courseMatch = (n.course || "").toLowerCase().includes(q);
         const yearMatch = (n.year || "").toLowerCase().includes(q);
-        const tagMatch = (n.tags || []).some((t) => t.toLowerCase().includes(q));
+        const tagMatch = (Array.isArray(n.tags) ? n.tags : []).some((t) =>
+          String(t || "").toLowerCase().includes(q)
+        );
         const ocrMatch = (n.ocrText || "").toLowerCase().includes(q);
 
         if (titleMatch || subjMatch || descMatch || branchMatch || courseMatch || yearMatch || tagMatch || ocrMatch) {
@@ -1641,7 +1645,13 @@ router.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
       if (!updateData.year) updateData.year = semester.trim();
     }
     if (description !== undefined) updateData.description = description.trim();
-    if (tags !== undefined) updateData.tags = Array.isArray(tags) ? tags : tags.split(",").map((t) => t.trim());
+    if (tags !== undefined) {
+      updateData.tags = Array.isArray(tags)
+        ? tags
+        : typeof tags === "string"
+          ? tags.split(",").map((t) => t.trim()).filter(Boolean)
+          : [];
+    }
     if (isVisible !== undefined) updateData.isVisible = Boolean(isVisible);
     if (allowDownload !== undefined) updateData.allowDownload = Boolean(allowDownload);
     if (downloadDisabledReason !== undefined) updateData.downloadDisabledReason = String(downloadDisabledReason || "").trim();
@@ -2670,7 +2680,11 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
           end = totalSize - 1;
         }
         if (isNaN(end) || end >= totalSize) end = totalSize - 1;
-        const contentLength = Math.max(0, end - start + 1);
+        if (totalSize <= 0 || isNaN(start) || start < 0 || start >= totalSize || start > end) {
+          res.setHeader("Content-Range", `bytes */${totalSize}`);
+          return res.status(416).end();
+        }
+        const contentLength = end - start + 1;
 
         res.status(206);
         res.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);
@@ -2756,6 +2770,10 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
         return;
       } catch (streamErr) {
         console.warn(`[FAST-STREAM] Direct MTProto stream notice for ${id}, falling back to buffer fetch:`, streamErr.message);
+        if (res.headersSent) {
+          if (!res.writableEnded) res.end();
+          return;
+        }
       }
     }
 
@@ -2787,7 +2805,11 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
           end = totalSize - 1;
         }
         if (isNaN(end) || end >= totalSize) end = totalSize - 1;
-        const contentLength = Math.max(0, end - start + 1);
+        if (totalSize <= 0 || isNaN(start) || start < 0 || start >= totalSize || start > end) {
+          res.setHeader("Content-Range", `bytes */${totalSize}`);
+          return res.status(416).end();
+        }
+        const contentLength = end - start + 1;
 
         res.status(206);
         res.setHeader("Content-Range", `bytes ${start}-${end}/${totalSize}`);

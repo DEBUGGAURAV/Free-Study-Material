@@ -184,7 +184,7 @@ function checkAdminOrPermission(permissionKey) {
           const liveHasPerm = liveMain || liveFull || livePerms.includes("all") || requiredKeys.some((k) => livePerms.includes(k));
           if (
             liveHasPerm ||
-            (liveHalf && requiredKeys.some((k) => ["all", "view_dashboard", "manage_notes", "manage_users", "manage_notices", "manage_cdn", "performance"].includes(k)))
+            (liveHalf && requiredKeys.some((k) => ["view_dashboard", "manage_notes", "manage_users", "manage_notices", "manage_cdn", "performance"].includes(k)))
           ) {
             req.user.role = uData.role;
             req.user.permissions = livePerms;
@@ -6344,10 +6344,11 @@ router.post("/threats/unblock-user", authenticateToken, requireAdmin, async (req
     // 🛡️ Dispatch unblock report to Topic 750
     try {
       const { sendTelegramAuthNotice } = require("../services/emailService");
+      const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
       const unblockReport = [
         `🟢 <b>[STUDENT ACCOUNT UNBLOCKED / RESTORED]</b>`,
         `━━━━━━━━━━━━━━━━━━━━━━`,
-        userId ? `🆔 <b>User ID:</b> <code>${userId}</code>` : null,
+        userId ? `🆔 <b>User ID:</b> <code>${esc(userId)}</code>` : null,
         email ? `📧 <b>Email:</b> <code>${email}</code>` : null,
         `👮 <b>Action Executed By:</b> ${req.user?.name || "Admin"} (<code>${req.user?.email || "admin"}</code>)`,
         `⚡ <b>Action:</b> Anti-Tamper & Security Blocks Cleared, Platform Access Restored`,
@@ -6495,15 +6496,16 @@ router.post("/threats/unjail", authenticateToken, requireAdmin, async (req, res)
     // 🛡️ Dispatch release report to Topic 750
     try {
       const { sendTelegramAuthNotice } = require("../services/emailService");
+      const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
       const releaseReport = [
         `🟢 <b>[SECURITY QUARANTINE RELEASE / PARDON REPORT]</b>`,
         `━━━━━━━━━━━━━━━━━━━━━━`,
-        incidentId ? `🆔 <b>Incident ID:</b> <code>${incidentId}</code>` : null,
-        ip ? `🌐 <b>Public IP:</b> <code>${ip}</code>` : null,
-        deviceId ? `📱 <b>Device:</b> <code>${deviceId.slice(0, 16)}...</code>` : null,
-        deletedAppealData?.name ? `👤 <b>Student:</b> ${deletedAppealData.name}` : null,
-        deletedAppealData?.email ? `📧 <b>Email:</b> <code>${deletedAppealData.email}</code>` : null,
-        `👮 <b>Action Executed By:</b> ${req.user?.name || "Admin"} (<code>${req.user?.email || "admin"}</code>)`,
+        incidentId ? `🆔 <b>Incident ID:</b> <code>${esc(incidentId)}</code>` : null,
+        ip ? `🌐 <b>Public IP:</b> <code>${esc(ip)}</code>` : null,
+        deviceId ? `📱 <b>Device:</b> <code>${esc(deviceId.slice(0, 16))}...</code>` : null,
+        deletedAppealData?.name ? `👤 <b>Student:</b> ${esc(deletedAppealData.name)}` : null,
+        deletedAppealData?.email ? `📧 <b>Email:</b> <code>${esc(deletedAppealData.email)}</code>` : null,
+        `👮 <b>Action Executed By:</b> ${esc(req.user?.name || "Admin")} (<code>${esc(req.user?.email || "admin")}</code>)`,
         `⚡ <b>Release Type:</b> Admin Pardon / Manual Unjail`,
         `🗑️ <b>Database Status:</b> Complete Record Purged from Database (0 trace)`,
         `🕒 <b>Time:</b> ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`,

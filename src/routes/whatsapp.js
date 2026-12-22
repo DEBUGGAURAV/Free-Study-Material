@@ -380,6 +380,29 @@ async function findLinkedUserByWhatsapp(phone) {
   }
 }
 
+async function linkWhatsappPhoneToUser(userId, phone, userData = {}) {
+  if (!db || !userId || !phone) return;
+  const rawPhone = String(phone);
+  const { last10 } = normalizePhone(rawPhone);
+  try {
+    const snaps = await Promise.all([
+      db.collection("users").where("whatsappPhone", "==", rawPhone).limit(10).get(),
+      last10 ? db.collection("users").where("whatsappPhone", "==", last10).limit(10).get() : Promise.resolve({ docs: [] }),
+    ]);
+    const seen = new Set();
+    for (const s of snaps) {
+      for (const d of s.docs || []) {
+        if (d.id !== String(userId) && !seen.has(d.id)) {
+          seen.add(d.id);
+          await db.collection("users").doc(d.id).set({ whatsappPhone: null }, { merge: true }).catch(() => {});
+        }
+      }
+    }
+    await db.collection("users").doc(String(userId)).set({ whatsappPhone: rawPhone }, { merge: true }).catch(() => {});
+    cacheUserInTurso({ ...userData, id: String(userId), whatsappPhone: rawPhone }).catch(() => {});
+  } catch (_) {}
+}
+
 async function sendWaWelcomeMenu(phone, banner = "") {
   const user = await findLinkedUserByWhatsapp(phone);
   const siteUrl = getSiteUrl().replace(/\/+$/, "");
@@ -597,7 +620,7 @@ async function processWhatsAppMessage(msg) {
             return sendWaText(phone, "❌ No account found for this WhatsApp number.\nSend *login* (choose 2 for Email) or *register*.");
           }
           if (found.data.isBlocked) return sendWaText(phone, "🚫 Account restricted.");
-          if (db) await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
+          await linkWhatsappPhoneToUser(found.id, phone, found.data);
           return sendWaWelcomeMenu(phone, `✅ *Verified & Logged In!* Welcome *${found.data.name || "Student"}*.`);
         }
         if (lower === "2") {
@@ -625,7 +648,7 @@ async function processWhatsAppMessage(msg) {
         }
         await clearFailedAttempts(sess.email, `wa:${phone}`).catch(() => {});
         if (found.data.isBlocked) return sendWaText(phone, "🚫 Account restricted.");
-        if (db) await db.collection("users").doc(found.id).set({ whatsappPhone: phone }, { merge: true }).catch(() => {});
+        await linkWhatsappPhoneToUser(found.id, phone, found.data);
         return sendWaWelcomeMenu(phone, `✅ *Login Successful!* Welcome *${found.data.name || "Student"}*.`);
       }
     }
@@ -775,7 +798,19 @@ async function processWhatsAppMessage(msg) {
         waSessionState.delete(phone);
         if (!db) return sendWaText(phone, "⚠️ Database unavailable.");
         const hash = await bcrypt.hash(rawText, await bcrypt.genSalt(10));
-        await db.collection("users").doc(sess.userId).set({ password: hash, passwordHash: hash, updatedAt: new Date().toISOString() }, { merge: true }).catch(() => {});
+        const newVersion = Date.now();
+        await db.collection("users").doc(sess.userId).set({
+          password: hash,
+          passwordHash: hash,
+          tokenVersion: newVersion,
+          sessionRevokedAt: newVersion,
+          updatedAt: new Date().toISOString(),
+        }, { merge: true }).catch(() => {});
+        try {
+          const { setRevokedTokenVersion } = require("../middleware/auth");
+          if (typeof setRevokedTokenVersion === "function") setRevokedTokenVersion(sess.userId, newVersion);
+        } catch (_) {}
+        cacheUserInTurso({ id: sess.userId, passwordHash: hash, tokenVersion: newVersion }).catch(() => {});
         return sendWaWelcomeMenu(phone, "✅ *Password Updated!* Send *login* to sign in.");
       }
     }
@@ -1090,7 +1125,7 @@ async function finalizeWaRegistration(phone, sess, passwordPlain) {
     password: hash,
     passwordHash: hash,
   });
-  cacheUserInTurso({ ...newUser, passwordHash: hash }).catch(() => {});
+  await linkWhatsappPhoneToUser(userId, phone, { ...newUser, passwordHash: hash });
   return sendWaWelcomeMenu(phone, `🎉 *Registration Complete!* Welcome *${sess.name}*.`);
 }
 
