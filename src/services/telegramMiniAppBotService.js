@@ -820,7 +820,7 @@ async function sendWelcomeMenu(token, chatId, bannerHtml = "") {
   const text =
     `${bannerPrefix}🤖 <b>Free Study Material Chat Bot</b> • ${botStateBadge}\n${statusLine}\n\n` +
     `💬 <b>Chat Commands:</b>\n` +
-    `• <code>search DBMS</code> — Search, View &amp; Download PDFs\n` +
+    `• <code>search DBMS</code> — Search &amp; Download PDFs\n` +
     `• <code>/upload</code> — Upload Single or Multiple PDFs\n` +
     `• <code>ask What is Deadlock?</code> — Instant AI Answer\n` +
     `• <code>/chat</code> — Live Student Chat Hall\n` +
@@ -844,7 +844,7 @@ async function sendSearchResults(token, chatId, query) {
   if (!linkedUser) {
     return callBotApi(token, "sendMessage", {
       chat_id: chatId,
-      text: "🔐 <b>Login Required to Search Notes!</b>\n\nPlease login or register in the bot first to search, view &amp; download notes.",
+      text: "🔐 <b>Login Required to Search Notes!</b>\n\nPlease login or register in the bot first to search &amp; download notes.",
       parse_mode: "HTML",
       reply_markup: {
         inline_keyboard: [
@@ -910,21 +910,12 @@ async function sendSearchResults(token, chatId, query) {
     parse_mode: "HTML",
   });
 
-  const siteUrl = getSiteUrl().replace(/\/+$/, "");
-  const isHttpsSite = /^https:\/\//i.test(siteUrl);
-
   for (let i = 0; i < matches.length; i++) {
     const n = matches[i];
     const noteId = String(n.id || "").slice(0, 48);
     const meta = [n.subject || "General", n.branch || "", n.year || "All Years"].filter(Boolean).join(" • ");
-    const viewBtn = isHttpsSite
-      ? { text: "👁️ View in Reader", web_app: { url: `${siteUrl}/note/${encodeURIComponent(noteId)}` } }
-      : { text: "👁️ View", callback_data: `read:${noteId}` };
     const rows = [
-      [
-        viewBtn,
-        { text: "📥 Download PDF", callback_data: `dl:${noteId}` },
-      ],
+      [{ text: "📥 Download PDF", callback_data: `dl:${noteId}` }],
     ];
     if (i === matches.length - 1) {
       rows.push([
@@ -2853,7 +2844,7 @@ async function processUpdate(token, update) {
         chat_id: chatId,
         text:
           "❓ <b>Quick FAQs</b>\n\n" +
-          "1️⃣ <b>Search &amp; Download:</b> Login via <code>/login</code>, then send <code>search DBMS</code> to view and download PDFs.\n" +
+          "1️⃣ <b>Search &amp; Download:</b> Login via <code>/login</code>, then send <code>search DBMS</code> to download PDFs.\n" +
           "2️⃣ <b>Upload PDFs:</b> Send <code>/upload</code> to upload 1 or multiple PDFs.\n" +
           "3️⃣ <b>Forgot Password:</b> Use <code>/forgot</code> via Telegram Number or Email OTP.\n" +
           "4️⃣ <b>PWA App Install:</b> Tap <b>Install App (PWA)</b> or send <code>/install</code> (no login needed).",
@@ -3065,67 +3056,6 @@ async function processUpdate(token, update) {
           chat_id: chatId,
           text: "⚠️ Could not delete message right now.",
         });
-      }
-    } else if (data.startsWith("read:")) {
-      const noteId = data.slice(5).trim();
-      const linkedUser = await findLinkedStudentByChatId(chatId);
-      if (!linkedUser || linkedUser.isBlocked) {
-        await callBotApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "🔐 Please log in first using <code>/login</code> to view notes in Bot.",
-          parse_mode: "HTML",
-        });
-        return;
-      }
-
-      let noteData = null;
-      if (db && noteId) {
-        try {
-          const nDoc = await db.collection("notes").doc(noteId).get();
-          if (nDoc.exists) noteData = { id: nDoc.id, ...nDoc.data() };
-        } catch (_) {}
-      }
-      if (!noteData && noteId) {
-        const cached = await getAllCachedNotes().catch(() => []);
-        noteData = (Array.isArray(cached) ? cached : []).find((n) => String(n?.id || "") === noteId) || null;
-      }
-
-      if (!noteData || noteData.isVisible === false) {
-        await callBotApi(token, "sendMessage", {
-          chat_id: chatId,
-          text: "❌ This note is not available.",
-        });
-        return;
-      }
-
-      const title = escapeHtml(noteData.title || "Study Note");
-      const subject = escapeHtml(noteData?.subject || "General");
-      const branch = noteData?.branch ? ` • ${escapeHtml(noteData.branch)}` : "";
-      const year = noteData?.year ? ` • ${escapeHtml(noteData.year)}` : "";
-      const desc = noteData?.description ? `\n📝 ${escapeHtml(String(noteData.description).slice(0, 500))}` : "";
-
-      const siteUrl = getSiteUrl().replace(/\/+$/, "");
-      const isHttpsSite = /^https:\/\//i.test(siteUrl);
-      const inlineButtons = isHttpsSite
-        ? [
-            { text: "👁️ Open in Reader", web_app: { url: `${siteUrl}/note/${encodeURIComponent(noteId)}` } },
-            { text: "📥 Download PDF", callback_data: `dl:${noteId.slice(0, 48)}` },
-          ]
-        : [{ text: "📥 Download PDF", callback_data: `dl:${noteId.slice(0, 48)}` }];
-
-      await callBotApi(token, "sendMessage", {
-        chat_id: chatId,
-        text:
-          `👁️ <b>${title}</b>\n` +
-          `📚 ${subject}${branch}${year}${desc}`,
-        parse_mode: "HTML",
-        reply_markup: {
-          inline_keyboard: [inlineButtons],
-        },
-      });
-
-      if (noteData && !isHttpsSite) {
-        await sendPdfDocumentToChat(token, chatId, noteData, linkedUser);
       }
     } else if (data.startsWith("dl:")) {
       const noteId = data.slice(3).trim();
