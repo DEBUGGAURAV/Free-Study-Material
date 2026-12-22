@@ -964,8 +964,14 @@ export async function acquireNoteDocument(noteId, {
     }
   }
 
-  // 🛡️ Auto-Retry for 502/503/504 Storage Warm-ups (tries Pages proxy + direct healthy cluster nodes so students never hit CLUSTER_WAKING_UP!)
-  if (!isValidPdfStreamResponse(serverRes) && (!serverRes || serverRes.status === 502 || serverRes.status === 503 || serverRes.status === 504)) {
+  // 🛡️ Auto-Retry for 5xx / 408 / Cloudflare 52x / network failures (tries Pages proxy + direct healthy cluster nodes)
+  const isRetryableFail =
+    !serverRes ||
+    serverRes.status >= 500 ||
+    serverRes.status === 408 ||
+    serverRes.status === 401 ||
+    (serverRes.headers?.get("content-type") || "").includes("text/html");
+  if (!isValidPdfStreamResponse(serverRes) && isRetryableFail) {
     onProgress({
       tier: 4,
       tierLabel: "Tier 4: Cloud Storage Vault (Warming Up)",
@@ -996,9 +1002,18 @@ export async function acquireNoteDocument(noteId, {
           serverRes = cand;
           break;
         }
-        if (cand && (cand.status === 401 || cand.status === 403 || cand.status === 404)) {
+        if (cand && cand.status === 403) {
           serverRes = cand;
           break;
+        }
+        if (cand && cand.status === 404) {
+          const cCt = cand.headers?.get("content-type") || "";
+          let cj = null;
+          try { cj = await cand.clone().json(); } catch (_) {}
+          if (isConfirmedNotFoundPayload(cj, cCt)) {
+            serverRes = cand;
+            break;
+          }
         }
       } catch (_) {}
     }
@@ -1071,15 +1086,49 @@ export async function acquireNoteDocument(noteId, {
     icon: tierIcon,
   });
 
-  const buffer = await streamResponseBody(serverRes, {
-    onProgress,
-    tier: tierNum,
-    tierLabel,
-    icon: tierIcon,
-    source: tierSource,
-    expectedSize: note?.compressedSize || note?.fileSize || 0,
-    signal,
-  });
+  let buffer = null;
+  try {
+    buffer = await streamResponseBody(serverRes, {
+      onProgress,
+      tier: tierNum,
+      tierLabel,
+      icon: tierIcon,
+      source: tierSource,
+      expectedSize: note?.compressedSize || note?.fileSize || 0,
+      signal,
+    });
+  } catch (_) {
+    buffer = null;
+  }
+
+  // 🛡️ Mid-stream drop / corrupt buffer failover across remaining cluster nodes
+  if (!isValidPdfArrayBuffer(buffer) && !(signal && signal.aborted)) {
+    const clusterNodes = Array.isArray(BACKEND_CLUSTER_URLS) ? BACKEND_CLUSTER_URLS : [];
+    for (const clusterOrigin of clusterNodes) {
+      if (signal && signal.aborted) break;
+      try {
+        const fallbackRes = await fetch(`${clusterOrigin}${streamEndpointPath}`, {
+          headers: fetchHeaders,
+          signal,
+          credentials: authToken ? "omit" : "include",
+        });
+        if (!isValidPdfStreamResponse(fallbackRes)) continue;
+        const candBuf = await streamResponseBody(fallbackRes, {
+          onProgress,
+          tier: 4,
+          tierLabel: "Tier 4: Cloud Storage Vault (Failover)",
+          icon: "☁️",
+          source: "telegram",
+          expectedSize: note?.compressedSize || note?.fileSize || 0,
+          signal,
+        });
+        if (isValidPdfArrayBuffer(candBuf)) {
+          buffer = candBuf;
+          break;
+        }
+      } catch (_) {}
+    }
+  }
 
   if (!isValidPdfArrayBuffer(buffer)) {
     throw new Error("Received invalid or corrupted document stream from server.");

@@ -4,10 +4,32 @@
  */
 
 const DB_NAME = 'fsm_offline_vault';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NOTES = 'offline_notes';
 const STORE_ACTIONS = 'pending_actions';
 const STORE_FLASHCARDS = 'offline_flashcards';
+
+function resolveNoteStorageName(noteMetadata = {}) {
+  const candidates = [
+    noteMetadata?.title,
+    noteMetadata?.name,
+    noteMetadata?.fileName,
+    noteMetadata?.originalName,
+  ];
+  for (const c of candidates) {
+    const cleaned = String(c || "").trim();
+    if (
+      cleaned &&
+      cleaned !== "Academic Document" &&
+      !cleaned.startsWith("Note #") &&
+      !cleaned.startsWith("Cached Study Note #")
+    ) {
+      return cleaned.slice(0, 140);
+    }
+  }
+  const fallback = String(noteMetadata?.title || noteMetadata?.id || "Study Note").trim();
+  return fallback.slice(0, 140) || "Study Note";
+}
 
 function openDatabase(timeoutMs = 1200) {
   return new Promise((resolve, reject) => {
@@ -33,8 +55,30 @@ function openDatabase(timeoutMs = 1200) {
       };
       request.onupgradeneeded = (e) => {
         const db = e.target.result;
+        const tx = e.target.transaction;
         if (!db.objectStoreNames.contains(STORE_NOTES)) {
-          db.createObjectStore(STORE_NOTES, { keyPath: 'id' });
+          const notesStore = db.createObjectStore(STORE_NOTES, { keyPath: 'noteName' });
+          notesStore.createIndex('id', 'id', { unique: false });
+        } else if (e.oldVersion < 3 && tx) {
+          const oldStore = tx.objectStore(STORE_NOTES);
+          if (oldStore.keyPath !== 'noteName') {
+            const getAllReq = oldStore.getAll();
+            getAllReq.onsuccess = () => {
+              const oldItems = Array.isArray(getAllReq.result) ? getAllReq.result : [];
+              db.deleteObjectStore(STORE_NOTES);
+              const newStore = db.createObjectStore(STORE_NOTES, { keyPath: 'noteName' });
+              newStore.createIndex('id', 'id', { unique: false });
+              for (const item of oldItems) {
+                if (!item) continue;
+                const noteName = resolveNoteStorageName(item);
+                try {
+                  newStore.put({ ...item, noteName });
+                } catch (_) {}
+              }
+            };
+          } else if (!oldStore.indexNames.contains('id')) {
+            oldStore.createIndex('id', 'id', { unique: false });
+          }
         }
         if (!db.objectStoreNames.contains(STORE_ACTIONS)) {
           db.createObjectStore(STORE_ACTIONS, { autoIncrement: true, keyPath: 'queueId' });
@@ -95,15 +139,50 @@ export async function saveNoteOffline(noteMetadata, buffer) {
         resolve(false);
       };
       const store = tx.objectStore(STORE_NOTES);
-      store.put({
-        id: noteMetadata.id,
-        title: noteMetadata.title,
-        subject: noteMetadata.subject,
-        course: noteMetadata.course,
-        branch: noteMetadata.branch,
-        savedAt: new Date().toISOString(),
-        buffer: buffer || null,
-      });
+      const sId = String(noteMetadata?.id || "").trim();
+      const baseName = resolveNoteStorageName(noteMetadata);
+
+      const writeRecord = (finalName) => {
+        store.put({
+          noteName: finalName,
+          id: sId || finalName,
+          title: baseName,
+          subject: noteMetadata?.subject,
+          course: noteMetadata?.course,
+          branch: noteMetadata?.branch,
+          savedAt: new Date().toISOString(),
+          buffer: buffer || null,
+        });
+      };
+
+      const checkCollisionAndWrite = () => {
+        const existingByNameReq = store.get(baseName);
+        existingByNameReq.onsuccess = () => {
+          const existing = existingByNameReq.result;
+          if (existing && sId && String(existing.id || "") !== sId) {
+            writeRecord(`${baseName} (${sId.slice(0, 6)})`);
+          } else {
+            writeRecord(baseName);
+          }
+        };
+        existingByNameReq.onerror = () => writeRecord(baseName);
+      };
+
+      if (sId && store.indexNames.contains('id')) {
+        const oldKeysReq = store.index('id').getAllKeys(sId);
+        oldKeysReq.onsuccess = () => {
+          const oldKeys = Array.isArray(oldKeysReq.result) ? oldKeysReq.result : [];
+          for (const k of oldKeys) {
+            if (k !== baseName) {
+              try { store.delete(k); } catch (_) {}
+            }
+          }
+          checkCollisionAndWrite();
+        };
+        oldKeysReq.onerror = checkCollisionAndWrite;
+      } else {
+        checkCollisionAndWrite();
+      }
     });
   } catch (err) {
     try { if (db) db.close(); } catch (_) {}
@@ -152,14 +231,27 @@ export async function getOfflineNoteBuffer(noteId) {
       tx.oncomplete = () => { try { if (db) db.close(); } catch (_) {} };
       tx.onerror = () => { try { if (db) db.close(); } catch (_) {} resolve(null); };
       const store = tx.objectStore(STORE_NOTES);
-      const req = store.get(noteId);
-      req.onsuccess = () => {
-        if (req.result?.buffer?.byteLength > 0) return resolve(req.result.buffer);
-        const reqStr = store.get(sId);
-        reqStr.onsuccess = () => resolve(reqStr.result?.buffer?.byteLength > 0 ? reqStr.result.buffer : null);
-        reqStr.onerror = () => resolve(null);
+      const tryDirectKey = () => {
+        const req = store.get(noteId);
+        req.onsuccess = () => {
+          if (req.result?.buffer?.byteLength > 0) return resolve(req.result.buffer);
+          const reqStr = store.get(sId);
+          reqStr.onsuccess = () => resolve(reqStr.result?.buffer?.byteLength > 0 ? reqStr.result.buffer : null);
+          reqStr.onerror = () => resolve(null);
+        };
+        req.onerror = () => resolve(null);
       };
-      req.onerror = () => resolve(null);
+
+      if (store.indexNames.contains('id')) {
+        const idxReq = store.index('id').get(sId);
+        idxReq.onsuccess = () => {
+          if (idxReq.result?.buffer?.byteLength > 0) return resolve(idxReq.result.buffer);
+          tryDirectKey();
+        };
+        idxReq.onerror = tryDirectKey;
+      } else {
+        tryDirectKey();
+      }
     });
   } catch (_) {
     try { if (db) db.close(); } catch (_) {}
@@ -274,7 +366,18 @@ export async function deleteOfflineNote(noteId) {
     const db = await openDatabase();
     return new Promise((resolve) => {
       const tx = db.transaction([STORE_NOTES], 'readwrite');
-      tx.objectStore(STORE_NOTES).delete(noteId);
+      const store = tx.objectStore(STORE_NOTES);
+      const sId = String(noteId || "");
+      try { store.delete(noteId); } catch (_) {}
+      if (sId && store.indexNames.contains('id')) {
+        const keysReq = store.index('id').getAllKeys(sId);
+        keysReq.onsuccess = () => {
+          const keys = Array.isArray(keysReq.result) ? keysReq.result : [];
+          for (const k of keys) {
+            try { store.delete(k); } catch (_) {}
+          }
+        };
+      }
       tx.oncomplete = () => { try { db.close(); } catch (_) {} resolve(true); };
       tx.onerror = () => { try { db.close(); } catch (_) {} resolve(false); };
     });
