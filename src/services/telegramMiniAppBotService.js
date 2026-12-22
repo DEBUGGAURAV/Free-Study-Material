@@ -210,6 +210,59 @@ async function verifyOwnTelegramContact(token, chatId, msg, promptButtonText = "
   return { ok: true, phoneNumber: msg.contact.phone_number };
 }
 
+const FLOW_TTL_MS = 30 * 60 * 1000;
+
+async function getSharedFlowState(map, flowName, chatId) {
+  const key = String(chatId);
+  const local = map.get(key);
+  if (local) return local;
+  if (!db) return null;
+  try {
+    const doc = await db.collection("telegram_bot_flows").doc(key).get();
+    if (!doc.exists) return null;
+    const data = doc.data() || {};
+    if (data.flow !== flowName || !data.state) return null;
+    if (Date.now() - Number(data.updatedAtMs || 0) > FLOW_TTL_MS) {
+      db.collection("telegram_bot_flows").doc(key).delete().catch(() => {});
+      return null;
+    }
+    trimMap(map);
+    map.set(key, data.state);
+    return data.state;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function setSharedFlowState(map, flowName, chatId, state) {
+  const key = String(chatId);
+  trimMap(map);
+  map.set(key, state);
+  if (db) {
+    try {
+      await db.collection("telegram_bot_flows").doc(key).set({
+        flow: flowName,
+        state,
+        updatedAtMs: Date.now(),
+      });
+    } catch (_) {}
+  }
+}
+
+async function clearSharedFlowState(map, flowName, chatId) {
+  const key = String(chatId);
+  map.delete(key);
+  if (db) {
+    try {
+      const docRef = db.collection("telegram_bot_flows").doc(key);
+      const snap = await docRef.get().catch(() => null);
+      if (snap?.exists && snap.data()?.flow === flowName) {
+        await docRef.delete().catch(() => {});
+      }
+    } catch (_) {}
+  }
+}
+
 function clearInteractiveFlows(chatId) {
   const key = String(chatId);
   aiModeUsers.delete(key);
@@ -220,6 +273,9 @@ function clearInteractiveFlows(chatId) {
   uploadFlowState.delete(key);
   helpFlowState.delete(key);
   privateChatFlowState.delete(key);
+  if (db) {
+    db.collection("telegram_bot_flows").doc(key).delete().catch(() => {});
+  }
 }
 
 async function callBotApi(token, method, payload = {}) {
@@ -1357,8 +1413,7 @@ async function startBotLoginFlow(token, chatId) {
 async function startBotPhoneLoginFlow(token, chatId) {
   chatModeUsers.delete(String(chatId));
   clearInteractiveFlows(chatId);
-  trimMap(loginFlowState);
-  loginFlowState.set(String(chatId), { step: "phone_contact" });
+  await setSharedFlowState(loginFlowState, "login", chatId, { step: "phone_contact" });
 
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
@@ -1378,8 +1433,7 @@ async function startBotPhoneLoginFlow(token, chatId) {
 async function startBotEmailLoginFlow(token, chatId) {
   chatModeUsers.delete(String(chatId));
   clearInteractiveFlows(chatId);
-  trimMap(loginFlowState);
-  loginFlowState.set(String(chatId), { step: "email" });
+  await setSharedFlowState(loginFlowState, "login", chatId, { step: "email" });
 
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
@@ -1797,14 +1851,13 @@ async function handleBotHelpMessage(token, msg, text) {
 
 async function loginWithVerifiedContact(token, msg) {
   const chatId = msg.chat.id;
-  const key = String(chatId);
   const check = await verifyOwnTelegramContact(token, chatId, msg, "📱 Share My Telegram Number");
   if (!check.ok) {
-    if (check.abort) loginFlowState.delete(key);
+    if (check.abort) await clearSharedFlowState(loginFlowState, "login", chatId);
     return true;
   }
 
-  loginFlowState.delete(key);
+  await clearSharedFlowState(loginFlowState, "login", chatId);
   const found = await findUserByPhone(check.phoneNumber);
   if (!found) {
     await clearReplyKeyboardSilently(token, chatId);
@@ -1865,11 +1918,11 @@ async function loginWithVerifiedContact(token, msg) {
 async function handleBotLoginMessage(token, msg, text) {
   const chatId = msg.chat.id;
   const key = String(chatId);
-  const state = loginFlowState.get(key);
+  const state = await getSharedFlowState(loginFlowState, "login", chatId);
   if (!state) return false;
 
   if (text.toLowerCase() === "/cancel" || text.toLowerCase() === "cancel" || text === "❌ Cancel") {
-    loginFlowState.delete(key);
+    await clearSharedFlowState(loginFlowState, "login", chatId);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "❎ Login cancelled.",
@@ -1893,7 +1946,7 @@ async function handleBotLoginMessage(token, msg, text) {
       });
       return true;
     }
-    loginFlowState.set(key, { step: "password", email: cleanEmail });
+    await setSharedFlowState(loginFlowState, "login", chatId, { step: "password", email: cleanEmail });
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "🔑 Step 2/2: Enter your <b>Password</b> (your password message will be auto-deleted):",
@@ -1910,7 +1963,7 @@ async function handleBotLoginMessage(token, msg, text) {
         message_id: msg.message_id,
       }).catch(() => {});
     }
-    loginFlowState.delete(key);
+    await clearSharedFlowState(loginFlowState, "login", chatId);
 
     const lockout = await checkAccountLockout(state.email, `tg:${key}`).catch(() => ({ locked: false }));
     if (lockout?.locked) {
@@ -2028,8 +2081,7 @@ async function startBotRegisterFlow(token, chatId) {
 async function beginBotRegisterMode(token, chatId, mode) {
   chatModeUsers.delete(String(chatId));
   clearInteractiveFlows(chatId);
-  trimMap(registerFlowState);
-  registerFlowState.set(String(chatId), { mode, step: "name" });
+  await setSharedFlowState(registerFlowState, "register", chatId, { mode, step: "name" });
 
   return callBotApi(token, "sendMessage", {
     chat_id: chatId,
@@ -2057,8 +2109,10 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
   const tgName = state.tgName || null;
   const finalName = tgName && !rawName.includes(`(${tgName})`) ? `${rawName} (${tgName})` : rawName;
 
-  const salt = await bcrypt.genSalt(10);
-  const hashedPassword = await bcrypt.hash(passwordPlain, salt);
+  const hashedPassword = String(passwordPlain || "").startsWith("$2")
+    ? String(passwordPlain)
+    : await bcrypt.hash(passwordPlain, await bcrypt.genSalt(10));
+  if (cleanMobile) phoneMissCooldown.delete(cleanMobile);
   const userId = db.collection("users").doc().id;
 
   const newUser = {
@@ -2109,12 +2163,11 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
 
 async function handleBotRegisterMessage(token, msg, text) {
   const chatId = msg.chat.id;
-  const key = String(chatId);
-  const state = registerFlowState.get(key);
+  const state = await getSharedFlowState(registerFlowState, "register", chatId);
   if (!state) return false;
 
   if (text.toLowerCase() === "/cancel" || text.toLowerCase() === "cancel" || text === "❌ Cancel") {
-    registerFlowState.delete(key);
+    await clearSharedFlowState(registerFlowState, "register", chatId);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "❎ Registration cancelled.",
@@ -2133,7 +2186,7 @@ async function handleBotRegisterMessage(token, msg, text) {
       });
       return true;
     }
-    registerFlowState.set(key, { ...state, step: "mobile", name: cleanName.slice(0, 80) });
+    await setSharedFlowState(registerFlowState, "register", chatId, { ...state, step: "mobile", name: cleanName.slice(0, 80) });
     if (state.mode === "tg") {
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
@@ -2202,7 +2255,7 @@ async function handleBotRegisterMessage(token, msg, text) {
 
     const existingPhone = await findUserByPhone(cleanMobile);
     if (existingPhone) {
-      registerFlowState.delete(key);
+      await clearSharedFlowState(registerFlowState, "register", chatId);
       await clearReplyKeyboardSilently(token, chatId);
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
@@ -2220,7 +2273,7 @@ async function handleBotRegisterMessage(token, msg, text) {
       return true;
     }
 
-    registerFlowState.set(key, {
+    await setSharedFlowState(registerFlowState, "register", chatId, {
       ...state,
       step: "email",
       mobile: cleanMobile,
@@ -2251,7 +2304,7 @@ async function handleBotRegisterMessage(token, msg, text) {
     }
     const existing = await findUserByEmail(cleanEmail);
     if (existing) {
-      registerFlowState.delete(key);
+      await clearSharedFlowState(registerFlowState, "register", chatId);
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
         text: "❌ <b>This E-mail address is already registered.</b>\n\nPlease login or reset your password below:",
@@ -2267,7 +2320,7 @@ async function handleBotRegisterMessage(token, msg, text) {
       });
       return true;
     }
-    registerFlowState.set(key, { ...state, step: "college", email: cleanEmail });
+    await setSharedFlowState(registerFlowState, "register", chatId, { ...state, step: "college", email: cleanEmail });
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "🏫 Step 4/6: Enter your <b>College Name</b>:",
@@ -2285,7 +2338,7 @@ async function handleBotRegisterMessage(token, msg, text) {
       });
       return true;
     }
-    registerFlowState.set(key, { ...state, step: "year", college: cleanCollege.slice(0, 120) });
+    await setSharedFlowState(registerFlowState, "register", chatId, { ...state, step: "year", college: cleanCollege.slice(0, 120) });
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "🎓 Step 5/6: Enter your <b>Study Year</b> (e.g. <code>1st Year</code>, <code>2nd Year</code>, <code>3rd Year</code>, <code>4th Year</code>):",
@@ -2296,7 +2349,7 @@ async function handleBotRegisterMessage(token, msg, text) {
 
   if (state.step === "year") {
     const cleanYear = text.trim().slice(0, 30) || "1st Year";
-    registerFlowState.set(key, { ...state, step: "password", year: cleanYear });
+    await setSharedFlowState(registerFlowState, "register", chatId, { ...state, step: "password", year: cleanYear });
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "🔑 Step 6/6: Create a <b>Password</b> (min 6 characters — message will be auto-deleted):",
@@ -2324,7 +2377,7 @@ async function handleBotRegisterMessage(token, msg, text) {
     if (state.mode === "email") {
       const waitSec = checkOtpCooldown(chatId, 60000);
       if (waitSec > 0) {
-        registerFlowState.delete(key);
+        await clearSharedFlowState(registerFlowState, "register", chatId);
         await callBotApi(token, "sendMessage", {
           chat_id: chatId,
           text: `⏳ Please wait ${waitSec}s before requesting another OTP email.`,
@@ -2334,7 +2387,7 @@ async function handleBotRegisterMessage(token, msg, text) {
       const otp = String(crypto.randomInt(100000, 999999));
       const mailRes = await sendSignupOtpEmail(state.email, otp, state.name, state.college).catch(() => null);
       if (!mailRes?.delivered) {
-        registerFlowState.delete(key);
+        await clearSharedFlowState(registerFlowState, "register", chatId);
         await callBotApi(token, "sendMessage", {
           chat_id: chatId,
           text: "⚠️ Could not send Email OTP right now. You can register instantly via <b>Telegram Number</b> instead:",
@@ -2346,10 +2399,11 @@ async function handleBotRegisterMessage(token, msg, text) {
         return true;
       }
 
-      registerFlowState.set(key, {
+      const hashedForOtp = await bcrypt.hash(password, await bcrypt.genSalt(10));
+      await setSharedFlowState(registerFlowState, "register", chatId, {
         ...state,
         step: "email_otp",
-        password,
+        passwordHash: hashedForOtp,
         otp,
         expiresAt: Date.now() + 10 * 60 * 1000,
         attempts: 0,
@@ -2362,7 +2416,7 @@ async function handleBotRegisterMessage(token, msg, text) {
       return true;
     }
 
-    registerFlowState.delete(key);
+    await clearSharedFlowState(registerFlowState, "register", chatId);
     try {
       await finalizeBotRegistration(token, chatId, state, password);
     } catch (_) {
@@ -2377,7 +2431,7 @@ async function handleBotRegisterMessage(token, msg, text) {
 
   if (state.step === "email_otp") {
     if (Date.now() > state.expiresAt) {
-      registerFlowState.delete(key);
+      await clearSharedFlowState(registerFlowState, "register", chatId);
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
         text: "⌛ OTP expired. Send <code>/register</code> to try again.",
@@ -2388,7 +2442,7 @@ async function handleBotRegisterMessage(token, msg, text) {
     if (text.trim() !== state.otp) {
       const attempts = (state.attempts || 0) + 1;
       if (attempts >= 5) {
-        registerFlowState.delete(key);
+        await clearSharedFlowState(registerFlowState, "register", chatId);
         await callBotApi(token, "sendMessage", {
           chat_id: chatId,
           text: "🚫 Too many wrong OTP attempts. Send <code>/register</code> to restart.",
@@ -2396,7 +2450,7 @@ async function handleBotRegisterMessage(token, msg, text) {
         });
         return true;
       }
-      registerFlowState.set(key, { ...state, attempts });
+      await setSharedFlowState(registerFlowState, "register", chatId, { ...state, attempts });
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
         text: `❌ Invalid OTP (${5 - attempts} attempts left). Enter the 6-digit OTP:`,
@@ -2404,9 +2458,9 @@ async function handleBotRegisterMessage(token, msg, text) {
       return true;
     }
 
-    registerFlowState.delete(key);
+    await clearSharedFlowState(registerFlowState, "register", chatId);
     try {
-      await finalizeBotRegistration(token, chatId, state, state.password);
+      await finalizeBotRegistration(token, chatId, state, state.passwordHash || state.password);
     } catch (_) {
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
