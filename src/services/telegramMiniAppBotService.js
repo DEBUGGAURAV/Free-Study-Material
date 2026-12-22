@@ -26,7 +26,7 @@ const { JWT_SECRET } = require("../middleware/auth");
 const { getSiteUrl } = require("../config/siteConfig");
 const { getDocumentBufferFromChannel } = require("../telegram/mtproto");
 const { getAllCachedNotes, upsertNoteInCache } = require("./tursoNotesCacheService");
-const { cacheUserInTurso, getCachedUserByMobileFromTurso } = require("./tursoUserCacheService");
+const { cacheUserInTurso, getCachedUserByMobileFromTurso, getCachedUserByEmailFromTurso } = require("./tursoUserCacheService");
 const { encryptUserObject, decryptUserObject, blindIndex } = require("../utils/cryptoVault");
 const { checkAccountLockout, recordFailedAttempt, clearFailedAttempts } = require("../services/accountLockoutService");
 const { validateStudentEmail } = require("../utils/disposableEmailBlocker");
@@ -260,11 +260,23 @@ async function callBotApi(token, method, payload = {}) {
 }
 
 async function findUserByEmail(cleanEmail) {
-  if (!db || !cleanEmail) return null;
+  if (!cleanEmail) return null;
+  const normalized = String(cleanEmail).trim().toLowerCase();
+  if (!normalized) return null;
+
+  // Step 1: Check Turso Users Cache first
   try {
-    let snap = await db.collection("users").where("email", "==", cleanEmail).limit(1).get();
+    const tursoUser = await getCachedUserByEmailFromTurso(normalized);
+    if (tursoUser && tursoUser.id) {
+      return { id: tursoUser.id, raw: tursoUser, data: tursoUser };
+    }
+  } catch (_) {}
+
+  if (!db) return null;
+  try {
+    let snap = await db.collection("users").where("email", "==", normalized).limit(1).get();
     if (snap.empty) {
-      const hash = blindIndex(cleanEmail);
+      const hash = blindIndex(normalized);
       if (hash) {
         snap = await db.collection("users").where("emailHash", "==", hash).limit(1).get();
       }
@@ -273,10 +285,65 @@ async function findUserByEmail(cleanEmail) {
     const doc = snap.docs[0];
     const raw = doc.data() || {};
     const decrypted = decryptUserObject(raw) || raw;
-    return { id: doc.id, raw, data: { id: doc.id, ...decrypted } };
+    const full = { id: doc.id, ...decrypted };
+    cacheUserInTurso(full).catch(() => {});
+    return { id: doc.id, raw, data: full };
   } catch (_) {
     return null;
   }
+}
+
+async function linkTelegramChatToUser(userId, chatId, userData = {}) {
+  if (!db || !userId || !chatId) return false;
+  const key = String(chatId);
+  try {
+    const existingSnap = await db.collection("users").where("telegramChatId", "==", key).limit(10).get();
+    for (const d of existingSnap.docs) {
+      if (d.id !== String(userId)) {
+        await db.collection("users").doc(d.id).set({ telegramChatId: null }, { merge: true }).catch(() => {});
+      }
+    }
+    const nowIso = new Date().toISOString();
+    await db.collection("users").doc(String(userId)).set(
+      {
+        telegramChatId: key,
+        telegramBotLinkedAt: nowIso,
+      },
+      { merge: true }
+    );
+    cacheUserInTurso({ ...userData, id: String(userId), telegramChatId: key, telegramBotLinkedAt: nowIso }).catch(() => {});
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+async function verifyBotUserPassword(found, plainPassword) {
+  const candidates = [
+    found?.raw?.password,
+    found?.raw?.passwordHash,
+    found?.data?.password,
+    found?.data?.passwordHash,
+  ].filter((v) => typeof v === "string" && v.length > 0);
+
+  if (candidates.length === 0) {
+    return { valid: false, noPasswordSet: true };
+  }
+
+  const trimmed = String(plainPassword || "").trim();
+  for (const stored of candidates) {
+    if (stored.startsWith("$2")) {
+      const ok = await bcrypt.compare(plainPassword, stored).catch(() => false);
+      if (ok) return { valid: true, noPasswordSet: false };
+      if (trimmed && trimmed !== plainPassword) {
+        const okTrim = await bcrypt.compare(trimmed, stored).catch(() => false);
+        if (okTrim) return { valid: true, noPasswordSet: false };
+      }
+    } else if (stored === plainPassword || (trimmed && stored === trimmed)) {
+      return { valid: true, noPasswordSet: false };
+    }
+  }
+  return { valid: false, noPasswordSet: false };
 }
 
 async function findUserByPhone(rawPhone) {
@@ -1758,36 +1825,29 @@ async function loginWithVerifiedContact(token, msg) {
   }
 
   if (found.data.isBlocked) {
+    await clearReplyKeyboardSilently(token, chatId);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "🚫 This account has been restricted by an administrator.",
-      reply_markup: { remove_keyboard: true },
     });
     return true;
   }
 
   if (!db) {
+    await clearReplyKeyboardSilently(token, chatId);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "⚠️ Database unavailable right now.",
-      reply_markup: { remove_keyboard: true },
     });
     return true;
   }
 
-  try {
-    await db.collection("users").doc(found.id).set(
-      {
-        telegramChatId: key,
-        telegramBotLinkedAt: new Date().toISOString(),
-      },
-      { merge: true }
-    );
-  } catch (_) {
+  const linkedOk = await linkTelegramChatToUser(found.id, chatId, found.data);
+  if (!linkedOk) {
+    await clearReplyKeyboardSilently(token, chatId);
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "⚠️ Could not link account right now.",
-      reply_markup: { remove_keyboard: true },
     });
     return true;
   }
@@ -1872,15 +1932,40 @@ async function handleBotLoginMessage(token, msg, text) {
       return true;
     }
 
-    const storedHash = found.raw.passwordHash || found.raw.password || found.data.passwordHash || found.data.password || "";
-    const ok = storedHash ? await bcrypt.compare(password, storedHash).catch(() => false) : false;
+    const pwdCheck = await verifyBotUserPassword(found, password);
+    if (pwdCheck.noPasswordSet) {
+      await callBotApi(token, "sendMessage", {
+        chat_id: chatId,
+        text:
+          "ℹ️ <b>No Password Set:</b> This account was created with Google Sign-In.\n" +
+          "Tap <b>Reset Password</b> below to set a password, or use <b>Login via Telegram Number</b>.",
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "📱 Login via Telegram Number", callback_data: "bot_login_phone" },
+              { text: "🔑 Set Password", callback_data: "bot_forgot_start" },
+            ],
+          ],
+        },
+      });
+      return true;
+    }
 
-    if (!ok) {
+    if (!pwdCheck.valid) {
       await recordFailedAttempt(state.email, `tg:${key}`).catch(() => {});
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
         text: "❌ Incorrect password. Send <code>/login</code> to try again or <code>/forgot</code> to reset.",
         parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "🔄 Try Login Again", callback_data: "bot_login_email" },
+              { text: "🔑 Forgot Password", callback_data: "bot_forgot_start" },
+            ],
+          ],
+        },
       });
       return true;
     }
@@ -1899,15 +1984,8 @@ async function handleBotLoginMessage(token, msg, text) {
       await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Database unavailable right now." });
       return true;
     }
-    try {
-      await db.collection("users").doc(found.id).set(
-        {
-          telegramChatId: key,
-          telegramBotLinkedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
-    } catch (_) {
+    const linkedOk = await linkTelegramChatToUser(found.id, chatId, found.data);
+    if (!linkedOk) {
       await callBotApi(token, "sendMessage", { chat_id: chatId, text: "⚠️ Could not link account right now." });
       return true;
     }
@@ -2004,6 +2082,15 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
   };
 
   const secureUser = encryptUserObject(newUser);
+  // Unlink any old account bound to this chatId before saving the new account
+  try {
+    const oldSnap = await db.collection("users").where("telegramChatId", "==", key).limit(10).get();
+    for (const d of oldSnap.docs) {
+      if (d.id !== userId) {
+        await db.collection("users").doc(d.id).set({ telegramChatId: null }, { merge: true }).catch(() => {});
+      }
+    }
+  } catch (_) {}
   await db.collection("users").doc(userId).set({
     ...secureUser,
     password: hashedPassword,
@@ -2116,11 +2203,19 @@ async function handleBotRegisterMessage(token, msg, text) {
     const existingPhone = await findUserByPhone(cleanMobile);
     if (existingPhone) {
       registerFlowState.delete(key);
+      await clearReplyKeyboardSilently(token, chatId);
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
-        text: "❌ This Mobile Number is already registered. Please use <code>/login</code> or try a different number.",
+        text: "❌ <b>This Mobile Number is already registered.</b>\n\nPlease login or reset your password below:",
         parse_mode: "HTML",
-        reply_markup: { remove_keyboard: true },
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "🔐 Login Now", callback_data: "bot_login_start" },
+              { text: "🔑 Forgot Password", callback_data: "bot_forgot_start" },
+            ],
+          ],
+        },
       });
       return true;
     }
@@ -2132,11 +2227,13 @@ async function handleBotRegisterMessage(token, msg, text) {
       tgName,
       tgDetails,
     });
+    if (state.mode === "tg") {
+      await clearReplyKeyboardSilently(token, chatId);
+    }
     await callBotApi(token, "sendMessage", {
       chat_id: chatId,
       text: "📧 Step 3/6: Enter your valid <b>Email address</b>:",
       parse_mode: "HTML",
-      reply_markup: { remove_keyboard: true },
     });
     return true;
   }
@@ -2147,7 +2244,8 @@ async function handleBotRegisterMessage(token, msg, text) {
     if (!emailCheck?.isValid) {
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
-        text: "⚠️ Please enter a valid Email address:",
+        text: `⚠️ ${escapeHtml(emailCheck?.message || "Please enter a valid Email address:")}`,
+        parse_mode: "HTML",
       });
       return true;
     }
@@ -2156,8 +2254,16 @@ async function handleBotRegisterMessage(token, msg, text) {
       registerFlowState.delete(key);
       await callBotApi(token, "sendMessage", {
         chat_id: chatId,
-        text: "❌ This E-mail address is already registered. Use <code>/login</code> or <code>/forgot</code>.",
+        text: "❌ <b>This E-mail address is already registered.</b>\n\nPlease login or reset your password below:",
         parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: "🔐 Login Now", callback_data: "bot_login_start" },
+              { text: "🔑 Forgot Password", callback_data: "bot_forgot_start" },
+            ],
+          ],
+        },
       });
       return true;
     }
@@ -2231,8 +2337,11 @@ async function handleBotRegisterMessage(token, msg, text) {
         registerFlowState.delete(key);
         await callBotApi(token, "sendMessage", {
           chat_id: chatId,
-          text: "⚠️ Could not send Email OTP right now. Please try <b>Register via Telegram Number</b> instead (<code>/register</code>).",
+          text: "⚠️ Could not send Email OTP right now. You can register instantly via <b>Telegram Number</b> instead:",
           parse_mode: "HTML",
+          reply_markup: {
+            inline_keyboard: [[{ text: "📱 Register via Telegram Number", callback_data: "bot_reg_tg" }]],
+          },
         });
         return true;
       }
