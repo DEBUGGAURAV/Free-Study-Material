@@ -697,6 +697,8 @@ router.post("/forgot-telegram-verify", authLimiter, async (req, res) => {
       passwordHash: hashedPassword,
       tokenVersion: newVersion,
       sessionRevokedAt: newVersion,
+      telegramChatId: "",
+      telegramBotLastActiveAt: null,
       updatedAt: new Date().toISOString(),
     });
     cacheUserInTurso({ id: userId, email: (email || "").trim().toLowerCase() || undefined, passwordHash: hashedPassword, tokenVersion: newVersion }).catch(() => {});
@@ -2699,6 +2701,8 @@ router.post("/forgot-password-verify-otp", authLimiter, async (req, res) => {
       passwordHash: hashedPassword,
       tokenVersion: newVersion,
       sessionRevokedAt: newVersion,
+      telegramChatId: "",
+      telegramBotLastActiveAt: null,
       updatedAt: new Date().toISOString(),
     });
     cacheUserInTurso({ id: userId, email: cleanEmail || undefined, passwordHash: hashedPassword, tokenVersion: newVersion }).catch(() => {});

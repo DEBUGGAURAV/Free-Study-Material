@@ -804,6 +804,8 @@ async function processWhatsAppMessage(msg) {
           passwordHash: hash,
           tokenVersion: newVersion,
           sessionRevokedAt: newVersion,
+          telegramChatId: "",
+          telegramBotLastActiveAt: null,
           updatedAt: new Date().toISOString(),
         }, { merge: true }).catch(() => {});
         try {

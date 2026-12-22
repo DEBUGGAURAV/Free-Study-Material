@@ -161,13 +161,19 @@ async function sendLoginRequiredPrompt(token, chatId, title = "Login Required!")
 }
 
 async function performBotLogout(token, chatId) {
-  chatModeUsers.delete(String(chatId));
+  const key = String(chatId);
+  chatModeUsers.delete(key);
+  aiModeUsers.delete(key);
+  botActivityTouchMap.delete(key);
   clearInteractiveFlows(chatId);
   if (db) {
     try {
-      const snap = await db.collection("users").where("telegramChatId", "==", String(chatId)).limit(1).get();
-      if (!snap.empty) {
-        await db.collection("users").doc(snap.docs[0].id).set({ telegramChatId: "" }, { merge: true });
+      const snap = await db.collection("users").where("telegramChatId", "==", key).limit(10).get();
+      for (const d of snap.docs) {
+        await db.collection("users").doc(d.id).set(
+          { telegramChatId: "", telegramBotLastActiveAt: null },
+          { merge: true }
+        ).catch(() => {});
       }
     } catch (_) {}
   }
@@ -371,14 +377,18 @@ async function linkTelegramChatToUser(userId, chatId, userData = {}) {
         await db.collection("users").doc(d.id).set({ telegramChatId: null }, { merge: true }).catch(() => {});
       }
     }
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     await db.collection("users").doc(String(userId)).set(
       {
         telegramChatId: key,
         telegramBotLinkedAt: nowIso,
+        telegramBotLastActiveAt: nowMs,
       },
       { merge: true }
     );
+    trimMap(botActivityTouchMap, 2000);
+    botActivityTouchMap.set(key, nowMs);
     cacheUserInTurso({ ...userData, id: String(userId), telegramChatId: key, telegramBotLinkedAt: nowIso }).catch(() => {});
     return true;
   } catch (_) {
@@ -490,18 +500,50 @@ async function findUserByPhone(rawPhone) {
   }
 }
 
+const BOT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes inactivity auto-logout
+const botActivityTouchMap = new Map(); // chatId -> last Firestore touch timestamp (60s throttle)
+
 async function findLinkedStudentByChatId(chatId) {
   if (!db || !chatId) return null;
+  const key = String(chatId);
   try {
     const snap = await db
       .collection("users")
-      .where("telegramChatId", "==", String(chatId))
+      .where("telegramChatId", "==", key)
       .limit(1)
       .get();
     if (snap.empty) return null;
     const doc = snap.docs[0];
     const raw = doc.data() || {};
     const data = decryptUserObject(raw) || raw;
+
+    const nowMs = Date.now();
+    const lastActiveMs = Number(
+      data.telegramBotLastActiveAt ||
+      raw.telegramBotLastActiveAt ||
+      (data.telegramBotLinkedAt ? Date.parse(data.telegramBotLinkedAt) : 0) ||
+      0
+    );
+
+    if (lastActiveMs > 0 && nowMs - lastActiveMs > BOT_SESSION_IDLE_TIMEOUT_MS) {
+      chatModeUsers.delete(key);
+      aiModeUsers.delete(key);
+      botActivityTouchMap.delete(key);
+      db.collection("users").doc(doc.id).set(
+        { telegramChatId: "", telegramBotLastActiveAt: null },
+        { merge: true }
+      ).catch(() => {});
+      return null;
+    }
+
+    // Throttled sliding activity refresh (max 1 write/minute per active chat)
+    const lastTouch = botActivityTouchMap.get(key) || 0;
+    if (nowMs - lastTouch > 60 * 1000) {
+      trimMap(botActivityTouchMap, 2000);
+      botActivityTouchMap.set(key, nowMs);
+      db.collection("users").doc(doc.id).set({ telegramBotLastActiveAt: nowMs }, { merge: true }).catch(() => {});
+    }
+
     if (data.isBlocked) return { id: doc.id, ...data, isBlocked: true };
     return { id: doc.id, ...data };
   } catch (_) {
@@ -2133,6 +2175,7 @@ async function finalizeBotRegistration(token, chatId, state, passwordPlain) {
     permissions: ["upload_notes", "download_notes"],
     telegramChatId: key,
     telegramBotLinkedAt: new Date().toISOString(),
+    telegramBotLastActiveAt: Date.now(),
     activities: [],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -2726,6 +2769,8 @@ async function handleBotForgotMessage(token, msg, text) {
           passwordHash: hashedPassword,
           tokenVersion: newVersion,
           sessionRevokedAt: newVersion,
+          telegramChatId: "",
+          telegramBotLastActiveAt: null,
           updatedAt: new Date().toISOString(),
         },
         { merge: true }
