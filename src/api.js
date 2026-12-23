@@ -2616,7 +2616,8 @@ export const api = {
   getClientStorageStatus: () => request("/admin/client-storage/status"),
 
   // ðŸ”‘ Passkey / WebAuthn Biometrics (Face ID, Fingerprint, Windows Hello)
-  getPasskeyRegisterOptions: () => request("/auth/passkey/register-options"),
+  getPasskeyRegisterOptions: (preferPlatform = true) =>
+    request(`/auth/passkey/register-options?preferPlatform=${preferPlatform ? "1" : "0"}`),
   verifyPasskeyRegister: async (credential, deviceName, context = "", challengeToken = "") => {
     const specs = await getClientDeviceSpecsAsync();
     return request("/auth/passkey/register-verify", {

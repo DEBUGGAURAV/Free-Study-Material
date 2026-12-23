@@ -1545,12 +1545,12 @@ export default function AuthModal({
                     {regPasskeyLoading ? (
                       <>
                         <div className="spinner"></div>
-                        <span>Waiting for Fingerprint / Face ID...</span>
+                        <span>Waiting for Face / Fingerprint / Screen Lock...</span>
                       </>
                     ) : (
                       <>
                         <Fingerprint size={18} />
-                        <span>⚡ Enable Passkey (Recommended)</span>
+                        <span>⚡ Enable Face / Fingerprint / Screen Lock</span>
                       </>
                     )}
                   </button>
@@ -2050,12 +2050,12 @@ export default function AuthModal({
                     {passkeyLoading ? (
                       <>
                         <div className="spinner"></div>
-                        <span>Authenticating with Biometrics...</span>
+                        <span>Verifying Face / Fingerprint / Lock...</span>
                       </>
                     ) : (
                       <>
                         <Fingerprint size={20} />
-                        <span>Authenticate with Passkey</span>
+                        <span>Unlock with Face / Fingerprint / Screen Lock</span>
                       </>
                     )}
                   </button>
@@ -2136,10 +2136,10 @@ export default function AuthModal({
 
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", textAlign: "left" }}>
                       <span style={{ fontSize: "0.88rem", fontWeight: 800, color: "#0f172a", letterSpacing: "0.2px" }}>
-                        {passkeyLoading ? "Authenticating with Biometrics..." : "One-Touch Biometric Sign In"}
+                        {passkeyLoading ? "Verifying Face / Fingerprint / Lock..." : "One-Touch Device Lock Sign In"}
                       </span>
                       <span style={{ fontSize: "0.72rem", color: "#64748b", marginTop: "1px", fontWeight: 600 }}>
-                        Fast Face ID / Fingerprint / Passkey
+                        Face Unlock / Fingerprint / Mobile Screen Lock
                       </span>
                     </div>
                   </button>

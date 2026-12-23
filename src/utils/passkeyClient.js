@@ -36,8 +36,16 @@ export async function isPasskeySupported() {
  */
 export async function registerDevicePasskey(customDeviceName = "", context = "") {
   try {
-    // 1. Get Registration Options from server
-    const optionsRes = await api.getPasskeyRegisterOptions();
+    // 1. Detect built-in hardware biometric/screenlock (Face Unlock, Fingerprint, Windows Hello, Screen PIN)
+    let hasPlatformAuth = true;
+    try {
+      hasPlatformAuth = await platformAuthenticatorIsAvailable();
+    } catch (_) {
+      hasPlatformAuth = false;
+    }
+
+    // 2. Get Registration Options from server
+    const optionsRes = await api.getPasskeyRegisterOptions(hasPlatformAuth);
     if (!optionsRes || !optionsRes.success || !optionsRes.options) {
       throw new Error(optionsRes?.message || "Failed to initiate passkey registration.");
     }

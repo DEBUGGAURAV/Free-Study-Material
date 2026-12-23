@@ -319,6 +319,7 @@ router.get("/register-options", authenticateToken, async (req, res) => {
     const existingPasskeys = Array.isArray(userData.passkeys) ? userData.passkeys : [];
 
     const { rpID, expectedOrigin } = getRpInfo(req);
+    const preferPlatform = req.query?.preferPlatform !== "0" && req.query?.preferPlatform !== "false";
 
     const options = await generateRegistrationOptions({
       rpName: "Free Study Material Vault",
@@ -328,10 +329,10 @@ router.get("/register-options", authenticateToken, async (req, res) => {
       userDisplayName: req.user.name || userData.name || (isAdmin ? "Master Administrator" : "Student Scholar"),
       attestationType: "none",
       authenticatorSelection: {
+        ...(preferPlatform ? { authenticatorAttachment: "platform" } : {}),
         residentKey: "preferred",
-        userVerification: "preferred",
-        // Universal Passkey mode (W3C recommended): prefers local biometrics (Windows Hello / Face ID / Android)
-        // and falls back seamlessly to Phone QR Passkey, Google Password Manager, or Security Key without device lock errors.
+        userVerification: "required",
+        // Enforces local device hardware Face Unlock / Fingerprint / Screen Lock PIN when platform authenticator is available
       },
       excludeCredentials: existingPasskeys.map((p) => ({
         id: p.id,
@@ -437,7 +438,7 @@ router.post("/register-verify", authenticateToken, async (req, res) => {
         expectedChallenge: stored.challenge,
         expectedOrigin: allowedOrigins,
         expectedRPID: allowedRpIds.length === 1 ? allowedRpIds[0] : allowedRpIds,
-        requireUserVerification: false,
+        requireUserVerification: true,
       });
     } catch (verifyErr) {
       console.warn("[PASSKEY-REG-VERIFY] Verification rejected:", verifyErr?.message || verifyErr);
@@ -652,7 +653,7 @@ router.post("/login-options", authLimiter, async (req, res) => {
     const options = await generateAuthenticationOptions({
       rpID: rpID,
       allowCredentials: allowCredentials,
-      userVerification: "preferred",
+      userVerification: "required",
     });
 
     // Save challenge locally AND mint a stateless HMAC challengeToken so multi-node Render failover NEVER fails login!
@@ -902,7 +903,7 @@ router.post("/login-verify", authLimiter, async (req, res) => {
           counter: Number(passkeyRecord.counter || 0),
           transports: passkeyRecord.transports,
         },
-        requireUserVerification: false,
+        requireUserVerification: true,
       });
     } catch (verifyErr) {
       console.warn("[PASSKEY-LOGIN-VERIFY] Verification rejected:", verifyErr?.message || verifyErr);
