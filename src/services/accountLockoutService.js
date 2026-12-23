@@ -5,6 +5,7 @@
  */
 
 const { db } = require("../firebase");
+const { escapeHtml } = require("../utils/sharedHelpers");
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 20 * 60 * 1000; // 20 minutes
@@ -199,7 +200,7 @@ async function recordFailedAttempt(identifier, context = {}) {
       sendTelegramAuthNotice({
         event: "SECURITY_UPDATE",
         user: { email: key.includes("@") ? key : "Account", mobile: !key.includes("@") ? key : "N/A" },
-        detail: `🚨 <b>BRUTE-FORCE LOCKOUT TRIGGERED</b>\n\nAccount: <code>${key}</code>\nFailed Attempts: ${state.attempts}\nAction: Account locked for 20 minutes across all IPs.\nOrigin IP: <code>${context.ip || "Unknown"}</code>\nDevice: <code>${context.userAgent || "Unknown"}</code>`,
+        detail: `🚨 <b>BRUTE-FORCE LOCKOUT TRIGGERED</b>\n\nAccount: <code>${escapeHtml(key)}</code>\nFailed Attempts: ${state.attempts}\nAction: Account locked for 20 minutes across all IPs.\nOrigin IP: <code>${escapeHtml(context.ip || "Unknown")}</code>\nDevice: <code>${escapeHtml(context.userAgent || "Unknown")}</code>`,
       }).catch(() => {});
     } catch {}
   }

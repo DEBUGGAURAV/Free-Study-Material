@@ -11,6 +11,7 @@
 const crypto = require("crypto");
 const { db } = require("../firebase");
 const { invalidateAllCache } = require("../utils/ramCache");
+const { escapeHtml } = require("../utils/sharedHelpers");
 const { extractAcademicMetadata } = require("../utils/academicMetadata");
 const { syncLock } = require("../utils/telegramSyncLock");
 const { getClient } = require("./mtproto");
@@ -855,15 +856,15 @@ async function processIncomingMessage(message) {
         const realSize = formatRealSize(fileSize);
 
         const siteUrl = getSiteUrl();
-        const dupNotice = `♻️ <b>${getVaultName()} — Duplicate Notice Receipt</b>\n\n` +
+        const dupNotice = `♻️ <b>${escapeHtml(getVaultName())} — Duplicate Notice Receipt</b>\n\n` +
           `⚠️ <b>Duplicate File Detected: Already in Cloud Vault!</b>\n` +
-          `📄 <b>Title:</b> ${dupData.title || title}\n` +
-          `📚 <b>Subject:</b> ${dupData.subject || subject}\n` +
-          `🎓 <b>Program:</b> ${dupData.course || course} (${dupData.branch || branch} • ${dupData.year || year})\n` +
+          `📄 <b>Title:</b> ${escapeHtml(dupData.title || title)}\n` +
+          `📚 <b>Subject:</b> ${escapeHtml(dupData.subject || subject)}\n` +
+          `🎓 <b>Program:</b> ${escapeHtml(dupData.course || course)} (${escapeHtml(dupData.branch || branch)} • ${escapeHtml(dupData.year || year)})\n` +
           `💾 <b>Size:</b> ${realSize}\n` +
-          `🆔 <b>Note ID:</b> <code>${duplicateDoc.id}</code>\n` +
+          `🆔 <b>Note ID:</b> <code>${escapeHtml(duplicateDoc.id)}</code>\n` +
           `🔗 <b>Direct Link:</b> ${getNotePublicUrl(duplicateDoc.id)}\n` +
-          `📂 <b>Portable Path:</b> <code>/note/${duplicateDoc.id}</code>\n` +
+          `📂 <b>Portable Path:</b> <code>/note/${escapeHtml(duplicateDoc.id)}</code>\n` +
           `🌐 <b>Website:</b> ${siteUrl}\n\n` +
           `<i>🛡️ <b>Deduplication Shield:</b> This document is already indexed and live on the website. Duplicate re-upload was safely prevented to conserve cloud storage. Students can access it directly.</i>`;
 
@@ -955,6 +956,7 @@ async function processIncomingMessage(message) {
     try {
       const { upsertNoteInCache } = require("../services/tursoNotesCacheService");
       const { invalidateAllCache } = require("../utils/ramCache");
+const { escapeHtml } = require("../utils/sharedHelpers");
       if (typeof upsertNoteInCache === "function") {
         await upsertNoteInCache(noteData).catch(() => {});
       }
@@ -1002,15 +1004,15 @@ async function processIncomingMessage(message) {
       const realSize = formatRealSize(fileSize);
 
       const siteUrl2 = getSiteUrl();
-      const receiptText = `⚡ <b>${getVaultName()} Receipt</b>\n\n` +
+      const receiptText = `⚡ <b>${escapeHtml(getVaultName())} Receipt</b>\n\n` +
         `✅ <b>Note Successfully Indexed to Website!</b>\n` +
-        `📄 <b>Title:</b> ${title}\n` +
-        `📚 <b>Subject:</b> ${subject}\n` +
-        `🎓 <b>Program:</b> ${course} (${branch} • ${year})\n` +
+        `📄 <b>Title:</b> ${escapeHtml(title)}\n` +
+        `📚 <b>Subject:</b> ${escapeHtml(subject)}\n` +
+        `🎓 <b>Program:</b> ${escapeHtml(course)} (${escapeHtml(branch)} • ${escapeHtml(year)})\n` +
         `💾 <b>Size:</b> ${realSize}\n` +
-        `🆔 <b>Note ID:</b> <code>${noteRef.id}</code>\n` +
+        `🆔 <b>Note ID:</b> <code>${escapeHtml(noteRef.id)}</code>\n` +
         `🔗 <b>Direct Link:</b> ${getNotePublicUrl(noteRef.id)}\n` +
-        `📂 <b>Portable Path:</b> <code>/note/${noteRef.id}</code>\n` +
+        `📂 <b>Portable Path:</b> <code>/note/${escapeHtml(noteRef.id)}</code>\n` +
         `🌐 <b>Website:</b> ${siteUrl2}\n\n` +
         `<i>Note is now live at #1 position and accessible to all registered students.</i>`;
 

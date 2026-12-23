@@ -1155,11 +1155,13 @@ router.get("/webhook", (req, res) => {
   const mode = String(req.query["hub.mode"] || "");
   const token = String(req.query["hub.verify_token"] || "");
   const challenge = String(req.query["hub.challenge"] || "");
+  const tokenBuf = Buffer.from(token, "utf8");
+  const verifyBuf = Buffer.from(verifyToken, "utf8");
   if (
     mode === "subscribe" &&
     verifyToken &&
-    token.length === verifyToken.length &&
-    crypto.timingSafeEqual(Buffer.from(token), Buffer.from(verifyToken))
+    tokenBuf.length === verifyBuf.length &&
+    crypto.timingSafeEqual(tokenBuf, verifyBuf)
   ) {
     return res.status(200).send(challenge);
   }

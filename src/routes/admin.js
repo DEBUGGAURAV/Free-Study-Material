@@ -67,14 +67,19 @@ function getAdminPassword() {
  * Helper: Securely verify Administrator's password for sensitive purge actions
  */
 async function verifyAdminPassword(user, password) {
-  if (!password || !user) return false;
+  if (typeof password !== "string" || !password || !user) return false;
   const cleanPassword = password.trim();
   const envAdminPassword = getAdminPassword();
   const isMainAdmin = user.email?.toLowerCase() === MAIN_ADMIN_EMAIL;
+  const timingSafeMatch = (a, b) => {
+    const bufA = Buffer.from(String(a), "utf8");
+    const bufB = Buffer.from(String(b), "utf8");
+    return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+  };
   if (
     isMainAdmin &&
     envAdminPassword &&
-    (password === envAdminPassword || cleanPassword === envAdminPassword)
+    (timingSafeMatch(password, envAdminPassword) || timingSafeMatch(cleanPassword, envAdminPassword))
   ) {
     return true;
   }
@@ -2942,16 +2947,23 @@ router.post("/cdn/purge-disk", authenticateToken, checkAdminOrPermission(["all",
  * Dedicated Endpoint: Deletes a single note from local Server NVMe SSD (cache/cdn/)
  */
 router.post("/cdn/purge-disk/:noteId", authenticateToken, checkAdminOrPermission(["manage_notes", "all", "manage_cdn", "performance"]), async (req, res) => {
-  const { noteId } = req.params;
+  const safeNoteId = path.basename(String(req.params.noteId || "")).replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!safeNoteId) {
+    return res.status(400).json({ success: false, message: "Invalid note ID" });
+  }
+  const noteId = safeNoteId;
   try {
     let notesRouter = null;
     try { notesRouter = require("./notes"); } catch (_) {}
     if (notesRouter && typeof notesRouter.purgeCdnDiskBuffer === "function") {
       notesRouter.purgeCdnDiskBuffer(noteId);
     }
-    const cdnDiskDir = path.join(process.cwd(), "cache", "cdn");
-    const bin = path.join(cdnDiskDir, `${noteId}.bin`);
-    const meta = path.join(cdnDiskDir, `${noteId}.meta.json`);
+    const cdnDiskDir = path.resolve(process.cwd(), "cache", "cdn");
+    const bin = path.resolve(cdnDiskDir, `${noteId}.bin`);
+    const meta = path.resolve(cdnDiskDir, `${noteId}.meta.json`);
+    if (!bin.startsWith(cdnDiskDir + path.sep) || !meta.startsWith(cdnDiskDir + path.sep)) {
+      return res.status(400).json({ success: false, message: "Invalid note path" });
+    }
     let freedBytes = 0;
     if (fs.existsSync(bin)) {
       try {
@@ -6349,8 +6361,8 @@ router.post("/threats/unblock-user", authenticateToken, requireAdmin, async (req
         `🟢 <b>[STUDENT ACCOUNT UNBLOCKED / RESTORED]</b>`,
         `━━━━━━━━━━━━━━━━━━━━━━`,
         userId ? `🆔 <b>User ID:</b> <code>${esc(userId)}</code>` : null,
-        email ? `📧 <b>Email:</b> <code>${email}</code>` : null,
-        `👮 <b>Action Executed By:</b> ${req.user?.name || "Admin"} (<code>${req.user?.email || "admin"}</code>)`,
+        email ? `📧 <b>Email:</b> <code>${esc(email)}</code>` : null,
+        `👮 <b>Action Executed By:</b> ${esc(req.user?.name || "Admin")} (<code>${esc(req.user?.email || "admin")}</code>)`,
         `⚡ <b>Action:</b> Anti-Tamper & Security Blocks Cleared, Platform Access Restored`,
         `🕒 <b>Time:</b> ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`,
       ].filter(Boolean).join("\n");

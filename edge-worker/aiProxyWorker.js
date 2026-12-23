@@ -42,8 +42,10 @@ function applyCors(headers, req) {
   if (o && isTrustedOrigin(o)) {
     headers.set("Access-Control-Allow-Origin", o);
     headers.set("Access-Control-Allow-Credentials", "true");
+    headers.append("Vary", "Origin");
   } else {
     headers.set("Access-Control-Allow-Origin", "*");
+    headers.delete("Access-Control-Allow-Credentials");
   }
   headers.set("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS");
   headers.set("Access-Control-Allow-Headers", "*");
@@ -736,7 +738,7 @@ export default {
         const host = parsed.hostname.toLowerCase();
         const allowedHosts = getAllClusterOrigins(env)
           .map((origin) => new URL(origin).hostname.toLowerCase());
-        const isAllowed = allowedHosts.includes(host);
+        const isAllowed = parsed.protocol === "https:" && allowedHosts.includes(host);
         if (!isAllowed) {
           const deniedHeaders = new Headers({ "Content-Type": "application/json" });
           applyCors(deniedHeaders, request);
@@ -799,6 +801,14 @@ export default {
         }
         const cloned = request.clone();
         const body = await cloned.json();
+        if (typeof body?.imageBase64 === "string" && body.imageBase64.length > 5 * 1024 * 1024) {
+          const tooBigHeaders = new Headers({ "Content-Type": "application/json" });
+          applyCors(tooBigHeaders, request);
+          return new Response(JSON.stringify({ success: false, message: "Image payload exceeds 5MB limit" }), {
+            status: 413,
+            headers: tooBigHeaders,
+          });
+        }
         if (body?.imageBase64) {
           const ocrPrompt = `You are a precision Academic Handwriting & Mathematical OCR engine. Transcribe ALL handwritten and printed text, equations, fractions, integrals, subscripts, and symbols visible in this image accurately. Ignore ruled lines or shadows. Output ONLY the raw transcribed text/formula without commentary or quotes.`;
           let ocrText = "";
@@ -854,6 +864,14 @@ export default {
       try {
         const clonedAiReq = request.clone();
         const body = await clonedAiReq.json();
+        if (typeof body?.imageBase64 === "string" && body.imageBase64.length > 5 * 1024 * 1024) {
+          const tooBigHeaders = new Headers({ "Content-Type": "application/json" });
+          applyCors(tooBigHeaders, request);
+          return new Response(JSON.stringify({ success: false, message: "Image payload exceeds 5MB limit" }), {
+            status: 413,
+            headers: tooBigHeaders,
+          });
+        }
         const { query, context, imageBase64, imageMimeType, noteId, subject } = body;
 
         let user = null;
@@ -909,10 +927,11 @@ export default {
           });
         }
 
+        const contextSlice = String(context || "").trim().slice(0, 3000);
         const queryHash = await computeSha256(
           isImageOrDiagram
             ? `${cleanQuery}__img__${String(imageBase64).slice(0, 20000)}`
-            : (cleanQuery || "empty")
+            : (contextSlice ? `${cleanQuery}__ctx__${contextSlice}` : (cleanQuery || "empty"))
         );
 
         // ====================================================================
@@ -1110,7 +1129,21 @@ export default {
       const origin = prioritizedOrigins[i];
       try {
         const originReqUrl = new URL(url.pathname + url.search, origin);
-        const originRes = await fetch(new Request(originReqUrl.toString(), request));
+        const fwdHeaders = new Headers(request.headers);
+        fwdHeaders.delete("host");
+        fwdHeaders.delete("x-worker-secret");
+        fwdHeaders.delete("x-worker-signature");
+        fwdHeaders.delete("x-admin-bypass");
+        fwdHeaders.delete("x-cluster-sync");
+        fwdHeaders.delete("x-direct-origin");
+        fwdHeaders.delete("x-via-worker");
+        fwdHeaders.set("X-Forwarded-Host", url.host);
+        const originRes = await fetch(new Request(originReqUrl.toString(), {
+          method: request.method,
+          headers: fwdHeaders,
+          body: request.method !== "GET" && request.method !== "HEAD" ? request.body : undefined,
+          redirect: "manual",
+        }));
 
         const cType = (originRes.headers.get("content-type") || "").toLowerCase();
         const routingHeader = originRes.headers.get("x-render-routing") || "";
@@ -1129,7 +1162,7 @@ export default {
         }
 
         // On successful application response (< 500 and not suspension HTML), restore node to healthy status
-        if (originRes.status < 500 && !isHtmlSuspension) {
+        if (originRes.status < 500 && !isSuspension) {
           markOriginUp(origin);
         }
 

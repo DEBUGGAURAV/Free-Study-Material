@@ -693,8 +693,15 @@ router.post("/login-options", authLimiter, async (req, res) => {
  */
 router.post("/login-verify", authLimiter, async (req, res) => {
   try {
-    const { credential, challenge, challengeToken } = req.body;
-    if (!credential || !credential.id || !challenge) {
+    const { credential, challenge, challengeToken } = req.body || {};
+    if (
+      !credential ||
+      typeof credential.id !== "string" ||
+      !credential.id ||
+      credential.id.length > 512 ||
+      typeof challenge !== "string" ||
+      !challenge
+    ) {
       return res.status(400).json({ success: false, message: "Invalid biometric credential submission." });
     }
 

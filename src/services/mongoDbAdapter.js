@@ -25,6 +25,7 @@ function sanitizeData(obj) {
   if (Array.isArray(obj)) return obj.map(sanitizeData);
   const clean = {};
   for (const [k, v] of Object.entries(obj)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
     if (v !== undefined) {
       clean[k] = sanitizeData(v);
     }
@@ -287,13 +288,14 @@ class Query {
 
   _buildMongoFilter() {
     const mongoQuery = {};
+    const isPlainObj = (v) => v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !(v instanceof RegExp);
     for (const f of this._filters) {
       const field = f.field === "id" ? "_id" : f.field;
       const op = f.op;
       const val = f.value;
 
       if (op === "==") {
-        mongoQuery[field] = val;
+        mongoQuery[field] = isPlainObj(val) ? { $eq: val } : val;
       } else if (op === "!=") {
         mongoQuery[field] = { $ne: val };
       } else if (op === ">") {
@@ -309,7 +311,7 @@ class Query {
       } else if (op === "not-in") {
         mongoQuery[field] = { $nin: Array.isArray(val) ? val : [val] };
       } else if (op === "array-contains") {
-        mongoQuery[field] = val;
+        mongoQuery[field] = isPlainObj(val) ? { $eq: val } : val;
       } else if (op === "array-contains-any") {
         mongoQuery[field] = { $in: Array.isArray(val) ? val : [val] };
       }

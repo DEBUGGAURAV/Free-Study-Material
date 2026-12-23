@@ -1211,7 +1211,7 @@ export default function TabCommunityChat(props) {
                                 {msg.fileUrl && (
                                   <div style={{ marginTop: "8px" }}>
                                     {msg.type === "image" || (msg.fileType === "image") ? (
-                                      <a href={msg.fileUrl} target="_blank" rel="noreferrer">
+                                      <a href={/^(https?:\/\/|\/|blob:)/i.test(String(msg.fileUrl || "").trim()) ? String(msg.fileUrl).trim() : "#"} target="_blank" rel="noopener noreferrer">
                                         <img
                                           src={msg.fileUrl}
                                           alt="Attachment"
@@ -1253,8 +1253,9 @@ export default function TabCommunityChat(props) {
                                           </div>
                                         </div>
                                         <a
-                                          href={msg.fileUrl}
+                                          href={/^(https?:\/\/|\/|blob:)/i.test(String(msg.fileUrl || "").trim()) ? String(msg.fileUrl).trim() : "#"}
                                           download={msg.fileName || "Note.pdf"}
+                                          rel="noopener noreferrer"
                                           style={{
                                             padding: "4px 8px",
                                             borderRadius: "6px",

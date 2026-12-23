@@ -70,7 +70,7 @@ export default function TabHelpDesk() {
         }}
       >
         {isImg && (
-          <a href={att.url} target="_blank" rel="noopener noreferrer" style={{ display: "block" }}>
+          <a href={/^(https?:\/\/|\/|blob:)/i.test(String(att.url || "").trim()) ? String(att.url).trim() : "#"} target="_blank" rel="noopener noreferrer" style={{ display: "block" }}>
             <img
               src={att.url}
               alt={att.name || "Attachment"}
@@ -89,7 +89,7 @@ export default function TabHelpDesk() {
           <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden" }}>
             {isImg ? <ImageIcon size={14} color="#38bdf8" /> : isVid ? <Film size={14} color="#f59e0b" /> : <FileText size={14} color="#34d399" />}
             <a
-              href={att.url}
+              href={/^(https?:\/\/|\/|blob:)/i.test(String(att.url || "").trim()) ? String(att.url).trim() : "#"}
               target="_blank"
               rel="noopener noreferrer"
               style={{
@@ -109,7 +109,7 @@ export default function TabHelpDesk() {
             {att.size && <span style={{ fontSize: "0.68rem", color: "var(--text-dim)" }}>({formatSize(att.size)})</span>}
           </div>
           <a
-            href={att.downloadUrl || att.url}
+            href={/^(https?:\/\/|\/|blob:)/i.test(String(att.downloadUrl || att.url || "").trim()) ? String(att.downloadUrl || att.url).trim() : "#"}
             download={att.name || "attachment"}
             target="_blank"
             rel="noopener noreferrer"

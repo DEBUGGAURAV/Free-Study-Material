@@ -5,6 +5,7 @@
 
 const crypto = require("crypto");
 const { db } = require("../firebase");
+const { escapeHtml } = require("../utils/sharedHelpers");
 
 /**
  * Extracts friendly OS and Browser description from User-Agent string
@@ -125,7 +126,7 @@ async function processLoginDevice(user, req, clientFingerprint = "") {
       sendTelegramAuthNotice({
         event: "SECURITY_UPDATE",
         user: { name: scholarName, email: scholarEmail, mobile: scholarMobile },
-        detail: `💻 <b>NEW DEVICE LOGIN ALERT</b>\n\n👤 <b>Scholar:</b> <code>${scholarName}</code>\n📧 <b>Email:</b> <code>${scholarEmail}</code>\n📱 <b>Device:</b> <code>${deviceSummary}</code>\n🌐 <b>IP Address:</b> <code>${ip}</code>\n🕒 <b>Time:</b> <code>${new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })} IST</code>\n\n🛡️ <i>If this was not you, please change your password or tap "Logout from all devices" immediately.</i>`,
+        detail: `💻 <b>NEW DEVICE LOGIN ALERT</b>\n\n👤 <b>Scholar:</b> <code>${escapeHtml(scholarName)}</code>\n📧 <b>Email:</b> <code>${escapeHtml(scholarEmail)}</code>\n📱 <b>Device:</b> <code>${escapeHtml(deviceSummary)}</code>\n🌐 <b>IP Address:</b> <code>${escapeHtml(ip)}</code>\n🕒 <b>Time:</b> <code>${new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })} IST</code>\n\n🛡️ <i>If this was not you, please change your password or tap "Logout from all devices" immediately.</i>`,
       }).catch(() => {});
     } catch (e) {
       console.warn("[DEVICE-SECURITY] Telegram alert notice:", e.message);

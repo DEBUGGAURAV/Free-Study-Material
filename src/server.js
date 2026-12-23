@@ -318,7 +318,7 @@ app.use(
 // Body & Cookie Parsers
 // 🛡️ Global JSON limit is 2MB to prevent Heap Exhaustion. /api/ai is granted 15MB for base64 canvas crops.
 app.use((req, res, next) => {
-  if (req.originalUrl && req.originalUrl.startsWith("/api/ai")) {
+  if (req.originalUrl && (req.originalUrl.startsWith("/api/ai") || req.originalUrl.startsWith("/api/whatsapp"))) {
     return next();
   }
   return express.json({ limit: "2mb" })(req, res, next);
@@ -445,9 +445,16 @@ app.use(
 
 // 🤖 Google SEO: Dynamic robots.txt (allows public catalog, branch & note pages; blocks private APIs & raw streams)
 app.get("/robots.txt", (req, res) => {
-  const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
-  const host = req.headers["x-forwarded-host"] || req.get("host") || "freestudymaterial.pages.dev";
-  const originUrl = `${proto}://${host}`;
+  const rawProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim().toLowerCase();
+  const proto = rawProto === "http" ? "http" : "https";
+  const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim().toLowerCase();
+  const isTrustedHost =
+    rawHost &&
+    (TRUSTED_CORS_ORIGINS.has(`https://${rawHost}`) ||
+      TRUSTED_DOMAIN_REGEX.test(`https://${rawHost}`) ||
+      rawHost.startsWith("localhost:") ||
+      rawHost.startsWith("127.0.0.1:"));
+  const originUrl = isTrustedHost ? `${proto}://${rawHost}` : "https://freestudymaterial.pages.dev";
   const robotsTxt = [
     "User-agent: *",
     "Allow: /",
@@ -484,9 +491,16 @@ app.use((req, res, next) => {
 // 🗺️ Google SEO: Dynamic 0-Firestore-Read XML Sitemap (served directly from RAM/Turso cache + 1h Edge Cache)
 app.get("/sitemap.xml", async (req, res) => {
   try {
-    const proto = req.headers["x-forwarded-proto"] || req.protocol || "https";
-    const host = req.headers["x-forwarded-host"] || req.get("host") || "freestudymaterial.pages.dev";
-    const originUrl = `${proto}://${host}`;
+    const rawProto = String(req.headers["x-forwarded-proto"] || req.protocol || "https").split(",")[0].trim().toLowerCase();
+    const proto = rawProto === "http" ? "http" : "https";
+    const rawHost = String(req.headers["x-forwarded-host"] || req.get("host") || "").split(",")[0].trim().toLowerCase();
+    const isTrustedHost =
+      rawHost &&
+      (TRUSTED_CORS_ORIGINS.has(`https://${rawHost}`) ||
+        TRUSTED_DOMAIN_REGEX.test(`https://${rawHost}`) ||
+        rawHost.startsWith("localhost:") ||
+        rawHost.startsWith("127.0.0.1:"));
+    const originUrl = isTrustedHost ? `${proto}://${rawHost}` : "https://freestudymaterial.pages.dev";
     let cachedNotes = [];
     try {
       const { getAllCachedNotes } = require("./services/tursoNotesCacheService");
@@ -573,7 +587,14 @@ app.get("*", async (req, res, next) => {
   const pathMatch = req.path.match(/^\/note\/([^/]+)\/?$/i);
   const branchMatch = req.path.match(/^\/branch\/([^/]+)\/?$/i);
   const sharedNoteId = (req.query?.note || req.query?.noteId || (pathMatch && pathMatch[1]) || "").trim();
-  const branchSlug = branchMatch ? decodeURIComponent(branchMatch[1]).trim() : "";
+  let branchSlug = "";
+  if (branchMatch) {
+    try {
+      branchSlug = decodeURIComponent(branchMatch[1]).trim();
+    } catch (_) {
+      return next();
+    }
+  }
   if (
     (!sharedNoteId && !branchSlug) ||
     req.path.startsWith("/api/") ||

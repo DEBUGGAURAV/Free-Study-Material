@@ -121,7 +121,7 @@ function isAuthorizedCatalogPurge(request, env) {
     if (providedSecret && timingSafeStringEqual(providedSecret, configuredSecret)) return true;
     return hasJwtBearer || hasSessionCookie;
   }
-  return Boolean(hasJwtBearer || hasSessionCookie || request.headers.get("X-Cluster-Sync") === "1");
+  return Boolean(hasJwtBearer || hasSessionCookie);
 }
 
 export async function onRequest(context) {
@@ -553,6 +553,16 @@ export async function onRequest(context) {
       const trueFrontendOrigin = reqOrigin && isTrustedOrigin(reqOrigin) ? reqOrigin : url.origin;
       reqHeaders.set("X-Original-Origin", trueFrontendOrigin);
 
+      // Strip client-spoofable internal trust headers before forwarding to Render origin
+      reqHeaders.delete("host");
+      reqHeaders.delete("x-worker-secret");
+      reqHeaders.delete("x-worker-signature");
+      reqHeaders.delete("x-admin-bypass");
+      reqHeaders.delete("x-cluster-sync");
+      reqHeaders.delete("x-direct-origin");
+      reqHeaders.delete("x-via-worker");
+      reqHeaders.set("X-Forwarded-Host", url.host);
+
       // Forward true visitor IP + Cloudflare Geo/ISP metadata so Render logs accurate Location, ISP & Timezone
       const cfClientIp = request.headers.get("cf-connecting-ip");
       if (cfClientIp) {
@@ -806,8 +816,10 @@ export async function onRequest(context) {
       if (reqOrigin && isTrustedOrigin(reqOrigin)) {
         resHeaders.set("Access-Control-Allow-Origin", reqOrigin);
         resHeaders.set("Access-Control-Allow-Credentials", "true");
+        resHeaders.append("Vary", "Origin");
       } else {
         resHeaders.set("Access-Control-Allow-Origin", "*");
+        resHeaders.delete("Access-Control-Allow-Credentials");
       }
       resHeaders.set("X-Load-Balancer", "Cloudflare Edge Intelligent Failover");
       resHeaders.set("X-Served-By", origin);
@@ -829,6 +841,8 @@ export async function onRequest(context) {
           cacheHeaders.delete("set-cookie");
           cacheHeaders.delete("Vary");
           cacheHeaders.delete("vary");
+          cacheHeaders.delete("Access-Control-Allow-Origin");
+          cacheHeaders.delete("Access-Control-Allow-Credentials");
           cacheHeaders.set("Cache-Control", "public, max-age=2592000, s-maxage=2592000, immutable");
           cacheHeaders.set("CF-Cache-Status", "HIT");
           cacheHeaders.set("X-Edge-Cache", "HIT");
@@ -861,6 +875,8 @@ export async function onRequest(context) {
             catHeaders.delete("set-cookie");
             catHeaders.delete("Vary");
             catHeaders.delete("vary");
+            catHeaders.delete("Access-Control-Allow-Origin");
+            catHeaders.delete("Access-Control-Allow-Credentials");
             const edgeCC = url.pathname === "/api/admin/tech-flags"
               ? "public, max-age=15, s-maxage=15, stale-while-revalidate=60"
               : "public, max-age=60, s-maxage=600, stale-while-revalidate=1800";

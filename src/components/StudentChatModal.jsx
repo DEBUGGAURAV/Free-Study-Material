@@ -1366,6 +1366,23 @@ export default function StudentChatModal({
     audioChunksRef.current = [];
   };
 
+  useEffect(() => {
+    if (!isOpen) {
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try { mediaRecorderRef.current.stop(); } catch (_) {}
+      }
+      mediaRecorderRef.current?.stream?.getTracks().forEach((track) => track.stop());
+    }
+    return () => {
+      if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        try { mediaRecorderRef.current.stop(); } catch (_) {}
+      }
+      mediaRecorderRef.current?.stream?.getTracks().forEach((track) => track.stop());
+    };
+  }, [isOpen]);
+
   // Stop & Send Voice Note
   const sendRecording = async () => {
     if (recordingTimerRef.current) clearInterval(recordingTimerRef.current);
@@ -2052,10 +2069,10 @@ export default function StudentChatModal({
                 </button>
               )}
               <a
-                href={msg.fileUrl}
+                href={/^(https?:\/\/|\/|blob:)/i.test(String(msg.fileUrl || "").trim()) ? String(msg.fileUrl).trim() : "#"}
                 download={msg.fileName || "Document.pdf"}
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 style={{
                   padding: "6px 10px",
                   borderRadius: "8px",
@@ -5104,10 +5121,10 @@ export default function StudentChatModal({
             />
             <div style={{ position: "absolute", top: "12px", right: "12px", display: "flex", gap: "8px" }}>
               <a
-                href={lightboxUrl}
+                href={/^(https?:\/\/|\/|blob:)/i.test(String(lightboxUrl || "").trim()) ? String(lightboxUrl).trim() : "#"}
                 download="chat_attachment.png"
                 target="_blank"
-                rel="noreferrer"
+                rel="noopener noreferrer"
                 style={{
                   background: "rgba(0,0,0,0.7)",
                   border: "1px solid rgba(255,255,255,0.2)",

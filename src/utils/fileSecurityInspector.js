@@ -287,8 +287,8 @@ function inspectZipBombSafety(filePath) {
 
     const fd = fs.openSync(filePath, "r");
     try {
-      // Find End of Central Directory Record (EOCD) from last 1KB
-      const searchBufferLength = Math.min(fileSize, 1024);
+      // Find End of Central Directory Record (EOCD) from last 64KB + 22B
+      const searchBufferLength = Math.min(fileSize, 65557);
       const searchBuffer = Buffer.alloc(searchBufferLength);
       fs.readSync(fd, searchBuffer, 0, searchBufferLength, fileSize - searchBufferLength);
 
@@ -306,7 +306,9 @@ function inspectZipBombSafety(filePath) {
       }
 
       if (eocdOffset === -1) {
-        // Not a standard zip or EOCD not at end
+        if (path.extname(filePath).toLowerCase() === ".zip") {
+          return { isSafe: false, error: "Malformed or unreadable ZIP archive." };
+        }
         return { isSafe: true, stats: { uncompressedSize: fileSize, ratio: 1 } };
       }
 
@@ -317,6 +319,9 @@ function inspectZipBombSafety(filePath) {
       const totalEntries = eocdBuffer.readUInt16LE(10);
       const cdSize = eocdBuffer.readUInt32LE(12);
       const cdOffset = eocdBuffer.readUInt32LE(16);
+      if (cdOffset + cdSize > fileSize) {
+        return { isSafe: false, error: "Malformed ZIP central directory bounds." };
+      }
 
       // Max entries check
       if (totalEntries > 500) {
@@ -386,6 +391,9 @@ function inspectZipBombSafety(filePath) {
     }
   } catch (err) {
     console.warn("[ZIP-BOMB-INSPECTOR] Warning during zip inspection:", err.message);
+    if (path.extname(filePath).toLowerCase() === ".zip") {
+      return { isSafe: false, error: "Malformed or unreadable ZIP archive." };
+    }
     return { isSafe: true }; // Fail open for non-zip or specialized formats
   }
 }

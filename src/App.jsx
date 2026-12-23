@@ -2270,7 +2270,10 @@ export default function App() {
       return;
     }
     if (note.driveLink && !note.telegramMessageId) {
-      window.open(note.driveLink, "_blank");
+      const safeDriveUrl = String(note.driveLink || "").trim();
+      if (/^https?:\/\//i.test(safeDriveUrl)) {
+        window.open(safeDriveUrl, "_blank", "noopener,noreferrer");
+      }
       return;
     }
 

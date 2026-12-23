@@ -207,7 +207,7 @@ export default function HelpCenterModal({ isOpen, onClose, currentUser, security
         }}
       >
         {isImg && (
-          <a href={att.url} target="_blank" rel="noopener noreferrer" style={{ display: "block" }}>
+          <a href={/^(https?:\/\/|\/|blob:)/i.test(String(att.url || "").trim()) ? String(att.url).trim() : "#"} target="_blank" rel="noopener noreferrer" style={{ display: "block" }}>
             <img
               src={att.url}
               alt={att.name || "Attachment"}
@@ -226,7 +226,7 @@ export default function HelpCenterModal({ isOpen, onClose, currentUser, security
           <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden" }}>
             {isImg ? <ImageIcon size={14} color="#0284c7" /> : isVid ? <Film size={14} color="#d97706" /> : <FileText size={14} color="#059669" />}
             <a
-              href={att.url}
+              href={/^(https?:\/\/|\/|blob:)/i.test(String(att.url || "").trim()) ? String(att.url).trim() : "#"}
               target="_blank"
               rel="noopener noreferrer"
               style={{

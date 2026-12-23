@@ -2451,18 +2451,29 @@ router.post("/login-request-otp", authLimiter, async (req, res) => {
  */
 router.post("/login-verify-otp", authLimiter, async (req, res) => {
   try {
-    const { email, otp } = req.body;
-    if (!email || !otp) {
+    const { email, otp } = req.body || {};
+    if (typeof email !== "string" || !email.trim() || typeof otp !== "string" || !otp.trim()) {
       return res.status(400).json({ success: false, message: "Email and OTP code are required." });
     }
 
     const cleanEmail = email.trim().toLowerCase();
-    const verification = verifyOtp("login", cleanEmail, otp);
+    const verification = verifyOtp("login", cleanEmail, otp.trim());
     if (!verification.valid) {
       return res.status(400).json({ success: false, message: verification.message });
     }
 
     const { userRecord, docId, inputIdentity } = verification.data;
+    if (userRecord?.isBlocked && cleanEmail !== MAIN_ADMIN_EMAIL) {
+      return res.status(403).json({ success: false, message: "Your account has been restricted by an administrator." });
+    }
+    if (db && docId && cleanEmail !== MAIN_ADMIN_EMAIL) {
+      try {
+        const liveUserSnap = await db.collection("users").doc(docId).get();
+        if (liveUserSnap.exists && liveUserSnap.data()?.isBlocked) {
+          return res.status(403).json({ success: false, message: "Your account has been restricted by an administrator." });
+        }
+      } catch (_) {}
+    }
 
     // 🔒 Maintenance Mode Guard: Block regular students from completing OTP login; allow only Admins & Half-Admins
     const isTargetAdmin = Boolean(
@@ -2659,7 +2670,7 @@ router.post("/forgot-password-request-otp", authLimiter, async (req, res) => {
 router.post("/forgot-password-verify-otp", authLimiter, async (req, res) => {
   try {
     const { email, otp, newPassword, mobile } = req.body || {};
-    if (!email || !otp || !newPassword) {
+    if (typeof email !== "string" || !email.trim() || typeof otp !== "string" || !otp.trim() || typeof newPassword !== "string") {
       return res.status(400).json({ success: false, message: "Email, OTP code, and new password are required." });
     }
 
@@ -2949,6 +2960,10 @@ router.put("/profile", authenticateToken, async (req, res) => {
 
     // 📸 DP HISTORY: Preserve previous avatars so all versions are audited in private chat reports
     if (photoUrl !== undefined && photoUrl !== existingData.photoUrl) {
+      const safePhoto = typeof photoUrl === "string" ? photoUrl.trim() : "";
+      if (safePhoto && !/^(\/api\/chat\/media\/|https:\/\/)/i.test(safePhoto)) {
+        return res.status(400).json({ success: false, message: "Invalid avatar URL format." });
+      }
       const avatarHistory = Array.isArray(existingData.avatarHistory) ? [...existingData.avatarHistory] : [];
       if (existingData.photoUrl) {
         avatarHistory.push({
@@ -2956,7 +2971,7 @@ router.put("/profile", authenticateToken, async (req, res) => {
           changedAt: new Date().toISOString(),
         });
       }
-      updateData.photoUrl = photoUrl;
+      updateData.photoUrl = safePhoto;
       updateData.avatarHistory = avatarHistory;
     }
 

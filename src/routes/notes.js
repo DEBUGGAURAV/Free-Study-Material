@@ -1635,16 +1635,16 @@ router.put("/:id", authenticateToken, requireAdmin, async (req, res) => {
       updatedAt: new Date().toISOString(),
     };
 
-    if (title !== undefined) updateData.title = title.trim();
-    if (subject !== undefined) updateData.subject = subject.trim();
-    if (branch !== undefined) updateData.branch = branch.trim();
-    if (course !== undefined) updateData.course = course.trim();
-    if (year !== undefined) updateData.year = year.trim();
-    if (semester !== undefined) {
+    if (typeof title === "string") updateData.title = title.trim();
+    if (typeof subject === "string") updateData.subject = subject.trim();
+    if (typeof branch === "string") updateData.branch = branch.trim();
+    if (typeof course === "string") updateData.course = course.trim();
+    if (typeof year === "string") updateData.year = year.trim();
+    if (typeof semester === "string") {
       updateData.semester = semester.trim();
       if (!updateData.year) updateData.year = semester.trim();
     }
-    if (description !== undefined) updateData.description = description.trim();
+    if (typeof description === "string") updateData.description = description.trim();
     if (tags !== undefined) {
       updateData.tags = Array.isArray(tags)
         ? tags
@@ -2510,7 +2510,7 @@ router.get(["/:id/stream", "/:id/stream.pdf", "/:id/:filename.pdf"], downloadLim
         } catch (_) {}
       }
       const realDlName = (note.originalName || note.fileName || req.query.filename || "").trim();
-      const dlUrl = `${cfWorkerUrl}/api/notes/${id}/stream.pdf?download=1${qToken ? `&token=${encodeURIComponent(qToken)}` : ""}${realDlName ? `&filename=${encodeURIComponent(realDlName)}` : ""}`;
+      const dlUrl = `${cfWorkerUrl}/api/notes/${encodeURIComponent(id)}/stream.pdf?download=1${qToken ? `&token=${encodeURIComponent(qToken)}` : ""}${realDlName ? `&filename=${encodeURIComponent(realDlName)}` : ""}`;
       return res.redirect(302, dlUrl);
     }
     const isExplicitPreview = req.query.preview === "1" || req.query.view === "1";

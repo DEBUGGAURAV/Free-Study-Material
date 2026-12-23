@@ -433,12 +433,13 @@ function updateEnvFile(key, value) {
   try {
     const envPath = path.resolve(process.cwd(), ".env");
     if (!fs.existsSync(envPath)) return;
+    const safeVal = String(value ?? "").replace(/[\r\n]+/g, "");
     let content = fs.readFileSync(envPath, "utf8");
     const regex = new RegExp(`^${key}\\s*=.*$`, "m");
     if (regex.test(content)) {
-      content = content.replace(regex, `${key}=${value}`);
+      content = content.replace(regex, `${key}=${safeVal}`);
     } else {
-      content += `\n${key}=${value}`;
+      content += `\n${key}=${safeVal}`;
     }
     fs.writeFileSync(envPath, content, "utf8");
     process.env[key] = value;
