@@ -502,6 +502,61 @@ async function findUserByPhone(rawPhone) {
 
 const BOT_SESSION_IDLE_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes inactivity auto-logout
 const botActivityTouchMap = new Map(); // chatId -> last Firestore touch timestamp (60s throttle)
+const autoLogoutNoticeCooldown = new Map(); // chatId -> last auto-logout message sent timestamp
+
+async function notifyAutoLogoutIfNeeded(chatId) {
+  if (!chatId) return;
+  const key = String(chatId);
+  const nowMs = Date.now();
+  const prev = autoLogoutNoticeCooldown.get(key) || 0;
+  if (nowMs - prev < 60 * 1000) return;
+  trimMap(autoLogoutNoticeCooldown, 2000);
+  autoLogoutNoticeCooldown.set(key, nowMs);
+  const token = getMiniAppBotToken();
+  if (!token) return;
+  await callBotApi(token, "sendMessage", {
+    chat_id: chatId,
+    text:
+      "🔒 <b>Auto-Logout Notice:</b> 30 minutes inactivity ki wajah se aapka bot session logout ho chuka hai.\n\n" +
+      "Dobara notes search/download karne ke liye <code>/login</code> karein.",
+    parse_mode: "HTML",
+    reply_markup: {
+      inline_keyboard: [[{ text: "🔐 Login Again", callback_data: "bot_login_start" }]],
+    },
+  }).catch(() => {});
+}
+
+async function sweepExpiredBotSessions() {
+  if (!db) return;
+  try {
+    const cutoff = Date.now() - BOT_SESSION_IDLE_TIMEOUT_MS;
+    const snap = await db
+      .collection("users")
+      .where("telegramBotLastActiveAt", ">", 0)
+      .where("telegramBotLastActiveAt", "<", cutoff)
+      .limit(15)
+      .get();
+    for (const d of snap.docs) {
+      let chatToNotify = null;
+      await db.runTransaction(async (tx) => {
+        const fresh = await tx.get(d.ref);
+        if (!fresh.exists) return;
+        const fData = fresh.data() || {};
+        const cid = String(fData.telegramChatId || "").trim();
+        const lastMs = Number(fData.telegramBotLastActiveAt || 0);
+        if (!cid || !lastMs || lastMs >= cutoff) return;
+        tx.set(d.ref, { telegramChatId: "", telegramBotLastActiveAt: null }, { merge: true });
+        chatToNotify = cid;
+      }).catch(() => {});
+      if (chatToNotify) {
+        chatModeUsers.delete(chatToNotify);
+        aiModeUsers.delete(chatToNotify);
+        botActivityTouchMap.delete(chatToNotify);
+        await notifyAutoLogoutIfNeeded(chatToNotify);
+      }
+    }
+  } catch (_) {}
+}
 
 async function findLinkedStudentByChatId(chatId) {
   if (!db || !chatId) return null;
@@ -529,10 +584,11 @@ async function findLinkedStudentByChatId(chatId) {
       chatModeUsers.delete(key);
       aiModeUsers.delete(key);
       botActivityTouchMap.delete(key);
-      db.collection("users").doc(doc.id).set(
+      await db.collection("users").doc(doc.id).set(
         { telegramChatId: "", telegramBotLastActiveAt: null },
         { merge: true }
       ).catch(() => {});
+      await notifyAutoLogoutIfNeeded(chatId);
       return null;
     }
 
@@ -3347,6 +3403,11 @@ function startTelegramMiniAppBotPoller() {
   pollerRunning = true;
 
   console.log("[MINI-APP-BOT] 🚀 Dedicated Telegram Mini App Bot poller started.");
+
+  // Periodic background sweep for 30-minute idle auto-logout notifications
+  setInterval(() => {
+    sweepExpiredBotSessions().catch(() => {});
+  }, 2 * 60 * 1000);
 
   const pollLoop = async () => {
     await loadBotEnabledSetting().catch(() => {});

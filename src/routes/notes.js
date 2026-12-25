@@ -1125,7 +1125,44 @@ router.get("/", authenticateToken, async (req, res) => {
     let rawNotes = await getAllCachedNotes();
     if (!rawNotes) rawNotes = [];
 
-    let notes = [...rawNotes];
+    // Reconcile renamed Telegram forum topics (subject/year) with existing cached notes in 0ms via RAM cache
+    let topicByThreadMap = ramCache.get("topic_thread_meta_map");
+    if (!topicByThreadMap && db) {
+      try {
+        const { parseTopicMetadata } = require("../utils/academicMetadata");
+        const topicsSnap = await db.collection("subject_forum_topics").get();
+        topicByThreadMap = {};
+        topicsSnap.forEach((tDoc) => {
+          const td = tDoc.data() || {};
+          const tid = Number(td.threadId || 0);
+          if (!tid) return;
+          const parsed = typeof parseTopicMetadata === "function" ? parseTopicMetadata(td.name || td.topicName || td.subject || "") : { year: "", subject: "" };
+          const resolvedYear = td.year || parsed.year || "";
+          const resolvedSubject = td.subject || parsed.subject || "";
+          if (resolvedYear || resolvedSubject) {
+            topicByThreadMap[tid] = { year: resolvedYear, subject: resolvedSubject };
+          }
+        });
+        ramCache.set("topic_thread_meta_map", topicByThreadMap, 120);
+      } catch (_) {
+        topicByThreadMap = {};
+      }
+    }
+
+    let notes = rawNotes.map((n) => {
+      const tid = Number(n?.telegramTopicId || n?.telegramThreadId || 0);
+      const tMeta = tid && topicByThreadMap ? topicByThreadMap[tid] : null;
+      if (!tMeta) return n;
+      const next = { ...n };
+      if (tMeta.year) {
+        next.year = tMeta.year;
+        next.semester = tMeta.year;
+      }
+      if (tMeta.subject) {
+        next.subject = tMeta.subject;
+      }
+      return next;
+    });
 
     // Only exclude notes that an admin has explicitly marked hidden (isVisible: false)
     if (!isAdmin) {

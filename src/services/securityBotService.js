@@ -1248,23 +1248,35 @@ async function startSecurityBotPoller() {
                 updatedAt: new Date().toISOString(),
               }, { merge: true }).catch(() => {});
 
-              // Update existing notes in this thread (matching telegramTopicId OR telegramThreadId) with renamed subject & year
+              // Update existing notes in this thread (matching telegramTopicId OR telegramThreadId as Number or String) with renamed subject & year
               try {
-                const [byTopic, byThread] = await Promise.all([
+                const strThreadId = String(numThreadId);
+                const [byTopicNum, byThreadNum, byTopicStr, byThreadStr] = await Promise.all([
                   db.collection("notes").where("telegramTopicId", "==", numThreadId).get(),
                   db.collection("notes").where("telegramThreadId", "==", numThreadId).get(),
+                  db.collection("notes").where("telegramTopicId", "==", strThreadId).get(),
+                  db.collection("notes").where("telegramThreadId", "==", strThreadId).get(),
                 ]);
                 const seenIds = new Set();
-                const allDocs = [...byTopic.docs, ...byThread.docs].filter((d) => {
+                const allDocs = [...byTopicNum.docs, ...byThreadNum.docs, ...byTopicStr.docs, ...byThreadStr.docs].filter((d) => {
                   if (seenIds.has(d.id)) return false;
                   seenIds.add(d.id);
                   return true;
                 });
-                const notePatch = { subject: cleanName };
-                if (resolvedYear) notePatch.year = resolvedYear;
+                const notePatch = { subject: cleanName, updatedAt: new Date().toISOString() };
+                if (resolvedYear) {
+                  notePatch.year = resolvedYear;
+                  notePatch.semester = resolvedYear;
+                }
+                const { upsertNoteInCache, invalidateTursoNotesCache } = require("./tursoNotesCacheService");
+                const { upsertNoteToTurso } = require("./tursoService");
                 for (const nDoc of allDocs) {
                   await nDoc.ref.set(notePatch, { merge: true }).catch(() => {});
+                  const updatedNote = { id: nDoc.id, ...nDoc.data(), ...notePatch };
+                  if (typeof upsertNoteInCache === "function") upsertNoteInCache(updatedNote).catch(() => {});
+                  if (typeof upsertNoteToTurso === "function") upsertNoteToTurso(updatedNote).catch(() => {});
                 }
+                if (typeof invalidateTursoNotesCache === "function") invalidateTursoNotesCache().catch(() => {});
               } catch (_) {}
             }
             try {

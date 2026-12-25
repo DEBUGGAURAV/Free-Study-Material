@@ -614,22 +614,35 @@ async function processIncomingMessage(message) {
                   await d.ref.delete().catch(() => {});
                 }
               }
-              const [byTopic, byThread] = await Promise.all([
+              const strThreadId = String(numThreadId);
+              const [byTopicNum, byThreadNum, byTopicStr, byThreadStr] = await Promise.all([
                 db.collection("notes").where("telegramTopicId", "==", numThreadId).get(),
                 db.collection("notes").where("telegramThreadId", "==", numThreadId).get(),
+                db.collection("notes").where("telegramTopicId", "==", strThreadId).get(),
+                db.collection("notes").where("telegramThreadId", "==", strThreadId).get(),
               ]);
               const seenIds = new Set();
-              const allDocs = [...byTopic.docs, ...byThread.docs].filter((d) => {
+              const allDocs = [...byTopicNum.docs, ...byThreadNum.docs, ...byTopicStr.docs, ...byThreadStr.docs].filter((d) => {
                 if (seenIds.has(d.id)) return false;
                 seenIds.add(d.id);
                 return true;
               });
-              const notePatch = { subject: cleanSubject };
-              if (resolvedYear) notePatch.year = resolvedYear;
+              const notePatch = { subject: cleanSubject, updatedAt: new Date().toISOString() };
+              if (resolvedYear) {
+                notePatch.year = resolvedYear;
+                notePatch.semester = resolvedYear;
+              }
+              const { invalidateTursoNotesCache, upsertNoteInCache } = require("../services/tursoNotesCacheService");
               for (const nDoc of allDocs) {
                 await nDoc.ref.set(notePatch, { merge: true }).catch(() => {});
+                const updatedNote = { id: nDoc.id, ...nDoc.data(), ...notePatch };
+                if (typeof upsertNoteInCache === "function") {
+                  upsertNoteInCache(updatedNote).catch(() => {});
+                }
+                if (typeof upsertNoteToTurso === "function") {
+                  upsertNoteToTurso(updatedNote).catch(() => {});
+                }
               }
-              const { invalidateTursoNotesCache } = require("../services/tursoNotesCacheService");
               if (typeof invalidateTursoNotesCache === "function") {
                 invalidateTursoNotesCache().catch(() => {});
               }
