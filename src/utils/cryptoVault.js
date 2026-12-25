@@ -43,13 +43,18 @@ const MASTER_KEY_SOURCE = CONFIGURED_CRYPTO_MASTER_KEY
     ? "JWT_SECRET"
     : CONFIGURED_ADMIN_PASSWORD
       ? "ADMIN_PASSWORD"
-      : "DEFAULT_FALLBACK";
+      : "EPHEMERAL_DEV";
 
-const RAW_KEY =
+const envMasterKey =
   CONFIGURED_CRYPTO_MASTER_KEY ||
   CONFIGURED_JWT_SECRET ||
-  CONFIGURED_ADMIN_PASSWORD ||
-  "fsm_enterprise_vault_aes_gcm_master_2026";
+  CONFIGURED_ADMIN_PASSWORD;
+
+if (!envMasterKey && process.env.NODE_ENV === "production") {
+  throw new Error("CRYPTO_MASTER_KEY, JWT_SECRET, or ADMIN_PASSWORD must be configured in production.");
+}
+
+const RAW_KEY = envMasterKey || crypto.randomBytes(32).toString("hex");
 const MASTER_KEY_BUFFER = crypto.createHash("sha256").update(RAW_KEY).digest();
 const MASTER_KEY_FINGERPRINT = crypto.createHash("sha256").update(MASTER_KEY_BUFFER).digest("hex").slice(0, 12);
 const HMAC_KEY_BUFFER = crypto.createHash("sha256").update("hmac_salt_" + RAW_KEY).digest();
@@ -71,7 +76,6 @@ const FALLBACK_KEY_BUFFERS = (() => {
     ...LEGACY_KEYS_LIST,
     ...LEGACY_KEYS_LIST.map(stripWrappingQuotes),
     normalizeMongoVaultSeed(process.env.MONGODB_URI || process.env.MONGO_URI),
-    "fsm_enterprise_vault_aes_gcm_master_2026",
   ].filter(Boolean);
 
   const seen = new Set();
@@ -81,6 +85,9 @@ const FALLBACK_KEY_BUFFERS = (() => {
     if (!strKey || seen.has(strKey)) continue;
     seen.add(strKey);
     bufs.push(crypto.createHash("sha256").update(strKey).digest());
+  }
+  if (bufs.length === 0) {
+    bufs.push(MASTER_KEY_BUFFER);
   }
   return bufs;
 })();
